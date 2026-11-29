@@ -494,6 +494,34 @@ def main() -> int:
         )
         check = verify.check_cowork_mirror(git_root, "cowork", verify.CHANNEL_GIT)
         expect_status(check, verify.WARN, "'upstream' remote")
+        # Git strips quotes and trailing comments from values, so a quoted
+        # branch remote must still resolve to the public upstream.
+        touch(
+            git_root / ".git" / "config",
+            mirror_config.replace("\tremote = origin", '\tremote = "upstream" # tracks public'),
+        )
+        check = verify.check_cowork_mirror(git_root, "cowork", verify.CHANNEL_GIT)
+        expect_status(check, verify.WARN, "'upstream' remote")
+        touch(
+            git_root / ".git" / "config",
+            mirror_config.replace(
+                "\turl = https://github.com/acme-internal/diagram-design.git",
+                '\turl = "https://github.com/cathrynlavery/diagram-design.git" ; public',
+            ),
+        )
+        check = verify.check_cowork_mirror(git_root, "cowork", verify.CHANNEL_GIT)
+        expect_status(check, verify.WARN, "public repository")
+        for raw, expected in (
+            (' "upstream"', "upstream"),
+            (" upstream # note", "upstream"),
+            (' "x#y" ; note', "x#y"),
+            (' "a  b"   c   d ', "a  b c d"),
+            (' a\\"b', 'a"b'),
+            (' ""', ""),
+        ):
+            got = verify.parse_git_config_value(raw)
+            if got != expected:
+                raise AssertionError(f"parse_git_config_value({raw!r}) = {got!r}, expected {expected!r}")
         touch(git_root / ".git" / "HEAD", "0123456789abcdef0123456789abcdef01234567\n")
         touch(git_root / ".git" / "config", config_text)
         check = verify.check_cowork_mirror(marketplace_root, "cowork", verify.CHANNEL_MARKETPLACE)

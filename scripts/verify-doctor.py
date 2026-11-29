@@ -641,8 +641,46 @@ def parse_git_config(source: str) -> dict[tuple[str, str | None], dict[str, str]
         if current is None:
             continue
         key, sep, value = line.partition("=")
-        current[key.strip().lower()] = value.strip() if sep else "true"
+        current[key.strip().lower()] = parse_git_config_value(value) if sep else "true"
     return sections
+
+
+GIT_CONFIG_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", '"': '"', "\\": "\\"}
+
+
+def parse_git_config_value(raw: str) -> str:
+    """Decode one git config value the way git reads it.
+
+    Double quotes are removed, an unquoted # or ; starts a comment, the
+    escapes \\n, \\t, \\b, \\" and \\\\ are decoded, unquoted whitespace is
+    trimmed at the ends and collapsed to one space inside, so
+    `remote = "upstream" # note` reads as upstream.
+    """
+    out: list[str] = []
+    in_quote = False
+    pending_space = False
+    i = 0
+    while i < len(raw):
+        ch = raw[i]
+        if not in_quote and ch.isspace():
+            pending_space = bool(out)
+            i += 1
+            continue
+        if not in_quote and ch in "#;":
+            break
+        if pending_space:
+            out.append(" ")
+            pending_space = False
+        if ch == "\\" and i + 1 < len(raw):
+            out.append(GIT_CONFIG_ESCAPES.get(raw[i + 1], raw[i + 1]))
+            i += 2
+            continue
+        if ch == '"':
+            in_quote = not in_quote
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def git_install_remote_url(root: Path) -> tuple[str, str | None] | None:
