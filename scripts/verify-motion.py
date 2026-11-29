@@ -280,14 +280,25 @@ def without_css_comments_and_strings(source: str) -> str:
     return "".join(output)
 
 
+def parsed_style_sheets(blocks: list[dict[str, object]]) -> list[str]:
+    """Return each `<style>` block masked independently so stylesheet boundaries hold."""
+    sheets: list[str] = []
+    for block in blocks:
+        body = block["body"]
+        assert isinstance(body, list)
+        sheets.append(without_css_comments_and_strings("".join(body)))
+    return sheets
+
+
 def parsed_bodies(blocks: list[dict[str, object]], *, is_css: bool = False) -> str:
+    if is_css:
+        return "\n".join(parsed_style_sheets(blocks))
     bodies = []
     for block in blocks:
         body = block["body"]
         assert isinstance(body, list)
         bodies.append("".join(body))
-    joined = "\n".join(bodies)
-    return without_css_comments_and_strings(joined) if is_css else without_comments(joined)
+    return without_comments("\n".join(bodies))
 
 
 def css_at_rule_blocks(source: str, header_pattern: str) -> list[str]:
@@ -488,40 +499,46 @@ def verify(path: Path) -> list[str]:
             )
 
     script_source = parsed_bodies(parser.scripts)
-    style_source = parsed_bodies(parser.styles, is_css=True)
-    reduced_motion_css = "\n".join(
-        css_at_rule_blocks(
-            style_source,
+    style_sheets = parsed_style_sheets(parser.styles)
+    reduced_motion_blocks = [
+        block
+        for sheet in style_sheets
+        for block in css_at_rule_blocks(
+            sheet,
             r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)",
         )
-    )
-    print_css = css_at_rule_blocks(style_source, r"@media\s+print\b")
+    ]
+    print_css = [
+        block
+        for sheet in style_sheets
+        for block in css_at_rule_blocks(sheet, r"@media\s+print\b")
+    ]
 
-    if not reduced_motion_css:
+    if not reduced_motion_blocks:
         errors.append("missing reduced-motion CSS fallback (prefers-reduced-motion)")
     if not print_css:
         errors.append("missing print CSS fallback (@media print)")
 
     required_css = {
         r"\[data-motion-controls\]\s*\{[^{}]*display\s*:\s*none\s*!important": (
-            reduced_motion_css,
+            reduced_motion_blocks,
             "reduced-motion hidden controls",
             "[data-motion-controls] { display: none !important; }",
         ),
         r"\[data-motion-controls\]\[hidden\]\s*\{[^{}]*display\s*:\s*none\s*!important": (
-            style_source,
+            style_sheets,
             "hidden control override",
             "[data-motion-controls][hidden] { display: none !important; }",
         ),
         r"html\[data-motion\s*=\s*['\"]static['\"]\]": (
-            style_source,
+            style_sheets,
             "deterministic static override",
             'data-motion="static"',
         ),
     }
     if parser.scripts:
-        for pattern, (scope, label, example) in required_css.items():
-            if re.search(pattern, scope, re.IGNORECASE | re.DOTALL) is None:
+        for pattern, (scopes, label, example) in required_css.items():
+            if not any(re.search(pattern, scope, re.IGNORECASE | re.DOTALL) for scope in scopes):
                 errors.append(f"missing {label} ({example})")
 
     required_script: dict[str, str] = {}
@@ -555,13 +572,21 @@ def verify(path: Path) -> list[str]:
     ):
         errors.append("motion-ready must be added only after the initial render succeeds")
 
-    unscoped_selectors = hidden_unscoped_motion_selectors(style_source)
+    unscoped_selectors = [
+        selector
+        for sheet in style_sheets
+        for selector in hidden_unscoped_motion_selectors(sheet)
+    ]
     if unscoped_selectors:
         errors.append(
             "unscoped data-motion-item hiding breaks the no-JS fallback: "
             + ", ".join(unscoped_selectors)
         )
-    infinite_selectors = infinite_unscoped_selectors(style_source)
+    infinite_selectors = [
+        selector
+        for sheet in style_sheets
+        for selector in infinite_unscoped_selectors(sheet)
+    ]
     if infinite_selectors:
         errors.append(
             "infinite animation must be scoped to data-motion-mode=loop: "

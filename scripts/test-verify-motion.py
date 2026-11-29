@@ -262,6 +262,26 @@ def main() -> int:
             raise AssertionError("css_at_rule_blocks matched @media inside quoted string")
         print("OK: css_at_rule_blocks ignores quoted strings")
         check(
+            "unclosed-url-does-not-hide-next-style",
+            source.replace(
+                "</style>",
+                "  .unused { background: url(foo\n  </style>\n  <style>\n"
+                "    [data-motion-item] { opacity: 0; }\n  </style>",
+                1,
+            ),
+            "unscoped data-motion-item hiding",
+        )
+        check(
+            "unclosed-brace-does-not-hide-next-style",
+            source.replace(
+                "</style>",
+                "  .unused {\n  </style>\n  <style>\n"
+                "    [data-motion-item] { opacity: 0; }\n  </style>",
+                1,
+            ),
+            "unscoped data-motion-item hiding",
+        )
+        check(
             "reduced-motion-controls-visible",
             source.replace(
                 "[data-motion-controls] { display: none !important; }",
