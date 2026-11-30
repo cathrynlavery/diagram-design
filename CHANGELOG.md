@@ -14,6 +14,7 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 - A WCAG contrast gate in CI.
 - An offline option that uses system fonts, so generated output works without loading Google Fonts.
 - `CONTRIBUTING.md` now holds the contributor internals that used to live in the README.
+- A reusable GitHub Action (`uses: cathrynlavery/diagram-design@main`) that re-checks committed diagram files on every push and pull request, with an annotation on the file and line for each problem. CI runs it on the shipped examples.
 
 ### Changed
 
