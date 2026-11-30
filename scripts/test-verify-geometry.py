@@ -420,6 +420,13 @@ def main() -> int:
                  + f'<path d="M 260,112 H 300" {arrow}/><path d="M 260,116 H 280 Q 288,116 288,124 V 160" {arrow}/>'),
         "space the 2 ports on that edge at y=81, 103",
     )
+    # A self-loop leaves and re-enters one edge: both of its ports count toward the spacing.
+    check_message(
+        "a self-loop's two ports are both spaced",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,80 H 300 V 100 H 260" {arrow}/><path d="M 260,90 H 280 Q 288,90 288,98 V 160" {arrow}/>'),
+        "space the 3 ports on that edge at y=76, 92, 108",
+    )
     # Targets are the values to type into the file, inside any translate.
     check_message(
         "overlap target is local to its translate",

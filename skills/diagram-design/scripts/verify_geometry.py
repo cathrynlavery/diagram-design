@@ -884,10 +884,11 @@ def shared_ports(
                 continue
             reported.add((node_a, side_a))
             # Rule 4: N connectors on one edge sit at L * k / (N + 1), in their current order.
+            # Keyed by arrow and end, so a self-loop's two ports on this edge both count.
             on_edge = sorted({
-                ident: along for index, px, py, *_rest, ident, _f in ports
+                (ident, role): port_edge(px, py, node)[2]
+                for index, px, py, _line, _label, role, ident, _frame in ports
                 if index == node_a and port_edge(px, py, node)[0] == side_a
-                for along in [port_edge(px, py, node)[2]]
             }.values())
             horizontal_edge = side_a in {"top", "bottom"}
             axis, origin = ("x", node.x - frame[0]) if horizontal_edge else ("y", node.y - frame[1])
