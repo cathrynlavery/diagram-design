@@ -255,7 +255,7 @@ def line_of(source: str, offset: int) -> int:
 # A <style> body is raw text, so comment markers inside it do not hide its
 # rules; the leftmost match wins, so a <style> inside a real comment is blanked.
 STYLE_OR_COMMENT_RE = re.compile(
-    r"<style\b[^>]*>.*?(?:</style\s*>|\Z)|<!--(?:-?>|.*?--!?>)", re.IGNORECASE | re.DOTALL)
+    r"<style\b" + TAG_BODY + r"*>.*?(?:</style\s*>|\Z)|<!--(?:-?>|.*?--!?>)", re.IGNORECASE | re.DOTALL)
 
 
 def blank_comments(source: str) -> str:
@@ -490,7 +490,8 @@ CSS_ALL_RE = re.compile(r"(?:^|[{};\s])all\s*:", re.IGNORECASE)
 KEYFRAMES_RE = re.compile(r"@(?:-[a-z]+-)?keyframes\b", re.IGNORECASE)
 CSS_STROKE_WIDTH_RE = re.compile(r"(?:^|[{};\s])stroke-width\s*:\s*(?P<amount>[^;}]*)",
                                  re.IGNORECASE)
-OPEN_TAG_RE = re.compile(r"<(?P<close>/?)(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*?)(?P<selfclose>/?)>")
+OPEN_TAG_RE = re.compile(
+    r"<(?P<close>/?)(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>" + TAG_BODY + r"*?)(?P<selfclose>/?)>")
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
              "meta", "source", "track", "wbr"}
 

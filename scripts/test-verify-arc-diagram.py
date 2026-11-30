@@ -220,6 +220,17 @@ def run_cases(h: Harness) -> int:
                 "svg{opacity:0.9}"):
         h.expect_clean("a <style> rule %s passes" % css, styled(css))
 
+    h.expect_findings(
+        "a hiding rule reaching a mark with a quoted > in an attribute is one finding",
+        styled(".concealed{display:none}").replace(
+            node("C", 2),
+            node("C", 2).replace('<circle ', '<circle aria-label="x>y" class="concealed" ', 1),
+            1,
+        ),
+        1,
+        "<style> rule",
+    )
+
     def headed(block: str) -> str:
         return honest().replace("</head>", block + "</head>", 1)
 
