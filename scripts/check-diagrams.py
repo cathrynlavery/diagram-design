@@ -47,13 +47,17 @@ def expand(patterns: list[str]) -> tuple[list[Path], list[str]]:
 
 
 def flat(text: str) -> str:
-    """One log line: a line break in a file name or label could start a workflow command."""
-    return re.sub(r"[\r\n]+", " ", text)
+    """One inert log line from a file name or label.
+
+    A line break could start a `::` workflow command, and the runner's legacy
+    `##[command]` syntax works anywhere in a line, so both are neutralized.
+    """
+    return re.sub(r"[\r\n]+", " ", text).replace("##[", "## [")
 
 
 def escape(text: str, *, prop: bool = False) -> str:
     """GitHub workflow-command escaping, so a label cannot end or forge the annotation."""
-    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace("##[", "## [")
     return text.replace(":", "%3A").replace(",", "%2C") if prop else text
 
 

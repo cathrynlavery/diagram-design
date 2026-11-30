@@ -85,6 +85,13 @@ def main() -> int:
                    and "\n::stop" not in summary, out)
             forged.unlink()
 
+        legacy = repo / "00##[stop-commands]PAUSE.html"
+        legacy.write_text(BROKEN.replace(">Web<", ">Web ##[warning]x<"), encoding="utf-8")
+        code, out, summary = run(repo, "00*.html", github=True)
+        expect("legacy ##[command] syntax in a name or label is neutralized",
+               code == 1 and "##[" not in out and "##[" not in summary and "## [stop-commands]" in out, out)
+        legacy.unlink()
+
         code, out, _ = run(repo, "docs/diagrams/clean.html", "diagrams/*.html", github=True)
         expect("a pattern that matches nothing fails",
                code == 1 and "::error title=diagram-design::no files match 'diagrams/*.html'" in out, out)
