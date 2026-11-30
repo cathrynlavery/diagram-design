@@ -310,6 +310,12 @@ def main() -> int:
     for label, markup, needle in (
         ("rect past the right edge", '<rect x="980" y="10" width="40" height="10"/>',
          "past the viewBox right edge"),
+        # The message gives the viewBox that holds the content, rounded to the 4px grid.
+        ("right overshoot says what viewBox to use", '<rect x="980" y="10" width="38" height="10"/>',
+         '18px past the viewBox right edge and is clipped; grow the viewBox to "0 0 1020 480"'
+         " or move it 20px left"),
+        ("line past the left edge grows the origin", '<line x1="-20" y1="5" x2="10" y2="5"/>',
+         'grow the viewBox to "-20 0 1020 480" or move it 20px right'),
         ("translated text above the top edge",
          '<g transform="translate(10, -30)"><text x="5" y="10">Late</text></g>',
          "past the viewBox top edge"),
@@ -376,6 +382,11 @@ def main() -> int:
     # 0.62em mono per character, style-guide.md) overflows its border.
     check_mutation_fail("sans node name overflows its box", ">Astro Origin</text>",
                         ">Astro Origin Server Cluster</text>", "overflows its 160px box")
+    # The message says how wide the box must be, or how short the label.
+    check_mutation_fail("text fit gives the box width and the label length", ">Astro Origin</text>",
+                        ">Astro Origin Server Cluster</text>",
+                        "is about 194px wide and overflows its 160px box by 17px on both sides; "
+                        "widen the box to 212px, or cut the label to 20 characters")
     check_mutation_fail("mono sublabel overflows its box", ">src/content/*.mdx</text>",
                         ">src/content/blog/posts/*.mdx</text>", "overflows its 144px box")
     check_mutation_fail("end-anchored ghost number flipped to start",
@@ -402,6 +413,11 @@ def main() -> int:
     check_fail("root svg font-size is inherited",
                fit_svg(box + '<text x="4" y="32">ABCDEFGHIJKLMNOPQRST</text>', ' font-size="10"'),
                "overflows its 100px box")
+    # A start-anchored label keeps its own inset, here 8px, on both sides of the wider box.
+    check_fail("start-anchored overflow keeps its inset",
+               fit_svg(box + '<text x="8" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),
+               "overflows its 100px box by 28px on the right; widen the box to 136px,"
+               " or cut the label to 14 characters")
     check_fail("box painted through inline style",
                fit_svg('<rect x="0" y="12" width="100" height="40" style="fill:#ececec;stroke:#2d3142"/>'
                        '<text x="4" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),

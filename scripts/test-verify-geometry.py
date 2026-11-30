@@ -381,6 +381,88 @@ def main() -> int:
         0,
     )
 
+    # Findings name parts by their own label and say how far to move what.
+    def labelled(x: int, y: int, w: int, h: int, name: str) -> str:
+        return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="#fff" stroke="#2d3142"/>'
+                f'<text x="{x + w // 2}" y="{y + h // 2}" text-anchor="middle">{name}</text>')
+
+    check_message(
+        "clipped mask names its label, the node, and the move",
+        document('<rect x="240" y="80" width="48" height="12" fill="#fff"/>'
+                 '<text x="264" y="89" text-anchor="middle">HTTPS</text>' + labelled(100, 60, 160, 64, "API")),
+        "the label 'HTTPS' is covered by 'API', drawn later at line 1, by 20x12px"
+        " - move the label and its mask right 24px (mask to 264,80)",
+    )
+    check_message(
+        "connector findings name both ends",
+        document(labelled(20, 20, 80, 48, "Web &amp; App") + labelled(200, 120, 80, 48, "Orders")
+                 + f'<line x1="100" y1="44" x2="200" y2="144" {arrow}/>'),
+        "the arrow from 'Web & App' to 'Orders' has a diagonal segment 100,44 -> 200,144"
+        " - make it a right-angle elbow: run to 200,44, then to 200,144",
+    )
+    check_message(
+        "a corner port says where to slide it",
+        document(labelled(100, 60, 160, 64, "API") + f'<path d="M 104,60 V 20" {arrow}/>'),
+        "only 4px from the top-left corner of 'API' (line 1), where the rounded corner hides"
+        " which side it uses - slide the port to 112,60, 12px from the corner",
+    )
+    check_message(
+        "crowded ports give the distance to add",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,80 H 300" {arrow}/><path d="M 260,90 H 280 Q 288,90 288,98 V 140" {arrow}/>'),
+        "both leave the right edge of 'API' (line 1) only 10px apart - move this port 2px along"
+        " the edge (to y=92) so they sit 12px apart",
+    )
+
+    # Two nodes that partly overlap: move the later one the shortest way out.
+    check_message(
+        "overlapping nodes",
+        document(labelled(100, 60, 160, 64, "API") + labelled(248, 60, 160, 64, "Cache")),
+        "'API' (line 1) and 'Cache' overlap by 12x64px - move 'Cache' right 36px (to x=284),"
+        " which leaves a 24px gap",
+    )
+    check(
+        "nodes side by side with a gap",
+        document(labelled(100, 60, 160, 64, "API") + labelled(284, 60, 160, 64, "Cache")),
+        0,
+    )
+    check(
+        "nodes touching edge to edge",
+        document(labelled(100, 60, 160, 64, "API") + labelled(260, 60, 160, 64, "Cache")),
+        0,
+    )
+    check(
+        "a node nested in a zone",
+        document(labelled(40, 40, 320, 200, "CORE") + labelled(100, 60, 160, 64, "API")),
+        0,
+    )
+    check_message(
+        "a node poking out of its zone",
+        document(labelled(40, 40, 320, 200, "CORE") + labelled(100, 200, 160, 64, "Postgres")),
+        "'Postgres' sticks 24px out of the bottom edge of 'CORE' (line 1), so it is unclear which"
+        " group it belongs to - move 'Postgres' up 40px, or grow 'CORE' 40px at its bottom edge",
+    )
+
+    # Rule 5: a connector must not run through a box it does not attach to.
+    three = labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API") + labelled(300, 60, 80, 48, "DB")
+    check_message(
+        "connector through a node it skips",
+        document(three + f'<path d="M 100,84 H 300" {arrow}/>'),
+        "the arrow from 'Web' to 'DB' runs through 'API' (line 1) from x=163 to x=237 at y=84,"
+        " so it reads as attached to 'API' - route it above it at y=48, or move 'API' out of its way",
+    )
+    check(
+        "connector routed around a node",
+        document(three + f'<path d="M 60,60 V 40 H 340 V 60" {arrow}/>'),
+        0,
+    )
+    check(
+        "connector ending inside a zone that holds its target",
+        document(labelled(140, 20, 260, 140, "CORE") + labelled(20, 60, 80, 48, "Web")
+                 + labelled(300, 60, 80, 48, "DB") + f'<path d="M 100,84 H 300" {arrow}/>'),
+        0,
+    )
+
     check_file("shipped architecture example", ARCHITECTURE, 0)
     check_file("shipped swimlane example", SWIMLANE, 0)
     check_file("shipped high-level example", HIGH_LEVEL, 0)
@@ -410,7 +492,7 @@ def main() -> int:
             else:
                 print(f"OK: repo entry point matches packaged checker ({args[0]})")
         code, output = run(REPO_ENTRY, str(candidate))
-        if code != 1 or "is clipped by node" not in output:
+        if code != 1 or "is covered by" not in output:
             failures.append(f"repo entry point did not report the clipped mask: {code} {output}")
         else:
             print("OK: repo entry point reports findings and exits 1")
