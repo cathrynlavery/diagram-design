@@ -491,10 +491,15 @@ def outside_distance(px: float, py: float, node: Rect) -> float:
 
 
 def end_node(px: float, py: float, nodes: list[Rect]) -> Rect | None:
-    """The node an arrow end sits on or points at: the nearest, then the smallest (a node, not its zone)."""
+    """The node an arrow end sits on or points at.
+
+    A zone around a nearby box is dropped first (the box is the target, not the zone it
+    sits in); among the rest, the nearest wins, then the smallest.
+    """
 
     near = [n for n in nodes if outside_distance(px, py, n) <= ENDPOINT_REACH]
-    return min(near, key=lambda n: (outside_distance(px, py, n), n.w * n.h)) if near else None
+    inner = [n for n in near if not any(m is not n and contained(m, n) for m in near)]
+    return min(inner, key=lambda n: (outside_distance(px, py, n), n.w * n.h)) if inner else None
 
 
 def arrow_name(segments: list[Segment], nodes: list[Rect]) -> str:

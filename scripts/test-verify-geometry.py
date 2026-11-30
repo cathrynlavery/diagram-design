@@ -502,6 +502,14 @@ def main() -> int:
         "runs through 'API'",
     )
 
+    # An arrow stopping just short of a box inside a zone points at the box, not the zone.
+    check_message(
+        "an arrow end inside a zone names the box it points at",
+        document(labelled(0, 0, 400, 200, "INGEST") + labelled(20, 20, 80, 48, "Web")
+                 + labelled(188, 64, 80, 48, "NiFi") + f'<line x1="100" y1="44" x2="187" y2="88" {arrow}/>'),
+        "the arrow from 'Web' to 'NiFi' has a diagonal segment",
+    )
+
     # Each top-level SVG is its own figure: boxes in different figures never collide.
     two_figures = (f"<!DOCTYPE html><html><body>{SVG_HEAD}" + labelled(100, 60, 160, 64, "A") + "</svg>"
                    + SVG_HEAD + labelled(120, 60, 160, 64, "B") + "</svg></body></html>")
