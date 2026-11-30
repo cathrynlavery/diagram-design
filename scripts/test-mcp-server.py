@@ -79,6 +79,23 @@ def main() -> int:
     expect("unknown method is -32601", by_id[6].get("error", {}).get("code") == -32601, by_id[6])
     expect("unknown tool is -32602", by_id[7].get("error", {}).get("code") == -32602, by_id[7])
 
+    # Wrongly typed values are errors for that one call; the server keeps answering.
+    replies = session(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": []},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": ["check"]}},
+        call(3, "export", {"path": str(EXAMPLE), "format": []}),
+        call(4, "check", {"path": 7}),
+        {"jsonrpc": "2.0", "id": 5, "method": "initialize", "params": "x"},
+        {"jsonrpc": "2.0", "id": 6, "method": "ping"},
+    )
+    by_id = {reply["id"]: reply for reply in replies}
+    expect("non-object params and a list tool name are -32602",
+           by_id[1]["error"]["code"] == -32602 and by_id[2]["error"]["code"] == -32602, replies)
+    expect("wrongly typed arguments are tool errors",
+           by_id[3]["result"]["isError"] and by_id[4]["result"]["isError"], replies)
+    expect("the server still answers after bad requests",
+           "result" in by_id[5] and by_id[6].get("result") == {}, replies)
+
     raw = subprocess.run([sys.executable, str(SERVER)], input="{not json\n[]\n", capture_output=True,
                          text=True, timeout=60, check=False)
     codes = [json.loads(line)["error"]["code"] for line in raw.stdout.splitlines()]
@@ -122,8 +139,17 @@ def main() -> int:
                text_of(by_id[6]) == f"Wrote {svg.resolve()}" and svg.read_text(encoding="utf-8").lstrip().startswith("<"),
                by_id[6])
 
-        replies = session(call(1, "render", {"path": str(copy)}), call(2, "export", {"path": str(copy), "format": "png"}))
-        render, png = replies
+        no_svg = Path(scratch) / "no-svg.html"
+        no_svg.write_text("<!DOCTYPE html><html><body><p>No diagram.</p></body></html>", encoding="utf-8")
+        replies = session(
+            call(1, "render", {"path": str(copy)}),
+            call(2, "export", {"path": str(copy), "format": "png"}),
+            call(3, "export", {"path": str(copy), "format": "pdf"}),
+            call(4, "export", {"path": str(no_svg), "format": "pdf"}),
+            {"jsonrpc": "2.0", "id": 5, "method": "ping"},
+        )
+        render, png, pdf, refused, ping = replies
+        expect("the server answers after a refused export", ping.get("result") == {}, replies)
         if HAS_PLAYWRIGHT:
             images = [item for item in render["result"]["content"] if item["type"] == "image"]
             expect("render returns a PNG picture",
@@ -131,8 +157,12 @@ def main() -> int:
                    and images[0]["mimeType"] == "image/png" and images[0]["data"].startswith("iVBORw0KGgo"), render)
             expect("export writes the PNG beside its source",
                    png["result"]["isError"] is False and copy.with_suffix(".png").read_bytes()[:4] == b"\x89PNG", png)
+            expect("export writes the PDF beside its source",
+                   pdf["result"]["isError"] is False and copy.with_suffix(".pdf").read_bytes()[:5] == b"%PDF-", pdf)
+            expect("a refused PDF export is a tool error with the reason",
+                   refused["result"]["isError"] is True and text_of(refused).startswith("error:"), refused)
         else:
-            for label, reply in (("render", render), ("png export", png)):
+            for label, reply in (("render", render), ("png export", png), ("pdf export", pdf), ("refused pdf", refused)):
                 expect(f"{label} without Playwright says how to install it",
                        reply["result"]["isError"] is True and "pip install playwright" in text_of(reply), reply)
 

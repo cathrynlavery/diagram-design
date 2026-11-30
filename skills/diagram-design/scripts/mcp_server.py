@@ -63,7 +63,8 @@ TOOLS = [
         "name": "render",
         "description": (
             "Rasterize the diagram to a PNG preview at real size and return the picture, so you can "
-            "look for what the checks cannot see. Writes only to a temporary folder."
+            "look for what the checks cannot see. Writes only to a temporary folder. The browser loads "
+            "the fonts the diagram links."
         ),
         "inputSchema": {
             "type": "object",
@@ -74,7 +75,7 @@ TOOLS = [
             },
             "required": ["path"],
         },
-        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
     {
         "name": "export",
@@ -87,7 +88,7 @@ TOOLS = [
             "properties": {"path": PATH_SCHEMA, "format": {"type": "string", "enum": ["svg", "png", "pdf"]}},
             "required": ["path", "format"],
         },
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True},
     },
 ]
 
@@ -137,15 +138,19 @@ def playwright_module(name: str):
 
 
 def run_browser(action, *args, **kwargs) -> None:
+    said = io.StringIO()
     try:
-        action(*args, **kwargs)
-    except ToolError:
-        raise
+        with contextlib.redirect_stderr(said):
+            action(*args, **kwargs)
+    except SystemExit:  # the PDF exporter prints why it refused, then exits
+        raise ToolError(said.getvalue().strip() or "the export refused this file") from None
     except Exception as exc:  # Playwright raises its own types, and a missing browser is one of them
         message = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
             raise ToolError(PLAYWRIGHT_HINT) from None
         raise ToolError(f"the browser could not draw the diagram: {message}") from None
+    finally:
+        sys.stderr.write(said.getvalue())
 
 
 def render(arguments: dict) -> list[dict]:
@@ -167,7 +172,7 @@ def render(arguments: dict) -> list[dict]:
 def export(arguments: dict) -> list[dict]:
     path = diagram_path(arguments)
     fmt = arguments.get("format")
-    if fmt not in {"svg", "png", "pdf"}:
+    if not isinstance(fmt, str) or fmt not in {"svg", "png", "pdf"}:
         raise ToolError("format must be svg, png or pdf")
     out = path.with_suffix(f".{fmt}")
     if fmt == "svg":
@@ -186,10 +191,11 @@ def export(arguments: dict) -> list[dict]:
 HANDLERS = {"check": check, "render": render, "export": export}
 
 
-def call_tool(params: dict) -> dict:
+def call_tool(params: object) -> dict:
+    params = params if isinstance(params, dict) else {}
     name = params.get("name")
-    arguments = params.get("arguments") or {}
-    if name not in HANDLERS:
+    arguments = params.get("arguments")
+    if not isinstance(name, str) or name not in HANDLERS:
         raise LookupError(f"unknown tool {name!r}")
     try:
         # stdout carries the protocol; anything a helper prints goes to stderr instead.
@@ -197,6 +203,8 @@ def call_tool(params: dict) -> dict:
             content = HANDLERS[name](arguments if isinstance(arguments, dict) else {})
     except ToolError as exc:
         return {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+    except (Exception, SystemExit) as exc:  # one bad call must not take down the other tools
+        return {"content": [{"type": "text", "text": f"{name} failed: {type(exc).__name__}: {exc}"}], "isError": True}
     return {"content": content, "isError": False}
 
 
@@ -207,7 +215,8 @@ def respond(message: dict) -> dict | None:
         return None  # notifications/initialized, notifications/cancelled, ...
     try:
         if method == "initialize":
-            asked = (message.get("params") or {}).get("protocolVersion")
+            params = message.get("params")
+            asked = params.get("protocolVersion") if isinstance(params, dict) else None
             result = {
                 "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}},
@@ -219,7 +228,7 @@ def respond(message: dict) -> dict | None:
         elif method == "tools/list":
             result = {"tools": TOOLS}
         elif method == "tools/call":
-            result = call_tool(message.get("params") or {})
+            result = call_tool(message.get("params"))
         else:
             return {"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": f"method not found: {method}"}}
     except LookupError as exc:

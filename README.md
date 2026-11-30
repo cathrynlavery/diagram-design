@@ -556,7 +556,7 @@ For motion-enabled HTML, export the explicit final state: open `?motion=static`,
 
 ## MCP server
 
-The skill ships a small MCP server, so an app that speaks MCP can check and export a diagram as one of its own actions. The agent still writes the HTML from the type guides; the server only works on a file that already exists. It runs on your computer over stdio, needs Python 3.9 or later and nothing else, and sends nothing over the network.
+The skill ships a small MCP server, so an app that speaks MCP can check and export a diagram as one of its own actions. The agent still writes the HTML from the type guides; the server only works on a file that already exists. It runs on your computer over stdio and needs Python 3.9 or later and nothing else. `check` and SVG export read only the file. `render` and PNG or PDF export open the HTML in a local browser, which loads the Google Fonts stylesheet the diagram links (nothing, with system fonts).
 
 | Action | What it does |
 |---|---|
