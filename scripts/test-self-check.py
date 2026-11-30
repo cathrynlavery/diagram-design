@@ -422,6 +422,13 @@ def main() -> int:
                fit_svg(box + '<text x="8" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),
                "overflows its 100px box by 28px on the right; widen the box to 136px, keeping its left edge,"
                " or cut the label to 14 characters")
+    # CJK glyphs cost 1em and Latin 0.6em: the cut is counted with each glyph's own width,
+    # so applying it fits (7 CJK + 2 Latin = 82px of the 84px room).
+    check_fail("mixed CJK and Latin cut is measured per glyph",
+               fit_svg(box + '<text x="8" y="32" font-size="10">日本語漢字仮名ABCDEFGH</text>'),
+               "or cut the label to 9 characters")
+    check_source_pass("the suggested cut fits",
+                      fit_svg(box + '<text x="8" y="32" font-size="10">日本語漢字仮名AB</text>'))
     # An off-centre middle anchor: only the room on its nearer side counts, twice.
     check_fail("off-centre middle-anchored overflow",
                fit_svg(box + '<text x="10" y="32" font-size="10" text-anchor="middle">ABCDEFGHIJKLMNOPQRST</text>'),

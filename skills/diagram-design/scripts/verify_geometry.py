@@ -582,7 +582,7 @@ def check_connectors(path: Path, source: str) -> list[str]:
                 a, b, c, d = x1 - fx, y1 - fy, x2 - fx, y2 - fy
                 findings.append(
                     f"{where} has a diagonal segment {a:g},{b:g} -> {c:g},{d:g}"
-                    f" - make it a right-angle elbow: run to {c:g},{b:g}, then to {c:g},{d:g}"
+                    f" - make it a right-angle elbow: {elbow(x1, y1, x2, y2, nodes, frame)}"
                 )
                 break
         for segment in segments:
@@ -627,6 +627,34 @@ def check_connectors(path: Path, source: str) -> list[str]:
     findings.extend(stacked_connectors(path, parsed))
     findings.extend(crossings(path, parsed, nodes))
     return findings
+
+
+def leaves_sideways(px: float, py: float, nodes: list[Rect]) -> bool | None:
+    """True when a point sits on a node's left or right edge, False on top or bottom, None if free."""
+
+    node = end_node(px, py, nodes)
+    return None if node is None else port_edge(px, py, node)[0] in {"left", "right"}
+
+
+def elbow(x1: float, y1: float, x2: float, y2: float, nodes: list[Rect], frame: Offset) -> str:
+    """Waypoints for an orthogonal route that meets each end's edge at a right angle."""
+
+    start, end = leaves_sideways(x1, y1, nodes), leaves_sideways(x2, y2, nodes)
+    start = end if start is None else start
+    end = start if end is None else end
+    if start is None:
+        start = end = True
+    mx, my = round((x1 + x2) / 8) * 4, round((y1 + y2) / 8) * 4  # midpoint on the 4px grid
+    if start and end:
+        points = [(mx, y1), (mx, y2), (x2, y2)]
+    elif not start and not end:
+        points = [(x1, my), (x2, my), (x2, y2)]
+    elif start:
+        points = [(x2, y1), (x2, y2)]
+    else:
+        points = [(x1, y2), (x2, y2)]
+    fx, fy = frame
+    return "run to " + ", then to ".join(f"{x - fx:g},{y - fy:g}" for x, y in points)
 
 
 def vertical(cy: float, node: Rect) -> str:
@@ -892,19 +920,63 @@ def shared_ports(
             }.values())
             horizontal_edge = side_a in {"top", "bottom"}
             axis, origin = ("x", node.x - frame[0]) if horizontal_edge else ("y", node.y - frame[1])
-            spots = ", ".join(f"{origin + length * k / (len(on_edge) + 1):.0f}" for k in range(1, len(on_edge) + 1))
+            count = len(on_edge)
+            # Even spacing only works if the edge has room for it; otherwise say how long it must be.
+            room = length
+            if room / (count + 1) < (SMALL_PORT_MIN if room < SMALL_EDGE else SHARED_PORT_MIN):
+                room = math.ceil((count + 1) * SMALL_PORT_MIN / 4) * 4
+                if room >= SMALL_EDGE:
+                    room = math.ceil((count + 1) * SHARED_PORT_MIN / 4) * 4
+            spots = ", ".join(f"{origin + room * k / (count + 1):.0f}" for k in range(1, count + 1))
+            size = "width" if horizontal_edge else "height"
+            grow = f"grow {node} to a {size} of {room:g}px, then " if room > length else ""
             verb = "leave" if role_a == "start" else "arrive at"
             findings.append(
                 f"{path.name}:{line_b}: {label_b} and {label_a} (line {line_a}) both {verb}"
                 f" the {side_a} edge of {node} (line {node.line}) only {gap:g}px apart"
-                f" - space the {len(on_edge)} ports on that edge at {axis}={spots}"
+                f" - {grow}space the {count} ports on that edge at {axis}={spots}"
                 f" (evenly, rule 4), keeping their order"
             )
     return findings
 
 
+def svg_spans(source: str) -> list[tuple[int, int]]:
+    """(start, end) of each top-level <svg> element; nested icon SVGs stay inside theirs."""
+
+    spans, depth, start = [], 0, 0
+    for match in TAG_RE.finditer(source):
+        if (match.group("tag") or "").lower() != "svg" or match.group("empty"):
+            continue
+        if match.group("close"):
+            depth -= 1
+            if depth == 0:
+                spans.append((start, match.end()))
+        else:
+            if depth == 0:
+                start = match.start()
+            depth += 1
+    return spans
+
+
 def check(path: Path) -> list[str]:
+    """Check each top-level SVG on its own: two figures on one page never collide.
+
+    Everything outside the SVG being checked is blanked (newlines kept), so
+    offsets and line numbers still point into the original file.
+    """
+
     source = path.read_text(encoding="utf-8")
+    spans = svg_spans(source)
+    if len(spans) <= 1:
+        return check_source(path, source)
+    blank = lambda text: re.sub(r"[^\n]", " ", text)  # noqa: E731
+    findings: list[str] = []
+    for start, end in spans:
+        findings.extend(check_source(path, blank(source[:start]) + source[start:end] + blank(source[end:])))
+    return findings
+
+
+def check_source(path: Path, source: str) -> list[str]:
     rects = parse_rects(source)
     nodes = [r for r in rects if r.w >= NODE_MIN_W and r.h >= NODE_MIN_H]
     masks = [

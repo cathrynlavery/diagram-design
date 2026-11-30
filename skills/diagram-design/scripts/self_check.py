@@ -1048,7 +1048,17 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                     needed = grid_up(x - left + width + pad)
                     keep = ", keeping its left edge"
                 label = text.strip()
-                fits = int(room / (width / len(label))) if label and room > 0 else 0
+                # Count characters by their own budgeted widths, so a CJK run is not averaged with Latin.
+                fits, used = 0, 0.0
+                for run, run_style in runs:
+                    for char in run:
+                        used += text_run_width(char, run_style) or 0.0
+                        if used > room:
+                            break
+                        fits += 1
+                    else:
+                        continue
+                    break
                 shorten = f", or cut the label to {fits} characters" if fits > 0 else ""
                 errors.append(
                     f"svg {number}: text {label!r} at ({x:g}, {y:g}) is about {width:.0f}px wide "

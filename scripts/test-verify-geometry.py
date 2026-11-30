@@ -398,7 +398,7 @@ def main() -> int:
         document(labelled(20, 20, 80, 48, "Web &amp; App") + labelled(200, 120, 80, 48, "Orders")
                  + f'<line x1="100" y1="44" x2="200" y2="144" {arrow}/>'),
         "the arrow from 'Web & App' to 'Orders' has a diagonal segment 100,44 -> 200,144"
-        " - make it a right-angle elbow: run to 200,44, then to 200,144",
+        " - make it a right-angle elbow: run to 152,44, then to 152,144, then to 200,144",
     )
     check_message(
         "a corner port says where to slide it",
@@ -427,6 +427,36 @@ def main() -> int:
                  + f'<path d="M 260,80 H 300 V 100 H 260" {arrow}/><path d="M 260,90 H 280 Q 288,90 288,98 V 160" {arrow}/>'),
         "space the 3 ports on that edge at y=76, 92, 108",
     )
+    # Applying a suggested repair must clear the finding, not trade it for another.
+    five = labelled(100, 60, 160, 64, "API") + "".join(
+        f'<path d="M 260,{y} H 300" {arrow}/>' for y in (68, 76, 92, 100, 116))
+    check_message(
+        "an edge too short for its ports says how long it must be",
+        document(five),
+        "grow 'API' to a height of 72px, then space the 5 ports on that edge at y=72, 84, 96, 108, 120",
+    )
+    check("the grown edge with the suggested ports is clean", document(
+        labelled(100, 60, 160, 72, "API") + "".join(
+            f'<path d="M 260,{y} H 300" {arrow}/>' for y in (72, 84, 96, 108, 120))), 0)
+    diagonal = labelled(20, 20, 80, 48, "Web") + labelled(200, 120, 80, 48, "Orders")
+    check_message(
+        "a diagonal into a side edge gets a Z-shaped elbow",
+        document(diagonal + f'<line x1="100" y1="44" x2="200" y2="144" {arrow}/>'),
+        "make it a right-angle elbow: run to 152,44, then to 152,144, then to 200,144",
+    )
+    check("the suggested elbow is clean", document(diagonal + f'<path d="M 100,44 H 152 V 144 H 200" {arrow}/>'), 0)
+    top_entry = labelled(20, 20, 80, 48, "Web") + labelled(200, 120, 80, 48, "Orders")
+    check_message(
+        "a diagonal into a top edge turns down into it",
+        document(top_entry + f'<line x1="100" y1="44" x2="240" y2="120" {arrow}/>'),
+        "run to 240,44, then to 240,120",
+    )
+    check("the suggested L-route is clean", document(top_entry + f'<path d="M 100,44 H 240 V 120" {arrow}/>'), 0)
+    # Each top-level SVG is its own figure: boxes in different figures never collide.
+    two_figures = (f"<!DOCTYPE html><html><body>{SVG_HEAD}" + labelled(100, 60, 160, 64, "A") + "</svg>"
+                   + SVG_HEAD + labelled(120, 60, 160, 64, "B") + "</svg></body></html>")
+    check("boxes in two separate SVGs", two_figures, 0)
+
     # Targets are the values to type into the file, inside any translate.
     check_message(
         "overlap target is local to its translate",
