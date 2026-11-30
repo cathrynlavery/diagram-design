@@ -491,10 +491,10 @@ def outside_distance(px: float, py: float, node: Rect) -> float:
 
 
 def end_node(px: float, py: float, nodes: list[Rect]) -> Rect | None:
-    """The smallest node an arrow end sits on or points at, if any."""
+    """The node an arrow end sits on or points at: the nearest, then the smallest (a node, not its zone)."""
 
     near = [n for n in nodes if outside_distance(px, py, n) <= ENDPOINT_REACH]
-    return min(near, key=lambda n: n.w * n.h) if near else None
+    return min(near, key=lambda n: (outside_distance(px, py, n), n.w * n.h)) if near else None
 
 
 def arrow_name(segments: list[Segment], nodes: list[Rect]) -> str:
@@ -629,6 +629,13 @@ def check_connectors(path: Path, source: str) -> list[str]:
     return findings
 
 
+def holds(node: Rect, px: float, py: float) -> bool:
+    """True when a point sits inside a node, clear of its border: the node is a zone around it."""
+
+    return (node.x + CROSS_INSET < px < node.right - CROSS_INSET
+            and node.y + CROSS_INSET < py < node.bottom - CROSS_INSET)
+
+
 def leaves_sideways(px: float, py: float, nodes: list[Rect]) -> bool | None:
     """True when a point sits on a node's left or right edge, False on top or bottom, None if free."""
 
@@ -660,8 +667,9 @@ def elbow(x1: float, y1: float, x2: float, y2: float, nodes: list[Rect], frame: 
         routes = [[(x2, y1), (x2, y2)]]
     else:
         routes = [[(x1, y2), (x2, y2)]]
-    ends = [n for n in (end_node(x1, y1, nodes), end_node(x2, y2, nodes)) if n is not None]
-    others = [n for n in nodes if not any(n is e for e in ends)]
+    # A zone holding an end is legal to cross. The end boxes themselves stay in: a leg may touch
+    # a port on their border but must not run through their inside.
+    others = [n for n in nodes if not (holds(n, x1, y1) or holds(n, x2, y2))]
     blocker = None
     for points in routes:
         legs = [("line", ax, ay, bx, by) for (ax, ay), (bx, by) in zip([(x1, y1)] + points, points)]
@@ -736,8 +744,9 @@ def crossings(
         for node in nodes:
             if right < node.x or left > node.right or bottom < node.y or top > node.bottom:
                 continue
-            # An end on or near the node attaches to it; an end inside it means a zone around it.
-            if any(outside_distance(px, py, node) <= ENDPOINT_REACH for px, py in ends):
+            # Only the arrow's own source and target are exempt, plus a zone that holds an end;
+            # a different box that merely sits near an end is still checked.
+            if any(node is end_node(px, py, nodes) or holds(node, px, py) for px, py in ends):
                 continue
             box = (node.x + CROSS_INSET, node.y + CROSS_INSET, node.right - CROSS_INSET, node.bottom - CROSS_INSET)
             inside = [

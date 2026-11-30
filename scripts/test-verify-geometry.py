@@ -474,6 +474,34 @@ def main() -> int:
         failures.append(f"an elbow with no clear bend should name the box in its way: {found}")
     else:
         print("OK: an elbow with no clear bend names the box in its way")
+    # A zone around both ends is not an obstacle for the suggested elbow.
+    zoned_ends = (labelled(0, 0, 400, 360, "ZONE") + labelled(20, 20, 80, 48, "Web")
+                  + labelled(300, 300, 80, 48, "DB"))
+    check_message(
+        "a zone holding the arrow is not in the elbow's way",
+        document(zoned_ends + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+        "make it a right-angle elbow: run to 200,44, then to 200,324, then to 300,324",
+    )
+    # A fallback bend may not run inside the target before reaching its port.
+    near_target = (labelled(20, 20, 80, 48, "Web") + labelled(116, 300, 80, 48, "DB")
+                   + labelled(48, 100, 64, 40, "Cache"))
+    with tempfile.TemporaryDirectory() as scratch:
+        candidate = Path(scratch) / "candidate.html"
+        candidate.write_text(document(near_target + f'<line x1="100" y1="44" x2="116" y2="324" {arrow}/>'),
+                             encoding="utf-8")
+        found = [f for f in module.check(candidate) if "elbow" in f]
+    if not found or "then to 124," in found[0] and "still passes" not in found[0]:
+        failures.append(f"an elbow must not bend inside its target unflagged: {found}")
+    else:
+        print("OK: an elbow never bends inside its target unflagged")
+    # Only the arrow's own ends are exempt: a box that merely sits near an end is still crossed.
+    check_message(
+        "a box near an arrow's end is still checked for crossings",
+        document(labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API")
+                 + labelled(260, 60, 80, 48, "DB") + f'<path d="M 100,84 H 252" {arrow}/>'),
+        "runs through 'API'",
+    )
+
     # Each top-level SVG is its own figure: boxes in different figures never collide.
     two_figures = (f"<!DOCTYPE html><html><body>{SVG_HEAD}" + labelled(100, 60, 160, 64, "A") + "</svg>"
                    + SVG_HEAD + labelled(120, 60, 160, 64, "B") + "</svg></body></html>")
