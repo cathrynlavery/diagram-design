@@ -28,6 +28,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -175,16 +176,25 @@ def export(arguments: dict) -> list[dict]:
     if not isinstance(fmt, str) or fmt not in {"svg", "png", "pdf"}:
         raise ToolError("format must be svg, png or pdf")
     out = path.with_suffix(f".{fmt}")
-    if fmt == "svg":
-        errors = io.StringIO()
-        with contextlib.redirect_stderr(errors):
-            code = load("export_svg").main([str(path), str(out)])
-        if code:
-            raise ToolError(errors.getvalue().strip() or f"SVG export failed with code {code}")
-    elif fmt == "png":
-        run_browser(playwright_module("export_png").rasterize, path, out, 2.0)
-    else:
-        run_browser(playwright_module("export_pdf").export_pdf, path, out)
+    if out.is_dir():
+        raise ToolError(f"{out} is a folder; move it before exporting")
+    # Write beside the source under a temporary name, then swap it in. os.replace swaps the
+    # directory entry itself, so a symlink at the output name is replaced, never followed.
+    staged = out.with_name(f".{out.stem}.{os.getpid()}.tmp{out.suffix}")  # exporters read the format from the suffix
+    try:
+        if fmt == "svg":
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                code = load("export_svg").main([str(path), str(staged)])
+            if code:
+                raise ToolError(errors.getvalue().strip() or f"SVG export failed with code {code}")
+        elif fmt == "png":
+            run_browser(playwright_module("export_png").rasterize, path, staged, 2.0)
+        else:
+            run_browser(playwright_module("export_pdf").export_pdf, path, staged)
+        os.replace(staged, out)
+    finally:
+        staged.unlink(missing_ok=True)
     return [{"type": "text", "text": f"Wrote {out}"}]
 
 
@@ -242,17 +252,24 @@ def serve(stdin=sys.stdin, stdout=sys.stdout) -> None:
             continue
         try:
             message = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:  # bad JSON, a huge number, or deep nesting
             reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"parse error: {exc}"}}
         else:
             if not isinstance(message, dict):
                 reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "expected an object"}}
             else:
-                reply = respond(message)
+                try:
+                    reply = respond(message)
+                except (Exception, RecursionError) as exc:  # one message must never stop the server
+                    ident = message.get("id") if isinstance(message.get("id"), (str, int)) else None
+                    reply = {"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": f"internal error: {exc}"}}
         if reply is not None:
             stdout.write(json.dumps(reply) + "\n")
             stdout.flush()
 
 
 if __name__ == "__main__":
+    # MCP stdio is UTF-8 whatever the console code page, so a path like café.html survives on Windows.
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     serve()

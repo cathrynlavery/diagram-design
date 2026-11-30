@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -96,10 +97,15 @@ def main() -> int:
     expect("the server still answers after bad requests",
            "result" in by_id[5] and by_id[6].get("result") == {}, replies)
 
-    raw = subprocess.run([sys.executable, str(SERVER)], input="{not json\n[]\n", capture_output=True,
+    hostile = "{not json\n[]\n" + '{"jsonrpc":"2.0","id":1,"method":"ping","params":' + "9" * 5000 + "}\n" \
+        + "[" * 5000 + "]" * 5000 + "\n" + '{"jsonrpc":"2.0","id":2,"method":"ping"}\n'
+    raw = subprocess.run([sys.executable, str(SERVER)], input=hostile, capture_output=True,
                          text=True, timeout=60, check=False)
-    codes = [json.loads(line)["error"]["code"] for line in raw.stdout.splitlines()]
-    expect("bad JSON and non-objects get protocol errors", codes == [-32700, -32600], raw.stdout)
+    replies = [json.loads(line) for line in raw.stdout.splitlines()]
+    codes = [reply.get("error", {}).get("code") for reply in replies]
+    expect("bad JSON and non-objects get protocol errors", codes[:2] == [-32700, -32600], raw.stdout[:500])
+    expect("a huge number and deep nesting do not stop the server",
+           len(replies) == 5 and replies[-1] == {"jsonrpc": "2.0", "id": 2, "result": {}}, raw.stdout[-500:])
 
     with tempfile.TemporaryDirectory() as scratch:
         broken = Path(scratch) / "broken.html"
@@ -134,6 +140,22 @@ def main() -> int:
             reply = by_id[ident]
             expect(f"bad input {ident} is a tool error",
                    reply["result"]["isError"] is True and needle in text_of(reply), reply)
+        # A non-ASCII path survives the stdio round trip.
+        accented = Path(scratch) / "café.html"
+        shutil.copy(EXAMPLE, accented)
+        replies_utf8 = session(call(1, "check", {"path": str(accented)}))
+        expect("a non-ASCII path is read", "0 problem(s) in café.html" in text_of(replies_utf8[0]), replies_utf8)
+        # A symlink at the output name is replaced, never written through.
+        if os.name != "nt":
+            elsewhere = Path(scratch) / "elsewhere.svg"
+            elsewhere.write_text("keep", encoding="utf-8")
+            target = accented.with_suffix(".svg")
+            target.symlink_to(elsewhere)
+            session(call(1, "export", {"path": str(accented), "format": "svg"}))
+            expect("export does not write through a symlink",
+                   elsewhere.read_text(encoding="utf-8") == "keep" and not target.is_symlink()
+                   and target.read_text(encoding="utf-8").lstrip().startswith("<"), target)
+            expect("export leaves no staging file", not list(Path(scratch).glob(".*.tmp.*")))
         svg = copy.with_suffix(".svg")
         expect("export writes the SVG beside its source",
                text_of(by_id[6]) == f"Wrote {svg.resolve()}" and svg.read_text(encoding="utf-8").lstrip().startswith("<"),
