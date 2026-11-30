@@ -68,6 +68,23 @@ def main() -> int:
                "| `docs/diagrams/clean.html` | 0 |" in summary
                and "| `docs/diagrams/deep/broken.html` | 1 |" in summary, summary)
 
+        spaced = repo / "q3 flow.html"
+        spaced.write_text(BROKEN, encoding="utf-8")
+        code, out, _ = run(repo, "q3 flow.html", github=True)
+        expect("a file name with spaces keeps its line annotation",
+               code == 1 and "::error file=q3 flow.html,line=6,title=diagram-design::" in out, out)
+        spaced.unlink()
+
+        if os.name != "nt":  # Windows file names cannot hold a line break
+            forged = repo / "x\n::stop-commands::TOKEN\n.html"
+            forged.write_text(BROKEN, encoding="utf-8")
+            code, out, summary = run(repo, "x*", github=True)
+            expect("a line break in a file name cannot start a workflow command",
+                   code == 1 and not any(line.startswith("::stop-commands") for line in out.splitlines())
+                   and "::error file=x%0A%3A%3Astop-commands%3A%3ATOKEN%0A.html,line=6," in out
+                   and "\n::stop" not in summary, out)
+            forged.unlink()
+
         code, out, _ = run(repo, "docs/diagrams/clean.html", "diagrams/*.html", github=True)
         expect("a pattern that matches nothing fails",
                code == 1 and "::error title=diagram-design::no files match 'diagrams/*.html'" in out, out)

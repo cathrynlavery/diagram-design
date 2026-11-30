@@ -24,7 +24,6 @@ import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "skills/diagram-design/scripts"
-LINE_PREFIX = re.compile(r"^[^:\s]+:(\d+): ")
 
 
 def load(name: str):
@@ -47,10 +46,20 @@ def expand(patterns: list[str]) -> tuple[list[Path], list[str]]:
     return list(files), empty
 
 
+def flat(text: str) -> str:
+    """One log line: a line break in a file name or label could start a workflow command."""
+    return re.sub(r"[\r\n]+", " ", text)
+
+
 def escape(text: str, *, prop: bool = False) -> str:
     """GitHub workflow-command escaping, so a label cannot end or forge the annotation."""
     text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+
+
+def cell(text: str) -> str:
+    """Text safe inside a Markdown table cell."""
+    return flat(text).replace("|", "\\|").replace("`", "'")
 
 
 def main(argv: list[str]) -> int:
@@ -63,7 +72,7 @@ def main(argv: list[str]) -> int:
     annotate = os.environ.get("GITHUB_ACTIONS") == "true"
     rows = []
     for pattern in empty:
-        print(f"no files match {pattern!r}")
+        print(f"no files match {flat(repr(pattern))}")
         if annotate:
             print(f"::error title=diagram-design::{escape(f'no files match {pattern!r}')}")
     for path in files:
@@ -72,11 +81,13 @@ def main(argv: list[str]) -> int:
         except (OSError, UnicodeError) as exc:
             problems = [f"cannot read: {exc}"]
         rows.append((path, len(problems)))
-        print(f"{'FAIL' if problems else 'OK'} {path}")
+        print(f"{'FAIL' if problems else 'OK'} {flat(str(path))}")
+        # verify_geometry prefixes "<file name>:<line>: "; the name may hold spaces.
+        line_prefix = re.compile(re.escape(path.name) + r":(\d+): ")
         for problem in problems:
-            print(f"  - {problem}")
+            print(f"  - {flat(problem)}")
             if annotate:
-                line = LINE_PREFIX.match(problem)
+                line = line_prefix.match(problem)
                 where = f"file={escape(path.as_posix(), prop=True)}"
                 if line:
                     where += f",line={line.group(1)}"
@@ -88,8 +99,8 @@ def main(argv: list[str]) -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
             out.write("### Diagram checks\n\n| File | Problems |\n|---|---|\n")
-            out.writelines(f"| `{path.as_posix()}` | {count} |\n" for path, count in rows)
-            out.writelines(f"| `{pattern}` | matched no files |\n" for pattern in empty)
+            out.writelines(f"| `{cell(path.as_posix())}` | {count} |\n" for path, count in rows)
+            out.writelines(f"| `{cell(pattern)}` | matched no files |\n" for pattern in empty)
     return 1 if failed or empty else 0
 
 
