@@ -140,6 +140,14 @@ def main() -> int:
             reply = by_id[ident]
             expect(f"bad input {ident} is a tool error",
                    reply["result"]["isError"] is True and needle in text_of(reply), reply)
+        # The gallery page is refused for render and every export format: its first SVG is a menu icon.
+        gallery = ROOT / "skills/diagram-design/assets/index.html"
+        refusals = session(call(1, "render", {"path": str(gallery)}),
+                           *(call(i, "export", {"path": str(gallery), "format": f})
+                             for i, f in ((2, "svg"), (3, "png"), (4, "pdf"))))
+        expect("the gallery page is refused for render and export",
+               all(r["result"]["isError"] and "pick a specific diagram file" in text_of(r) for r in refusals)
+               and not (gallery.parent / "index.png").exists(), refusals)
         # A non-ASCII path survives the stdio round trip.
         accented = Path(scratch) / "café.html"
         shutil.copy(EXAMPLE, accented)

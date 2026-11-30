@@ -131,6 +131,13 @@ def check(arguments: dict) -> list[dict]:
     return [{"type": "text", "text": "\n".join(lines)}]
 
 
+def single_diagram(path: Path) -> Path:
+    """Refuse the gallery page: its first SVG is a menu icon, not a diagram (the exporters refuse it too)."""
+    if path.name == "index.html" and path.parent.name == "assets":
+        raise ToolError("that is the gallery (assets/index.html); pick a specific diagram file")
+    return path
+
+
 def playwright_module(name: str):
     try:
         return load(name)
@@ -155,7 +162,7 @@ def run_browser(action, *args, **kwargs) -> None:
 
 
 def render(arguments: dict) -> list[dict]:
-    path = diagram_path(arguments)
+    path = single_diagram(diagram_path(arguments))
     scale = arguments.get("scale", 1)
     if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 1 <= scale <= 4:
         raise ToolError("scale must be a number from 1 to 4")
@@ -171,7 +178,7 @@ def render(arguments: dict) -> list[dict]:
 
 
 def export(arguments: dict) -> list[dict]:
-    path = diagram_path(arguments)
+    path = single_diagram(diagram_path(arguments))
     fmt = arguments.get("format")
     if not isinstance(fmt, str) or fmt not in {"svg", "png", "pdf"}:
         raise ToolError("format must be svg, png or pdf")
