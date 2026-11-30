@@ -88,11 +88,12 @@ EPSILON = 0.5
 
 
 class Rect:
-    __slots__ = ("x", "y", "w", "h", "line", "offset", "name")
+    __slots__ = ("x", "y", "w", "h", "line", "offset", "name", "frame")
 
-    def __init__(self, x, y, w, h, line, offset, name=None) -> None:
+    def __init__(self, x, y, w, h, line, offset, name=None, frame=(0.0, 0.0)) -> None:
         self.x, self.y, self.w, self.h = x, y, w, h
         self.line, self.offset, self.name = line, offset, name
+        self.frame = frame  # the enclosing translate; canvas minus frame is what the file says
 
     @property
     def right(self) -> float:
@@ -109,7 +110,7 @@ class Rect:
         """How a message names the box: its own label, else where it is."""
         if self.name:
             return f"'{self.name}'"
-        return f"the box at {self.x:g},{self.y:g} ({self.w:g}x{self.h:g})"
+        return f"the box at {self.x - self.frame[0]:g},{self.y - self.frame[1]:g} ({self.w:g}x{self.h:g})"
 
 
 def parse_rects(source: str) -> list[Rect]:
@@ -122,7 +123,7 @@ def parse_rects(source: str) -> list[Rect]:
         if None in (x, y, w, h):
             continue
         rects.append(Rect(x + frame[0], y + frame[1], w, h,
-                          source.count("\n", 0, start) + 1, start))
+                          source.count("\n", 0, start) + 1, start, frame=frame))
     name_rects(rects, source)
     return rects
 
@@ -429,14 +430,14 @@ def shifted(segments: list[Segment], frame: Offset) -> list[Segment]:
     return [(kind, x1 + dx, y1 + dy, x2 + dx, y2 + dy) for kind, x1, y1, x2, y2 in segments]
 
 
-def connectors(source: str) -> list[tuple[int, str, list[Segment] | None]]:
-    """Return (line number, short label, segments) for every arrowed connector.
+def connectors(source: str) -> list[tuple[int, str, list[Segment] | None, Offset]]:
+    """Return (line number, short label, segments, translate) for every arrowed connector.
 
     Segments are None for a path the parser cannot read, so the caller can
     fail closed instead of passing a connector nothing checked.
     """
 
-    found: list[tuple[int, str, list[Segment] | None]] = []
+    found: list[tuple[int, str, list[Segment] | None, Offset]] = []
     for tag, attrs, start, frame in shapes(source):
         if tag == "rect" or frame is None:
             continue
@@ -457,9 +458,9 @@ def connectors(source: str) -> list[tuple[int, str, list[Segment] | None]]:
             segments = path_segments(d)
             label = f'<path d="{d if len(d) <= 48 else d[:45] + "..."}">'
         if segments is None:
-            found.append((line, label, None))
+            found.append((line, label, None, frame))
         elif segments:
-            found.append((line, label, shifted(segments, frame)))
+            found.append((line, label, shifted(segments, frame), frame))
     return found
 
 
@@ -476,7 +477,7 @@ def stroked_nodes(source: str) -> list[Rect]:
         if stroke in {"none", "transparent"} or number(attrs, "stroke-width") == 0:
             continue
         line = source.count("\n", 0, start) + 1
-        nodes.append(Rect(x + frame[0], y + frame[1], w, h, line, start, names.get(start)))
+        nodes.append(Rect(x + frame[0], y + frame[1], w, h, line, start, names.get(start), frame))
     return nodes
 
 
@@ -563,9 +564,9 @@ BORDER_CLEARANCE = 12.0  # how far a stretch moved off a node edge should sit fr
 def check_connectors(path: Path, source: str) -> list[str]:
     nodes = stroked_nodes(source)
     findings: list[str] = []
-    ports: list[tuple[int, float, float, int, str, str, int]] = []
-    parsed: list[tuple[int, str, list[Segment]]] = []
-    for ident, (line, label, segments) in enumerate(connectors(source)):
+    ports: list[tuple[int, float, float, int, str, str, int, Offset]] = []
+    parsed: list[tuple[int, str, list[Segment], Offset]] = []
+    for ident, (line, label, segments, frame) in enumerate(connectors(source)):
         if segments is None:
             findings.append(
                 f"{path.name}:{line}: connector {label} has path data the checker cannot parse"
@@ -574,12 +575,14 @@ def check_connectors(path: Path, source: str) -> list[str]:
             continue
         name = arrow_name(segments, nodes)
         where = f"{path.name}:{line}: {name}"
-        parsed.append((line, name, segments))
+        parsed.append((line, name, segments, frame))
+        fx, fy = frame  # report coordinates as the file writes them, inside any translate
         for kind, x1, y1, x2, y2 in segments:
             if kind == "line" and abs(x1 - x2) > AXIS_TOLERANCE and abs(y1 - y2) > AXIS_TOLERANCE:
+                a, b, c, d = x1 - fx, y1 - fy, x2 - fx, y2 - fy
                 findings.append(
-                    f"{where} has a diagonal segment {x1:g},{y1:g} -> {x2:g},{y2:g}"
-                    f" - make it a right-angle elbow: run to {x2:g},{y1:g}, then to {x2:g},{y2:g}"
+                    f"{where} has a diagonal segment {a:g},{b:g} -> {c:g},{d:g}"
+                    f" - make it a right-angle elbow: run to {c:g},{b:g}, then to {c:g},{d:g}"
                 )
                 break
         for segment in segments:
@@ -589,7 +592,7 @@ def check_connectors(path: Path, source: str) -> list[str]:
             if hit:
                 node, side = hit
                 _, x1, y1, x2, y2 = segment
-                axis, at = ("y", y1) if side in {"top", "bottom"} else ("x", x1)
+                axis, at = ("y", y1 - fy) if side in {"top", "bottom"} else ("x", x1 - fx)
                 away = -BORDER_CLEARANCE if side in {"top", "left"} else BORDER_CLEARANCE
                 findings.append(
                     f"{where} runs along the {side} edge of {node} (line {node.line}) at {axis}={at:g}"
@@ -610,16 +613,16 @@ def check_connectors(path: Path, source: str) -> list[str]:
                     gap = abs(py - cy)
                     tx, ty = px, cy + (SHARED_PORT_MIN if cy == node.y else -SHARED_PORT_MIN)
                 findings.append(
-                    f"{where} attaches at {px:g},{py:g}, only {gap:g}px from the {vertical(cy, node)}-"
+                    f"{where} attaches at {px - fx:g},{py - fy:g}, only {gap:g}px from the {vertical(cy, node)}-"
                     f"{horizontal(cx, node)} corner of {node} (line {node.line}), where the rounded"
-                    f" corner hides which side it uses - slide the port to {tx:g},{ty:g},"
+                    f" corner hides which side it uses - slide the port to {tx - fx:g},{ty - fy:g},"
                     f" {SHARED_PORT_MIN:g}px from the corner"
                 )
                 break
         for (px, py), role in zip(ends, ("start", "end")):
             for index, node in enumerate(nodes):
                 if attached(px, py, node):
-                    ports.append((index, px, py, line, name, role, ident))
+                    ports.append((index, px, py, line, name, role, ident, frame))
     findings.extend(shared_ports(path, nodes, ports))
     findings.extend(stacked_connectors(path, parsed))
     findings.extend(crossings(path, parsed, nodes))
@@ -637,23 +640,52 @@ def horizontal(cx: float, node: Rect) -> str:
 CROSS_INSET = 2.0  # a point must sit this far inside a node to count as crossing it
 
 
-def samples(segments: list[Segment]) -> list[tuple[float, float]]:
-    """Points about 1px apart along a connector."""
+def clip(segment: Segment, box: tuple[float, float, float, float]) -> Segment | None:
+    """The part of a segment inside a box (Liang-Barsky), or None."""
+
+    kind, x1, y1, x2, y2 = segment
+    left, top, right, bottom = box
+    dx, dy = x2 - x1, y2 - y1
+    low, high = 0.0, 1.0
+    for p, q in ((-dx, x1 - left), (dx, right - x1), (-dy, y1 - top), (dy, bottom - y1)):
+        if p == 0:
+            if q < 0:
+                return None
+            continue
+        t = q / p
+        if p < 0:
+            low = max(low, t)
+        else:
+            high = min(high, t)
+        if low > high:
+            return None
+    return kind, x1 + dx * low, y1 + dy * low, x1 + dx * high, y1 + dy * high
+
+
+def samples(segments: list[Segment], box: tuple[float, float, float, float]) -> list[tuple[float, float]]:
+    """Points about 1px apart along the parts of a connector inside a box.
+
+    Clipping first keeps the work to the box's size, however far the arrow runs.
+    """
 
     points = []
-    for _, x1, y1, x2, y2 in segments:
+    for segment in segments:
+        piece = clip(segment, box)
+        if piece is None:
+            continue
+        _, x1, y1, x2, y2 = piece
         steps = max(1, math.ceil(math.hypot(x2 - x1, y2 - y1)))
         points.extend((x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps) for i in range(steps + 1))
     return points
 
 
 def crossings(
-    path: Path, parsed: list[tuple[int, str, list[Segment]]], nodes: list[Rect]
+    path: Path, parsed: list[tuple[int, str, list[Segment], Offset]], nodes: list[Rect]
 ) -> list[str]:
     """Report a connector that runs through a node it does not start or end at."""
 
     findings: list[str] = []
-    for line, name, segments in parsed:
+    for line, name, segments, (fx, fy) in parsed:
         left, top, right, bottom = bounds(segments, 0.0)
         ends = ((segments[0][1], segments[0][2]), (segments[-1][3], segments[-1][4]))
         for node in nodes:
@@ -662,24 +694,24 @@ def crossings(
             # An end on or near the node attaches to it; an end inside it means a zone around it.
             if any(outside_distance(px, py, node) <= ENDPOINT_REACH for px, py in ends):
                 continue
+            box = (node.x + CROSS_INSET, node.y + CROSS_INSET, node.right - CROSS_INSET, node.bottom - CROSS_INSET)
             inside = [
-                (px, py) for px, py in samples(segments)
-                if node.x + CROSS_INSET < px < node.right - CROSS_INSET
-                and node.y + CROSS_INSET < py < node.bottom - CROSS_INSET
+                (px, py) for px, py in samples(segments, box)
+                if box[0] < px < box[2] and box[1] < py < box[3]
             ]
             if not inside:
                 continue
             xs, ys = [p[0] for p in inside], [p[1] for p in inside]
             if max(xs) - min(xs) >= max(ys) - min(ys):  # passes across: go over or under
                 at = sum(ys) / len(ys)
-                span = f"from x={min(xs):.0f} to x={max(xs):.0f} at y={at:.0f}"
-                above, below = node.y - BORDER_CLEARANCE, node.bottom + BORDER_CLEARANCE
+                span = f"from x={min(xs) - fx:.0f} to x={max(xs) - fx:.0f} at y={at - fy:.0f}"
+                above, below = node.y - BORDER_CLEARANCE - fy, node.bottom + BORDER_CLEARANCE - fy
                 detour = (f"above it at y={above:g}" if at - node.y <= node.bottom - at
                           else f"below it at y={below:g}")
             else:  # passes down through: go left or right
                 at = sum(xs) / len(xs)
-                span = f"from y={min(ys):.0f} to y={max(ys):.0f} at x={at:.0f}"
-                before, after = node.x - BORDER_CLEARANCE, node.right + BORDER_CLEARANCE
+                span = f"from y={min(ys) - fy:.0f} to y={max(ys) - fy:.0f} at x={at - fx:.0f}"
+                before, after = node.x - BORDER_CLEARANCE - fx, node.right + BORDER_CLEARANCE - fx
                 detour = (f"left of it at x={before:g}" if at - node.x <= node.right - at
                           else f"right of it at x={after:g}")
             findings.append(
@@ -728,9 +760,10 @@ def overlaps(path: Path, nodes: list[Rect]) -> list[str]:
                 "down": a.bottom + NODE_GAP - b.y, "up": b.bottom - (a.y - NODE_GAP),
             }
             direction, by = min(moves.items(), key=lambda item: item[1])
+            bx, by_ = b.x - b.frame[0], b.y - b.frame[1]
             to = {
-                "right": f"x={b.x + by:g}", "left": f"x={b.x - by:g}",
-                "down": f"y={b.y + by:g}", "up": f"y={b.y - by:g}",
+                "right": f"x={bx + by:g}", "left": f"x={bx - by:g}",
+                "down": f"y={by_ + by:g}", "up": f"y={by_ - by:g}",
             }[direction]
             findings.append(
                 f"{path.name}:{b.line}: {a} (line {a.line}) and {b} overlap by {dx:g}x{dy:g}px"
@@ -805,13 +838,13 @@ def shared_run(a: list[Segment], b: list[Segment]) -> float:
 
 
 def stacked_connectors(
-    path: Path, parsed: list[tuple[int, str, list[Segment]]]
+    path: Path, parsed: list[tuple[int, str, list[Segment], Offset]]
 ) -> list[str]:
     """Report two connectors drawn on top of each other (primitives-core rule 3)."""
 
     findings: list[str] = []
-    for i, (line_a, label_a, segments_a) in enumerate(parsed):
-        for line_b, label_b, segments_b in parsed[i + 1 :]:
+    for i, (line_a, label_a, segments_a, _) in enumerate(parsed):
+        for line_b, label_b, segments_b, _ in parsed[i + 1 :]:
             shared = max(shared_run(segments_a, segments_b), shared_run(segments_b, segments_a))
             if shared > BORDER_MIN_RUN:
                 findings.append(
@@ -823,37 +856,49 @@ def stacked_connectors(
 
 
 def shared_ports(
-    path: Path, nodes: list[Rect], ports: list[tuple[int, float, float, int, str, str, int]]
+    path: Path, nodes: list[Rect], ports: list[tuple[int, float, float, int, str, str, int, Offset]]
 ) -> list[str]:
     """Report two connectors leaving, or two arriving, at one point on a node.
 
     A head-to-tail joint, where one arrow lands and the next leaves, is a chain
     the reader traces in order (Medallion's documented promotion joints), so it
-    is not reported. Two starts are a fork and two ends are a merge.
+    is not reported. Two starts are a fork and two ends are a merge. Each
+    crowded edge is reported once, with the rule 4 spacing for every port on
+    it, so applying the fix cannot bounce a port into a corner and back.
     """
 
     findings: list[str] = []
-    for i, (node_a, ax, ay, line_a, label_a, role_a, id_a) in enumerate(ports):
-        for node_b, bx, by, line_b, label_b, role_b, id_b in ports[i + 1 :]:
+    reported: set[tuple[int, str]] = set()
+    for i, (node_a, ax, ay, line_a, label_a, role_a, id_a, _) in enumerate(ports):
+        for node_b, bx, by, line_b, label_b, role_b, id_b, frame in ports[i + 1 :]:
             if node_a != node_b or id_a == id_b or role_a != role_b:
                 continue
             node = nodes[node_a]
             side_a, length, along_a = port_edge(ax, ay, node)
             side_b, _, along_b = port_edge(bx, by, node)
-            if side_a != side_b:
+            if side_a != side_b or (node_a, side_a) in reported:
                 continue
             minimum = SMALL_PORT_MIN if length < SMALL_EDGE else SHARED_PORT_MIN
             gap = abs(along_a - along_b)
-            if gap < minimum:
-                verb = "leave" if role_a == "start" else "arrive at"
-                axis = "x" if side_a in {"top", "bottom"} else "y"
-                target = along_a + (minimum if along_b >= along_a else -minimum)
-                findings.append(
-                    f"{path.name}:{line_b}: {label_b} and {label_a} (line {line_a}) both {verb}"
-                    f" the {side_a} edge of {node} (line {node.line}) only {gap:g}px apart"
-                    f" - move this port {minimum - gap:g}px along the edge (to {axis}={target:g})"
-                    f" so they sit {minimum:g}px apart"
-                )
+            if gap >= minimum:
+                continue
+            reported.add((node_a, side_a))
+            # Rule 4: N connectors on one edge sit at L * k / (N + 1), in their current order.
+            on_edge = sorted({
+                ident: along for index, px, py, *_rest, ident, _f in ports
+                if index == node_a and port_edge(px, py, node)[0] == side_a
+                for along in [port_edge(px, py, node)[2]]
+            }.values())
+            horizontal_edge = side_a in {"top", "bottom"}
+            axis, origin = ("x", node.x - frame[0]) if horizontal_edge else ("y", node.y - frame[1])
+            spots = ", ".join(f"{origin + length * k / (len(on_edge) + 1):.0f}" for k in range(1, len(on_edge) + 1))
+            verb = "leave" if role_a == "start" else "arrive at"
+            findings.append(
+                f"{path.name}:{line_b}: {label_b} and {label_a} (line {line_a}) both {verb}"
+                f" the {side_a} edge of {node} (line {node.line}) only {gap:g}px apart"
+                f" - space the {len(on_edge)} ports on that edge at {axis}={spots}"
+                f" (evenly, rule 4), keeping their order"
+            )
     return findings
 
 
@@ -880,8 +925,8 @@ def check(path: Path) -> list[str]:
                 "left": mask.right - node.x + MASK_CLEARANCE, "right": node.right - mask.x + MASK_CLEARANCE,
             }
             direction, by = min(moves.items(), key=lambda item: item[1])
-            tx = mask.x + {"left": -by, "right": by}.get(direction, 0.0)
-            ty = mask.y + {"up": -by, "down": by}.get(direction, 0.0)
+            tx = mask.x - mask.frame[0] + {"left": -by, "right": by}.get(direction, 0.0)
+            ty = mask.y - mask.frame[1] + {"up": -by, "down": by}.get(direction, 0.0)
             label = f"the label '{mask.name}'" if mask.name else f"the label mask at {mask.x:g},{mask.y:g}"
             findings.append(
                 f"{path.name}:{mask.line}: {label} is covered by {node}, drawn later at line"

@@ -704,12 +704,15 @@ def check_viewbox(source: str, errors: list[str]) -> None:
             ):
                 if overshoot > VIEWBOX_TOLERANCE and overshoot > worst.get(side, (0.0, ""))[0]:
                     worst[side] = (overshoot, label)
-        for side, (overshoot, label) in worst.items():
+        # One viewBox that holds every clipped side, so fixing one message cannot undo another.
+        bigger = list(numbers)
+        for side, (overshoot, _label) in worst.items():
             grow = grid_up(overshoot)
-            bigger = list(numbers)
             bigger[2 if side in {"left", "right"} else 3] += grow
             if side in {"left", "top"}:
                 bigger[0 if side == "left" else 1] -= grow
+        for side, (overshoot, label) in worst.items():
+            grow = grid_up(overshoot)
             away = {"left": "right", "right": "left", "top": "down", "bottom": "up"}[side]
             errors.append(
                 f"svg {number}: {label} paints {overshoot:g}px past the viewBox {side} edge "
@@ -1029,16 +1032,28 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                 past_left, past_right = left - start, start + width - right
                 side = ("both sides" if min(past_left, past_right) > 0
                         else "the left" if past_left > past_right else "the right")
-                # Keep the label's own inset from the edge it is anchored to, at least 8px a side.
-                inset = max(8.0, x - left if anchor == "start" else right - x if anchor == "end" else 8.0)
-                needed = grid_up(width + 2 * inset)
+                # Measure from where the label is anchored, with 8px clear of each edge it grows toward.
+                pad = 8.0
+                if anchor == "middle":
+                    room = 2 * (min(x - left, right - x) - pad)
+                    needed = grid_up(width + 2 * pad)
+                    centered = abs((left + right) / 2 - x) <= 1
+                    keep = "" if centered else f" centered on x={x:g}"
+                elif anchor == "end":
+                    room = x - left - pad
+                    needed = grid_up(right - x + width + pad)
+                    keep = ", keeping its right edge"
+                else:
+                    room = right - x - pad
+                    needed = grid_up(x - left + width + pad)
+                    keep = ", keeping its left edge"
                 label = text.strip()
-                fits = int((right - left - 2 * inset) / (width / len(label))) if label else 0
+                fits = int(room / (width / len(label))) if label and room > 0 else 0
                 shorten = f", or cut the label to {fits} characters" if fits > 0 else ""
                 errors.append(
                     f"svg {number}: text {label!r} at ({x:g}, {y:g}) is about {width:.0f}px wide "
                     f"and overflows its {right - left:g}px box by {overshoot:.0f}px on {side}; "
-                    f"widen the box to {needed:g}px{shorten} "
+                    f"widen the box to {needed:g}px{keep}{shorten} "
                     "(budget: 0.60em sans, 0.62em mono per char)"
                 )
 

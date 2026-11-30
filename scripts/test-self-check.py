@@ -316,6 +316,10 @@ def main() -> int:
          " or move it 20px left"),
         ("line past the left edge grows the origin", '<line x1="-20" y1="5" x2="10" y2="5"/>',
          'grow the viewBox to "-20 0 1020 480" or move it 20px right'),
+        # Two clipped sides share one viewBox, so applying either message fixes both.
+        ("both sides clipped give one viewBox",
+         '<line x1="-20" y1="5" x2="10" y2="5"/><rect x="990" y="10" width="30" height="10"/>',
+         'past the viewBox right edge and is clipped; grow the viewBox to "-20 0 1040 480"'),
         ("translated text above the top edge",
          '<g transform="translate(10, -30)"><text x="5" y="10">Late</text></g>',
          "past the viewBox top edge"),
@@ -416,8 +420,12 @@ def main() -> int:
     # A start-anchored label keeps its own inset, here 8px, on both sides of the wider box.
     check_fail("start-anchored overflow keeps its inset",
                fit_svg(box + '<text x="8" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),
-               "overflows its 100px box by 28px on the right; widen the box to 136px,"
+               "overflows its 100px box by 28px on the right; widen the box to 136px, keeping its left edge,"
                " or cut the label to 14 characters")
+    # An off-centre middle anchor: only the room on its nearer side counts, twice.
+    check_fail("off-centre middle-anchored overflow",
+               fit_svg(box + '<text x="10" y="32" font-size="10" text-anchor="middle">ABCDEFGHIJKLMNOPQRST</text>'),
+               "overflows its 100px box by 50px on the left; widen the box to 136px centered on x=10")
     check_fail("box painted through inline style",
                fit_svg('<rect x="0" y="12" width="100" height="40" style="fill:#ececec;stroke:#2d3142"/>'
                        '<text x="4" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),

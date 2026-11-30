@@ -410,8 +410,28 @@ def main() -> int:
         "crowded ports give the distance to add",
         document(labelled(100, 60, 160, 64, "API")
                  + f'<path d="M 260,80 H 300" {arrow}/><path d="M 260,90 H 280 Q 288,90 288,98 V 140" {arrow}/>'),
-        "both leave the right edge of 'API' (line 1) only 10px apart - move this port 2px along"
-        " the edge (to y=92) so they sit 12px apart",
+        "both leave the right edge of 'API' (line 1) only 10px apart - space the 2 ports on that"
+        " edge at y=81, 103 (evenly, rule 4), keeping their order",
+    )
+    # Two ports near the bottom corner: the spacing must not push one into the corner.
+    check_message(
+        "crowded ports near a corner are spread clear of it",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,112 H 300" {arrow}/><path d="M 260,116 H 280 Q 288,116 288,124 V 160" {arrow}/>'),
+        "space the 2 ports on that edge at y=81, 103",
+    )
+    # Targets are the values to type into the file, inside any translate.
+    check_message(
+        "overlap target is local to its translate",
+        document('<g transform="translate(400 0)">' + labelled(100, 60, 160, 64, "API")
+                 + labelled(248, 60, 160, 64, "Cache") + "</g>"),
+        "move 'Cache' right 36px (to x=284)",
+    )
+    check_message(
+        "crossing detour is local to the arrow's translate",
+        document('<g transform="translate(0 100)">' + labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API")
+                 + labelled(300, 60, 80, 48, "DB") + f'<path d="M 100,84 H 300" {arrow}/></g>'),
+        "from x=163 to x=237 at y=84, so it reads as attached to 'API' - route it above it at y=48",
     )
 
     # Two nodes that partly overlap: move the later one the shortest way out.
@@ -451,6 +471,16 @@ def main() -> int:
         "the arrow from 'Web' to 'DB' runs through 'API' (line 1) from x=163 to x=237 at y=84,"
         " so it reads as attached to 'API' - route it above it at y=48, or move 'API' out of its way",
     )
+    # A huge straight arrow is clipped to each box before sampling, so it stays cheap.
+    import time
+    began = time.monotonic()
+    check(
+        "a two-billion-unit arrow through a box",
+        document(labelled(160, 60, 80, 48, "API") + f'<path d="M -1000000000,84 H 1000000000" {arrow}/>'),
+        1,
+    )
+    if time.monotonic() - began > 5:
+        failures.append("a two-billion-unit arrow took more than 5s to check")
     check(
         "connector routed around a node",
         document(three + f'<path d="M 60,60 V 40 H 340 V 60" {arrow}/>'),
