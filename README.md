@@ -514,6 +514,39 @@ What never carries over: source or renderer coordinates, source palette, source 
 
 ---
 
+## Check committed diagrams in CI
+
+Diagrams kept in a repository can go stale: someone edits a label, the box no longer fits it, and nobody looks at the picture again. A reusable GitHub Action runs the skill's own checks, `self_check.py` and `verify_geometry.py`, on every push and pull request, and fails the run when a diagram has a problem. Each problem shows up as an annotation on the file and line, worded the way the checks word it: which parts, by how many px, and what to move.
+
+Add `.github/workflows/diagrams.yml` to your repository:
+
+```yaml
+name: Diagrams
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: cathrynlavery/diagram-design@main
+        with:
+          files: docs/diagrams/**/*.html
+```
+
+`files` takes one or more globs, separated by spaces or new lines; `**` reaches into subfolders. A pattern that matches no files fails the run, so a renamed folder cannot turn the check off without anyone noticing. The action needs Python 3.9 or later on the runner, which GitHub's hosted runners have, and nothing else. Replace `@main` with a full commit SHA if you want updates to reach your CI only after you review them.
+
+To run the same check without GitHub, from a checkout of this repository:
+
+```bash
+python3 scripts/check-diagrams.py 'docs/diagrams/**/*.html'
+```
+
+---
+
 ## Export to PNG / SVG
 
 Diagrams ship as self-contained HTML, but you can export the diagram itself for Figma, slides, or social cards. SVG export also carries CDATA-wrapped diagram CSS, including selectors bound to the original SVG root, and preserves quoted selector values containing comment delimiters. Numeric character references in SVG text and attributes retain their HTML meaning (for example, `&#128;` stays `€`). Use the slash command for your agent:
@@ -608,6 +641,7 @@ diagram-design/
 ├── .codex-plugin/                    # Codex plugin manifest
 ├── .factory-plugin/                  # Factory Droid marketplace + plugin manifest
 ├── .qoder-plugin/                    # Qoder native plugin manifest
+├── action.yml                        # reusable GitHub Action: check committed diagrams
 ├── commands/
 │   ├── export-diagram.md             # plugin export command
 │   ├── import-drawio.md              # plugin draw.io import command
@@ -780,6 +814,7 @@ No matter how many types exist, the agent only reads the one you need. Add a new
 - The output is one `.html` file that opens double-clicked, offline, with no network requests beyond Google Fonts, and none at all with system fonts.
 - Screen readers announce the diagram's title and description; `prefers-reduced-motion` shows the complete static frame.
 - `python3 skills/diagram-design/scripts/self_check.py <file>` prints `OK` on the generated file (add `--offline` to also fail on the Google Fonts link).
+- `python3 skills/diagram-design/scripts/verify_geometry.py <file>` reports 0 findings. When it does find something, the message names the boxes by their labels and says how far to move what, for example `'API' (line 41) and 'Cache' overlap by 12x64px - move 'Cache' right 36px (to x=284)`.
 - After brand onboarding, new diagrams use your site's paper, ink, accent, and fonts, with a fidelity receipt naming each.
 
 If any of these fail, that's a bug worth filing.

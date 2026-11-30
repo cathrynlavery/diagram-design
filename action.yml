@@ -1,0 +1,24 @@
+name: diagram-design check
+description: Re-check committed diagram-design HTML diagrams on every push and pull request, and fail when one has a layout or accessibility problem.
+author: Cathryn Lavery
+branding:
+  icon: check-square
+  color: orange
+
+inputs:
+  files:
+    description: Diagram HTML files to check. Globs relative to the repository root, separated by spaces or new lines; ** reaches into subfolders. A pattern that matches nothing fails the check.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check diagrams
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        RUNNER: ${{ github.action_path }}/scripts/check-diagrams.py
+      run: |
+        python="$(command -v python3 || command -v python)" || { echo "::error::diagram-design needs Python 3.9 or later on the runner"; exit 1; }
+        set -f  # pass patterns through unexpanded; the runner expands ** itself
+        "$python" "$RUNNER" $FILES
