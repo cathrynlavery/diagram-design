@@ -178,10 +178,11 @@ def export(arguments: dict) -> list[dict]:
     out = path.with_suffix(f".{fmt}")
     if out.is_dir():
         raise ToolError(f"{out} is a folder; move it before exporting")
-    # Write beside the source under a temporary name, then swap it in. os.replace swaps the
-    # directory entry itself, so a symlink at the output name is replaced, never followed.
-    staged = out.with_name(f".{out.stem}.{os.getpid()}.tmp{out.suffix}")  # exporters read the format from the suffix
-    try:
+    # Write into a private, unpredictable folder beside the source (mkdtemp, mode 0700), then
+    # swap the file in. Nobody else can plant a link at the staging path, and os.replace swaps
+    # the directory entry itself, so a symlink at the output name is replaced, never followed.
+    with tempfile.TemporaryDirectory(prefix=".diagram-design-", dir=out.parent) as private:
+        staged = Path(private) / f"export{out.suffix}"  # exporters read the format from the suffix
         if fmt == "svg":
             errors = io.StringIO()
             with contextlib.redirect_stderr(errors):
@@ -193,8 +194,6 @@ def export(arguments: dict) -> list[dict]:
         else:
             run_browser(playwright_module("export_pdf").export_pdf, path, staged)
         os.replace(staged, out)
-    finally:
-        staged.unlink(missing_ok=True)
     return [{"type": "text", "text": f"Wrote {out}"}]
 
 

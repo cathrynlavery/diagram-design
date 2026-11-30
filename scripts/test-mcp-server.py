@@ -155,7 +155,7 @@ def main() -> int:
             expect("export does not write through a symlink",
                    elsewhere.read_text(encoding="utf-8") == "keep" and not target.is_symlink()
                    and target.read_text(encoding="utf-8").lstrip().startswith("<"), target)
-            expect("export leaves no staging file", not list(Path(scratch).glob(".*.tmp.*")))
+            expect("export leaves no staging file", not list(Path(scratch).glob(".diagram-design-*")))
         svg = copy.with_suffix(".svg")
         expect("export writes the SVG beside its source",
                text_of(by_id[6]) == f"Wrote {svg.resolve()}" and svg.read_text(encoding="utf-8").lstrip().startswith("<"),
