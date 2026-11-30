@@ -637,24 +637,41 @@ def leaves_sideways(px: float, py: float, nodes: list[Rect]) -> bool | None:
 
 
 def elbow(x1: float, y1: float, x2: float, y2: float, nodes: list[Rect], frame: Offset) -> str:
-    """Waypoints for an orthogonal route that meets each end's edge at a right angle."""
+    """Waypoints for an orthogonal route that meets each end's edge at a right angle.
+
+    Bends are tried at the midpoint and then near each end, and the first route whose
+    legs clear every other box is suggested. If none does, the message says which box
+    the route still has to go around, so following it never hides a new crossing.
+    """
 
     start, end = leaves_sideways(x1, y1, nodes), leaves_sideways(x2, y2, nodes)
     start = end if start is None else start
     end = start if end is None else end
     if start is None:
         start = end = True
-    mx, my = round((x1 + x2) / 8) * 4, round((y1 + y2) / 8) * 4  # midpoint on the 4px grid
+    grid = lambda v: round(v / 4) * 4  # noqa: E731
     if start and end:
-        points = [(mx, y1), (mx, y2), (x2, y2)]
+        bends = [grid((x1 + x2) / 2), grid(x1 + math.copysign(24, x2 - x1)), grid(x2 - math.copysign(24, x2 - x1))]
+        routes = [[(mx, y1), (mx, y2), (x2, y2)] for mx in bends]
     elif not start and not end:
-        points = [(x1, my), (x2, my), (x2, y2)]
+        bends = [grid((y1 + y2) / 2), grid(y1 + math.copysign(24, y2 - y1)), grid(y2 - math.copysign(24, y2 - y1))]
+        routes = [[(x1, my), (x2, my), (x2, y2)] for my in bends]
     elif start:
-        points = [(x2, y1), (x2, y2)]
+        routes = [[(x2, y1), (x2, y2)]]
     else:
-        points = [(x1, y2), (x2, y2)]
+        routes = [[(x1, y2), (x2, y2)]]
+    ends = [n for n in (end_node(x1, y1, nodes), end_node(x2, y2, nodes)) if n is not None]
+    others = [n for n in nodes if not any(n is e for e in ends)]
+    blocker = None
+    for points in routes:
+        legs = [("line", ax, ay, bx, by) for (ax, ay), (bx, by) in zip([(x1, y1)] + points, points)]
+        blocker = next((n for n in others if any(clip(leg, (n.x + CROSS_INSET, n.y + CROSS_INSET,
+                        n.right - CROSS_INSET, n.bottom - CROSS_INSET)) for leg in legs)), None)
+        if blocker is None:
+            break
     fx, fy = frame
-    return "run to " + ", then to ".join(f"{x - fx:g},{y - fy:g}" for x, y in points)
+    route = "run to " + ", then to ".join(f"{x - fx:g},{y - fy:g}" for x, y in points)
+    return route if blocker is None else f"{route} (this still passes {blocker}; route around it)"
 
 
 def vertical(cy: float, node: Rect) -> str:

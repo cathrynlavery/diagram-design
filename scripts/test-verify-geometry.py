@@ -452,6 +452,28 @@ def main() -> int:
         "run to 240,44, then to 240,120",
     )
     check("the suggested L-route is clean", document(top_entry + f'<path d="M 100,44 H 240 V 120" {arrow}/>'), 0)
+    # The suggested elbow must not run through a box the diagonal itself misses.
+    detour = (labelled(20, 20, 80, 48, "Web") + labelled(300, 300, 80, 48, "DB")
+              + labelled(160, 80, 80, 40, "Cache"))
+    check_message(
+        "an elbow that would cross a third box bends elsewhere",
+        document(detour + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+        "make it a right-angle elbow: run to 124,44, then to 124,324, then to 300,324",
+    )
+    check("the elbow around the third box is clean",
+          document(detour + f'<path d="M 100,44 H 124 V 324 H 300" {arrow}/>'), 0)
+    boxed_in = (labelled(20, 20, 80, 48, "Web") + labelled(300, 300, 80, 48, "DB")
+                + labelled(104, 80, 192, 200, "Wall"))
+    # This diagonal also runs through Wall, so the crossing is reported too; the elbow names it.
+    with tempfile.TemporaryDirectory() as scratch:
+        candidate = Path(scratch) / "candidate.html"
+        candidate.write_text(document(boxed_in + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+                             encoding="utf-8")
+        found = module.check(candidate)
+    if not any("(this still passes 'Wall'; route around it)" in f for f in found):
+        failures.append(f"an elbow with no clear bend should name the box in its way: {found}")
+    else:
+        print("OK: an elbow with no clear bend names the box in its way")
     # Each top-level SVG is its own figure: boxes in different figures never collide.
     two_figures = (f"<!DOCTYPE html><html><body>{SVG_HEAD}" + labelled(100, 60, 160, 64, "A") + "</svg>"
                    + SVG_HEAD + labelled(120, 60, 160, 64, "B") + "</svg></body></html>")
