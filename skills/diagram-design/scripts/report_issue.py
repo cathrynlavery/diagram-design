@@ -97,15 +97,22 @@ TOKEN_RE = re.compile(
     r"|xox[abposr]-[A-Za-z0-9-]{10,}"
     r"|(?:AKIA|ASIA)[A-Z0-9]{16}"
 )
+SECRET_KEY = r"(?:api[_-]?key|access[_-]?key|secret|token|password|passwd|authorization)"
+# A quoted value is redacted whole, spaces and all, before the unquoted rule below sees it.
+QUOTED_ASSIGNMENT_RE = re.compile(rf"(?i)({SECRET_KEY}[\"']?\s*[:=]\s*)([\"'])(?!\[redacted)([^\n]*?)\2")
 ASSIGNMENT_RE = re.compile(
-    r"(?i)((?:api[_-]?key|access[_-]?key|secret|token|password|passwd|authorization)[\"']?\s*[:=]\s*[\"']?"
+    rf"(?i)({SECRET_KEY}[\"']?\s*[:=]\s*[\"']?"
     r"(?:bearer\s+)?|bearer\s+)(?!\[redacted)([^\s\"',;]{6,})"
 )
+URL_RE = re.compile(r"(https?://[^\s/?#\"'<>()\[\]]+)([^\s\"'<>()\[\]]*)")
+# One path or query part of a URL; long ones with letters and digits are access keys or signatures.
+URL_PART_RE = re.compile(r"(?<=[/?&=#;])[^/?&=#;]{24,}(?=[/?&=#;]|$)")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 # shortcut: a segment ends at whitespace, so in "/Volumes/My Disk/x.py" the word "My" survives; upgrade if a report leaks one.
 SEGMENT = r"[^\s/\\'\"`:;,()<>\[\]{}|]+"
 POSIX_PATH_RE = re.compile(rf"(?<![\w.~/:\\-])/(?:{SEGMENT}/)+({SEGMENT})?")
 TILDE_PATH_RE = re.compile(rf"(?<![\w~])~(?:[/\\]{SEGMENT})*[/\\]({SEGMENT})")
+UNC_PATH_RE = re.compile(rf"\\\\(?:{SEGMENT}\\)+({SEGMENT})?")
 WINDOWS_PATH_RE = re.compile(rf"\b[A-Za-z]:\\(?:{SEGMENT}\\)*({SEGMENT})?")
 IPV4_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 HEX_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
@@ -131,6 +138,8 @@ def scrub(text: str, home: str | None = None, counts: Counter | None = None) -> 
         return pattern.sub(replace, value)
 
     text = sub(TOKEN_RE, "token", "[redacted-token]", text)
+    text = sub(QUOTED_ASSIGNMENT_RE, "token", lambda m: f"{m.group(1)}{m.group(2)}[redacted-token]{m.group(2)}", text)
+    text = sub(URL_RE, "token", lambda m: m.group(1) + URL_PART_RE.sub(url_part, m.group(2)), text)
     text = sub(ASSIGNMENT_RE, "token", lambda m: m.group(1) + "[redacted-token]", text)
     text = sub(EMAIL_RE, "email", "[redacted-email]", text)
     home = os.path.expanduser("~") if home is None else home
@@ -140,6 +149,7 @@ def scrub(text: str, home: str | None = None, counts: Counter | None = None) -> 
         text = sub(home_re, "home path", lambda m: re.split(r"[/\\]", m.group(1))[-1] or "~", text)
     text = sub(TILDE_PATH_RE, "home path", lambda m: m.group(1), text)
     text = sub(POSIX_PATH_RE, "path", lambda m: m.group(1) or "[path]", text)
+    text = sub(UNC_PATH_RE, "path", lambda m: m.group(1) or "[path]", text)
     text = sub(WINDOWS_PATH_RE, "path", lambda m: m.group(1) or "[path]", text)
     text = sub(
         IPV4_RE,
@@ -150,6 +160,13 @@ def scrub(text: str, home: str | None = None, counts: Counter | None = None) -> 
     text = sub(HEX_RE, "token", "[redacted-token]", text)
     text = sub(BASE64_RE, "token", lambda m: m.group(0) if in_url(m) else "[redacted-token]", text)
     return text, counts
+
+
+def url_part(match: re.Match) -> str:
+    part = match.group(0)
+    has_letter = any(c.isalpha() for c in part)
+    has_digit = any(c.isdigit() for c in part)
+    return "[redacted-token]" if has_letter and has_digit else part
 
 
 def in_url(match: re.Match) -> bool:

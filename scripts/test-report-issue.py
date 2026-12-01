@@ -138,6 +138,18 @@ def main() -> int:
     text, counts = module.scrub("see ~/clients/acme/plan.html", home=HOME)
     check("typed ~ path keeps only its file name", text == "see plan.html" and counts["home path"] == 1, repr((text, counts)))
 
+    text, counts = module.scrub('{"password": "correct horse battery staple"}', home=HOME)
+    check("quoted password is redacted whole", "horse" not in text and "staple" not in text and counts["token"] == 1, repr((text, counts)))
+    text, counts = module.scrub("token='ab cd'", home=HOME)
+    check("short quoted secret is redacted", "ab cd" not in text and counts["token"] == 1, repr((text, counts)))
+    text, counts = module.scrub("get https://example.com/download/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90 now", home=HOME)
+    check("secret in a URL path is redacted, host kept", "Ab12Cd34" not in text and "https://example.com/download/" in text, repr((text, counts)))
+    text, counts = module.scrub("see https://example.com/x?sig=9f8e7d6c5b4a39281706aBcDeFgHiJkL&v=2", home=HOME)
+    check("secret in a URL query is redacted", "9f8e7d6c" not in text and "v=2" in text, repr((text, counts)))
+    text, counts = module.scrub("docs at https://github.com/cathrynlavery/diagram-design/blob/main/skills/diagram-design/SKILL.md", home=HOME)
+    check("ordinary URL survives", text == "docs at https://github.com/cathrynlavery/diagram-design/blob/main/skills/diagram-design/SKILL.md", repr((text, counts)))
+    text, counts = module.scrub(r"open \\server\ConfidentialClient\plan.html", home=HOME)
+    check("Windows network path keeps only its file name", text == "open plan.html" and counts["path"] == 1, repr((text, counts)))
     text, counts = module.scrub('File "/opt/tools/lib/render.py", line 3', home=HOME)
     check("other absolute path becomes its file name", text == 'File "render.py", line 3' and counts["path"] == 1, repr((text, counts)))
 
