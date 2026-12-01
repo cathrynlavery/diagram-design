@@ -52,6 +52,45 @@ def main() -> int:
             candidate.write_text(source, encoding="utf-8")
             check_pass(label, candidate)
 
+    explore_template = ASSET_DIR / "template-explore.html"
+    explore = explore_template.read_text(encoding="utf-8")
+    check_pass("shipped exploration template", explore_template)
+    opening = "<script data-diagram-explore>"
+    check_fail(
+        "modified exploration controller",
+        explore.replace(opening, opening + "void 0;", 1),
+        "must exactly match the controller in template-explore.html",
+    )
+    check_fail(
+        "missing exploration controller",
+        re.sub(r"<script data-diagram-explore>.*?</script>", "", explore, count=1, flags=re.DOTALL),
+        "needs the canonical data-diagram-explore controller",
+    )
+    check_fail(
+        "unknown exploration endpoint",
+        re.sub(r'data-to="[^"]+"', 'data-to="missing-endpoint"', explore, count=1),
+        "unknown data-to node",
+    )
+    check_fail(
+        "missing exploration kind",
+        re.sub(r' data-kind="[^"]+"', "", explore, count=1),
+        "needs data-kind",
+    )
+    check_fail(
+        "duplicate exploration node",
+        re.sub(r'data-node="[^"]+"', 'data-node="repeated"', explore, count=2),
+        "duplicate data-node ID",
+    )
+    check_fail(
+        "motion and exploration roots",
+        explore.replace("<main data-explore-root", "<main data-motion-root data-explore-root", 1),
+        "exploration and motion cannot share the same document",
+    )
+    check_fail(
+        "connection type without its own filter",
+        explore.replace('data-filter="http"', 'data-filter="sql"', 1),
+        "expected one filter per connection type",
+    )
     check_pass("shipped template", TEMPLATE)
     check_pass("shipped animated example", EXAMPLE)
     check_pass("shipped static example", STATIC_EXAMPLE)
