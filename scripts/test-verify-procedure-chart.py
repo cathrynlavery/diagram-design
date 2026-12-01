@@ -126,6 +126,7 @@ def mutations() -> None:
            "missing flow line EXP-001-01 -> EXP-001-03")
     expect("handoff id clash", once(src, 'data-proc-connector-id="EXP-H2"', 'data-proc-connector-id="EXP-H1"'),
            "duplicate handoff id")
+    expect("artifact named personnel", src.replace("EXP-001-A1", "personnel"), None)
     expect("handoff id is a block id", src.replace('"EXP-H1"', '"EXP-001-01"'), "duplicate handoff id")
     expect("undeclared handoff", re.sub(r'<path data-proc-connector="handoff"[^>]*data-from="EXP-001-09"[^>]*/>',
                                         "", src), "without a declared handoff")

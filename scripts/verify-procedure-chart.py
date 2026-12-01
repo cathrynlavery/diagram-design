@@ -546,9 +546,10 @@ def check_svg(svg: ET.Element) -> list[str]:
         errors.append("rows must run down the page in step order")
     # One symbol per track per row: two personnel symbols in a row, or two
     # symbols on one artifact line in a row, would make the order ambiguous.
-    seen_slots: set[tuple[int, str]] = set()
+    # The personnel track keys as None so no artifact ID can collide with it.
+    seen_slots: set[tuple[int, str | None]] = set()
     for aid, a in activities.items():
-        slot = (a["step"], a["artifact"] or "personnel")
+        slot = (a["step"], a["artifact"] or None)
         if slot in seen_slots:
             errors.append(f"activity {aid}: two symbols share step {a['step']} on one line")
         seen_slots.add(slot)
@@ -645,13 +646,13 @@ def check_svg(svg: ET.Element) -> list[str]:
 
     expected_flows: set[tuple[str, str]] = set()
     expected_handoffs: set[tuple[str, str]] = set()
-    lines = {"personnel": sorted((a for a in activities if activities[a]["track"] == "personnel"),
+    lines: dict[str | None, list[str]] = {None: sorted((a for a in activities if activities[a]["track"] == "personnel"),
                                  key=lambda a: activities[a]["step"])}
     for art in artifacts:
         lines[art] = sorted((a for a in activities if activities[a]["artifact"] == art),
                             key=lambda a: activities[a]["step"])
     for line_id, ids in lines.items():
-        if line_id != "personnel":
+        if line_id is not None:
             if not ids:
                 errors.append(f"artifact {line_id!r} has no activities")
                 continue
