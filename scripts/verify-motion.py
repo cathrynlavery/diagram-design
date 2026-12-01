@@ -206,11 +206,15 @@ def without_css_comments_and_strings(source: str) -> str:
         character = source[index]
         following = source[index + 1] if index + 1 < length else ""
         if character == "\\" and index + 1 < length:
+            # Keep a non-whitespace marker so escaped CSS tokens (e.g. `@media\z print`) cannot collapse into valid fallback rules.
             if source[index + 1 : index + 3] == "\r\n":
-                output.append("\r\n")
+                output.append("_\r\n")
                 index += 3
+            elif following in "\r\n\f":
+                output.append("_" + following)
+                index += 2
             else:
-                _append_masked_slice(output, source[index : index + 2])
+                output.append("__")
                 index += 2
             continue
         if character == "/" and following == "*":

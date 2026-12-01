@@ -282,6 +282,25 @@ def main() -> int:
             "unscoped data-motion-item hiding",
         )
         check(
+            "escaped-media-print-cannot-satisfy-print-fallback",
+            source.replace("@media print", r"@media\z print", 1),
+            "missing print CSS fallback",
+        )
+        check(
+            "escaped-newline-media-print-cannot-satisfy-print-fallback",
+            source.replace("@media print", "@media\\\nprint", 1),
+            "missing print CSS fallback",
+        )
+        check(
+            "escaped-reduced-motion-cannot-satisfy-fallback",
+            source.replace(
+                "prefers-reduced-motion: reduce",
+                r"prefers-reduced-motion\z: reduce",
+                1,
+            ),
+            "missing reduced-motion CSS fallback",
+        )
+        check(
             "reduced-motion-controls-visible",
             source.replace(
                 "[data-motion-controls] { display: none !important; }",
