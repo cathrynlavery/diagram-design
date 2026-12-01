@@ -28,6 +28,7 @@ COMMAND = ROOT / "commands/import-mermaid.md"
 PROMPT = ROOT / "prompts/import-mermaid.md"
 FLOW = ROOT / "scripts/fixtures/sample-flowchart.mmd"
 QUADRANT = ROOT / "scripts/fixtures/sample-quadrant.mmd"
+CLASS = ROOT / "scripts/fixtures/sample-class.mmd"
 README_FIXTURE = ROOT / "scripts/fixtures/sample-readme-with-mermaid.md"
 ADVERSARIAL = ROOT / "scripts/fixtures/sample-adversarial.mmd"
 EXAMPLE = ROOT / "skills/diagram-design/assets/example-import-mermaid.html"
@@ -170,6 +171,7 @@ def check_files() -> None:
         PROMPT,
         FLOW,
         QUADRANT,
+        CLASS,
         README_FIXTURE,
         ADVERSARIAL,
         EXAMPLE,
@@ -1767,6 +1769,662 @@ def check_quadrant_chart(tmp: Path) -> None:
     ok("quadrantChart parses, refuses named failures, and keeps docs in sync")
 
 
+def _write_mmd(tmp: Path, name: str, body: str) -> Path:
+    path = tmp / name
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def _class_edge(edge: dict) -> tuple:
+    return (
+        edge["source"],
+        edge["target"],
+        edge["kind"],
+        edge["arrowhead"],
+        edge["style"],
+        edge["label"],
+        edge["bidirectional"],
+        edge["undirected"],
+        edge["navigable"],
+        edge["source_cardinality"],
+        edge["target_cardinality"],
+    )
+
+
+def check_class_diagram(tmp: Path) -> None:
+    payload = json.loads(run_extract([str(CLASS), "--json"]))
+    diagram = payload["diagrams"][0]
+    nodes = {node["id"]: node for node in diagram["nodes"]}
+    if diagram["kind"] != "classDiagram" or diagram["direction"] != "LR":
+        fail(f"class fixture kind/direction drifted: {diagram['kind']!r} {diagram['direction']!r}")
+    if diagram["analysis"]["type_candidates"] != ["UML class"]:
+        fail(f"class type candidates drifted: {diagram['analysis']['type_candidates']!r}")
+    if len(diagram["nodes"]) != 10 or len(diagram["edges"]) != 8:
+        fail(
+            f"class fixture counts drifted: {len(diagram['nodes'])} nodes, "
+            f"{len(diagram['edges'])} edges"
+        )
+    if diagram["analysis"]["containers"] != 2 or diagram["analysis"]["max_depth"] != 1:
+        fail("class namespaces were not retained as containers")
+    expected_nodes = {
+        "Document": ("interface", "interface", ["+id string", "+save() bool"]),
+        "Invoice": ("class", "", ["+total() Money", "+add(line) bool", "+draft()$"]),
+        "Line": ("class", "", ["+amount int", "+label string"]),
+        "Account": ("class", "", ["+owner string", "+charge()*"]),
+        "Ledger": ("class", "service", []),
+        "Status": ("enum", "enumeration", []),
+        "billing": ("container", "", []),
+        "audit": ("container", "", []),
+        "billing.Entry": ("class", "", ["+post() bool", "+tags List<string>"]),
+        "audit.Entry": ("class", "", ["+token string"]),
+    }
+    for node_id, (shape, stereotype, fields) in expected_nodes.items():
+        node = nodes.get(node_id)
+        if node is None:
+            fail(f"class fixture lost {node_id}")
+        if (node["shape"], node["stereotype"], node["fields"]) != (shape, stereotype, fields):
+            fail(f"{node_id} drifted: {node['shape']!r} {node['stereotype']!r} {node['fields']!r}")
+    if nodes["Invoice"]["label"] != "Invoice<T>":
+        fail(f"generic label drifted: {nodes['Invoice']['label']!r}")
+    if nodes["Ledger"]["label"] != "General ledger":
+        fail(f"explicit class label drifted: {nodes['Ledger']['label']!r}")
+    if nodes["billing.Entry"]["parent"] != "billing" or nodes["audit.Entry"]["parent"] != "audit":
+        fail("namespaced classes did not stay in their namespaces")
+    if "billing.Entry" not in nodes["billing"]["children"] or "audit.Entry" not in nodes["audit"]["children"]:
+        fail("namespace containers lost their children")
+    expected_edges = [
+        ("Invoice", "Document", "inheritance", "inheritance", "solid", "", False, False, "", "", ""),
+        ("Invoice", "Line", "composition", "composition", "solid", "lines", False, False, "", "", ""),
+        ("Account", "Invoice", "aggregation", "aggregation", "solid", "holds", False, False, "", "", ""),
+        ("Ledger", "Account", "association", "association", "solid", "books", False, False, "", "1", "*"),
+        ("Invoice", "Ledger", "association", "association", "dashed", "posts", False, False, "", "", ""),
+        ("Account", "Document", "inheritance", "inheritance", "dashed", "", False, False, "", "", ""),
+        ("Invoice", "Status", "association", "association", "solid", "marked", False, True, "", "", ""),
+        (
+            "billing.Entry",
+            "audit.Entry",
+            "association",
+            "association",
+            "dashed",
+            "mirrors",
+            False,
+            True,
+            "",
+            "",
+            "",
+        ),
+    ]
+    actual_edges = [_class_edge(edge) for edge in diagram["edges"]]
+    if actual_edges != expected_edges:
+        fail(f"class relationships drifted: {actual_edges!r}")
+    if diagram["notes"] != ["open invoice"]:
+        fail(f"class note drifted: {diagram['notes']!r}")
+    if diagram["discarded"] != {
+        "style_directives": 4,
+        "click_handlers": 3,
+        "config_directives": 0,
+    }:
+        fail(f"class discard counts drifted: {diagram['discarded']!r}")
+    serialized = json.dumps(diagram)
+    for forbidden in ("example.invalid", "https://", "onOpen", "#fa1e1e", "#eeeeee"):
+        if forbidden in serialized:
+            fail(f"class JSON kept discarded content {forbidden!r}")
+    digest = run_extract([str(CLASS)])
+    for needle in (
+        "[0] classDiagram (10n/8e)",
+        "| id | label | shape | stereotype | depth | parent | deg | fields |",
+        "inheritance",
+        "composition",
+        "aggregation",
+        "association",
+        "billing\\.Entry",
+        "audit\\.Entry",
+        "Invoice&lt;T&gt;",
+        "interface",
+        "enumeration",
+        "cardinality 1 (source)",
+        "UML class",
+        "direction: LR",
+    ):
+        if needle not in digest:
+            fail(f"class digest missing {needle!r}")
+    for forbidden in ("example.invalid", "https://", "#fa1e1e"):
+        if forbidden in digest:
+            fail(f"class digest kept discarded content {forbidden!r}")
+
+    fenced = tmp / "model.md"
+    fenced.write_text(
+        "# Model\n\n```mermaid\n" + CLASS.read_text(encoding="utf-8") + "```\n",
+        encoding="utf-8",
+    )
+    fenced_diagram = json.loads(run_extract([str(fenced), "--json"]))["diagrams"][0]
+    if (
+        fenced_diagram["kind"] != diagram["kind"]
+        or fenced_diagram["nodes"] != diagram["nodes"]
+        or fenced_diagram["edges"] != diagram["edges"]
+    ):
+        fail("fenced classDiagram did not match the standalone fixture")
+
+    v2 = tmp / "sample-class-v2.mmd"
+    v2.write_text(
+        CLASS.read_text(encoding="utf-8").replace("classDiagram\n", "classDiagram-v2\n", 1),
+        encoding="utf-8",
+    )
+    v2_diagram = json.loads(run_extract([str(v2), "--json"]))["diagrams"][0]
+    if v2_diagram["kind"] != "classDiagram" or v2_diagram["nodes"] != diagram["nodes"]:
+        fail("classDiagram-v2 did not normalize to the classDiagram IR")
+    if v2_diagram["edges"] != diagram["edges"] or v2_diagram["direction"] != "LR":
+        fail("classDiagram-v2 changed relationships or direction")
+
+    merged = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "merge.mmd",
+                        'classDiagram\nclass Box\nclass Box["Crate"] {\n    +id int\n}\n'
+                        "class Box {\n    +name string\n}\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    if len(merged["nodes"]) != 1:
+        fail(f"duplicate class declarations did not merge: {merged['nodes']!r}")
+    box = merged["nodes"][0]
+    if box["id"] != "Box" or box["label"] != "Crate" or box["fields"] != ["+id int", "+name string"]:
+        fail(f"merged class lost its label or members: {box!r}")
+
+    hostile = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "hostile.mmd",
+                        'classDiagram\n'
+                        'class Widget["<script>alert(1)</script>"] {\n'
+                        "    +name <img src=x onerror=alert(1)>\n"
+                        "}\n"
+                        'note for Widget "<script>note</script>"\n'
+                        'click Widget "https://example.invalid/clicked"\n'
+                        'link Widget "https://example.invalid/linked"\n',
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    widget = hostile["nodes"][0]
+    if widget["label"] != "<script>alert(1)</script>":
+        fail(f"class label was interpreted: {widget['label']!r}")
+    if widget["fields"] != ["+name <img src=x onerror=alert(1)>"]:
+        fail(f"class member was interpreted: {widget['fields']!r}")
+    if hostile["notes"] != ["<script>note</script>"]:
+        fail(f"class note was interpreted: {hostile['notes']!r}")
+    if hostile["discarded"]["click_handlers"] != 2:
+        fail(f"click and link were not both counted: {hostile['discarded']!r}")
+    hostile_json = json.dumps(hostile)
+    if "example.invalid" in hostile_json or "https://" in hostile_json:
+        fail("click or link target was stored")
+    hostile_digest = run_extract([str(tmp / "hostile.mmd")])
+    if "<script>" in hostile_digest or "&lt;script&gt;" not in hostile_digest:
+        fail("class digest did not escape the script label")
+
+    expect_error(
+        [str(_write_mmd(tmp, "open-class.mmd", "classDiagram\nclass A {\n")), "--json"],
+        "unterminated class body at line 2",
+    )
+    expect_error(
+        [str(_write_mmd(tmp, "open-namespace.mmd", "classDiagram\nnamespace billing {\n")), "--json"],
+        "unterminated namespace at line 2",
+    )
+    expect_error(
+        [
+            str(
+                _write_mmd(
+                    tmp,
+                    "ambiguous.mmd",
+                    "classDiagram\nnamespace billing {\n    class Entry\n}\n"
+                    "namespace audit {\n    class Entry\n}\nEntry --> Status\n",
+                )
+            ),
+            "--json",
+        ],
+        "ambiguous class name `Entry` (declared in several namespaces: "
+        "billing.Entry, audit.Entry); qualify it",
+    )
+    extractor = load_extractor_module()
+    expect_error(
+        [
+            str(
+                _write_mmd(
+                    tmp,
+                    "oversize.mmd",
+                    "classDiagram\nclass A\n" + ("B" * (extractor.MAX_STATEMENT_CHARS + 1)) + "\n",
+                )
+            ),
+            "--json",
+        ],
+        f"statement at line 3 exceeds the {extractor.MAX_STATEMENT_CHARS}-character limit",
+    )
+    expect_error(
+        [str(_write_mmd(tmp, "lollipop.mmd", "classDiagram\nA ()-- B\n")), "--json"],
+        "unsupported relationship arrow `()--` at line 2",
+    )
+    expect_error(
+        [str(_write_mmd(tmp, "mixed-head.mmd", "classDiagram\nA *--|> B\n")), "--json"],
+        "unsupported relationship arrow `*--|>` at line 2",
+    )
+    expect_error(
+        [str(_write_mmd(tmp, "dangling.mmd", "classDiagram\nA -->\n")), "--json"],
+        "malformed edge at line 2",
+    )
+    expect_error(
+        [str(_write_mmd(tmp, "v3.mmd", "classDiagram-v3\nclass A\n")), "--json"],
+        "not a Mermaid file at line 1",
+    )
+
+    reversed_edges = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "reversed.mmd",
+                        "classDiagram\n"
+                        "Child --|> Parent\n"
+                        "Part --* Whole\n"
+                        "Item --o Owner\n"
+                        'Left "1" <-- "*" Right\n'
+                        "Whole *--> Part\n"
+                        "Left <--> Right\n"
+                        "Owner ..> Item\n"
+                        "Whole *--* Part\n"
+                        "Parent <|--|> Child\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    expected_reversed = [
+        ("Child", "Parent", "inheritance", "inheritance", "solid", "", False, False, "", "", ""),
+        ("Whole", "Part", "composition", "composition", "solid", "", False, False, "", "", ""),
+        ("Owner", "Item", "aggregation", "aggregation", "solid", "", False, False, "", "", ""),
+        ("Right", "Left", "association", "association", "solid", "", False, False, "", "*", "1"),
+        ("Whole", "Part", "composition", "composition", "solid", "", False, False, "target", "", ""),
+        ("Left", "Right", "association", "association", "solid", "", True, False, "", "", ""),
+        ("Owner", "Item", "association", "association", "dashed", "", False, False, "", "", ""),
+        ("Whole", "Part", "composition", "composition", "solid", "", True, False, "", "", ""),
+        ("Parent", "Child", "inheritance", "inheritance", "solid", "", True, False, "", "", ""),
+    ]
+    if [_class_edge(edge) for edge in reversed_edges["edges"]] != expected_reversed:
+        fail(f"reversed class arrows drifted: {[_class_edge(edge) for edge in reversed_edges['edges']]!r}")
+
+    links = json.loads(
+        run_extract(
+            [
+                str(_write_mmd(tmp, "links.mmd", "classDiagram\nFoo--Bar\nDuck*--Wing\n")),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    if [_class_edge(edge) for edge in links["edges"]] != [
+        ("Foo", "Bar", "association", "association", "solid", "", False, True, "", "", ""),
+        ("Duck", "Wing", "composition", "composition", "solid", "", False, False, "", "", ""),
+    ]:
+        fail(f"compact class links drifted: {links['edges']!r}")
+
+    qualified = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "inside-namespace.mmd",
+                        "classDiagram\nnamespace billing {\n    User --> Invoice\n"
+                        "    class User {\n        +id int\n    }\n}\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    qualified_nodes = {node["id"]: node for node in qualified["nodes"]}
+    if set(qualified_nodes) != {"billing", "billing.User", "billing.Invoice"}:
+        fail(f"namespace did not qualify both ends: {sorted(qualified_nodes)}")
+    if qualified_nodes["billing.User"]["fields"] != ["+id int"]:
+        fail("a later class body did not merge into the qualified id")
+    if qualified["edges"][0]["source"] != "billing.User" or qualified["edges"][0]["target"] != "billing.Invoice":
+        fail(f"namespace edge used bare ids: {qualified['edges'][0]!r}")
+
+    generic = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "generics.mmd",
+                        "classDiagram\nclass Array~Array~string~~\nDuck~Bird~ : +swim()\nDuck : +quack()*\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    generic_nodes = {node["id"]: node for node in generic["nodes"]}
+    if set(generic_nodes) != {"Array", "Duck"}:
+        fail(f"generic classes did not merge on the bare name: {sorted(generic_nodes)}")
+    if generic_nodes["Array"]["label"] != "Array<Array<string>>":
+        fail(f"nested generic label drifted: {generic_nodes['Array']['label']!r}")
+    if generic_nodes["Duck"]["label"] != "Duck<Bird>" or generic_nodes["Duck"]["fields"] != [
+        "+swim()",
+        "+quack()*",
+    ]:
+        fail(f"generic member merge drifted: {generic_nodes['Duck']!r}")
+
+    plain = json.loads(
+        run_extract(
+            [str(_write_mmd(tmp, "plain.mmd", "classDiagram\nclass A\n")), "--json"]
+        )
+    )["diagrams"][0]
+    if plain["direction"] != "TB" or plain["kind"] != "classDiagram":
+        fail(f"bare classDiagram direction drifted: {plain['direction']!r}")
+
+    headed = json.loads(
+        run_extract(
+            [
+                str(_write_mmd(tmp, "header-tail.mmd", "classDiagram class A\nA --> B\n")),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    if [node["id"] for node in headed["nodes"]] != ["A", "B"]:
+        fail(f"classDiagram header tail was not a statement: {[node['id'] for node in headed['nodes']]}")
+
+    dotted = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "dotted-members.mmd",
+                        "classDiagram\nclass Status:::muted\nFoo : +format(String... args)\n"
+                        "Range : +span int[0..n]\nFoo --> Range : uses\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    dotted_nodes = {node["id"]: node for node in dotted["nodes"]}
+    if set(dotted_nodes) != {"Status", "Foo", "Range"}:
+        fail(f"class css shorthand or dotted members drifted: {sorted(dotted_nodes)}")
+    if dotted_nodes["Foo"]["fields"] != ["+format(String... args)"]:
+        fail(f"member with `...` was not kept as a member: {dotted_nodes['Foo']!r}")
+    if dotted_nodes["Range"]["fields"] != ["+span int[0..n]"]:
+        fail(f"member with `..` was not kept as a member: {dotted_nodes['Range']!r}")
+    if dotted["discarded"]["style_directives"] != 1:
+        fail(f"`class Status:::muted` style was not counted: {dotted['discarded']!r}")
+    if [(edge["source"], edge["target"], edge["label"]) for edge in dotted["edges"]] != [
+        ("Foo", "Range", "uses")
+    ]:
+        fail(f"edge after dotted members drifted: {dotted['edges']!r}")
+
+    keywords = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "keyword-names.mmd",
+                        "classDiagram\n"
+                        "direction LR\n"
+                        "Link --> Page\n"
+                        "Style --> Theme\n"
+                        "Callback : +run()\n"
+                        "AccTitle --> Other\n"
+                        "Note --> Other\n"
+                        "Direction --> Other\n"
+                        "Namespace --> Other\n"
+                        "style Link fill:#fa1e1e\n"
+                        'click Page href "https://example.invalid/p" "tip"\n'
+                        'callback Page "onOpen"\n'
+                        'link Page "https://example.invalid/l"\n'
+                        'note for Link "kept"\n'
+                        "accTitle: Accessibility title\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    if keywords["direction"] != "LR":
+        fail(f"a class named Direction changed the diagram direction: {keywords['direction']!r}")
+    keyword_edges = [
+        (edge["source"], edge["target"]) for edge in keywords["edges"]
+    ]
+    if keyword_edges != [
+        ("Link", "Page"),
+        ("Style", "Theme"),
+        ("AccTitle", "Other"),
+        ("Note", "Other"),
+        ("Direction", "Other"),
+        ("Namespace", "Other"),
+    ]:
+        fail(f"directive-named classes were consumed as directives: {keyword_edges!r}")
+    keyword_nodes = {node["id"]: node for node in keywords["nodes"]}
+    if keyword_nodes["Callback"]["fields"] != ["+run()"]:
+        fail(f"Callback member was consumed as a click: {keyword_nodes.get('Callback')!r}")
+    if keyword_nodes["Namespace"]["shape"] != "class" or keyword_nodes["Note"]["shape"] != "class":
+        fail("Note or Namespace was parsed as a directive instead of a class")
+    if keywords["notes"] != ["kept"]:
+        fail(f"a class named Note swallowed or dropped the real note: {keywords['notes']!r}")
+    if keywords["discarded"] != {
+        "style_directives": 1,
+        "click_handlers": 3,
+        "config_directives": 0,
+    }:
+        fail(f"real class directives were not counted: {keywords['discarded']!r}")
+    if "example.invalid" in json.dumps(keywords):
+        fail("a class named Link stored a click or link target")
+
+    opened = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "open-member.mmd",
+                        "classDiagram\n"
+                        "class Animal { +int age\n"
+                        "    +String name\n"
+                        "    +eat() bool\n"
+                        "}\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    animal = opened["nodes"][0]
+    if animal["id"] != "Animal" or animal["fields"] != ["+int age", "+String name", "+eat() bool"]:
+        fail(f"class body with a member on the opening line was dropped: {animal!r}")
+    expect_error(
+        [
+            str(
+                _write_mmd(
+                    tmp,
+                    "open-member-junk.mmd",
+                    "classDiagram\nclass Animal { +int age } leftover\n",
+                )
+            ),
+            "--json",
+        ],
+        "malformed statement at line 2",
+    )
+    expect_error(
+        [
+            str(
+                _write_mmd(
+                    tmp,
+                    "namespace-member.mmd",
+                    "classDiagram\nnamespace Pack { +int age\n",
+                )
+            ),
+            "--json",
+        ],
+        "malformed statement at line 2",
+    )
+
+    spaced = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "spaced-generic.mmd",
+                        "classDiagram\n"
+                        "class Map~K, V~\n"
+                        'Map~K, V~ "1" --> "*" Item\n'
+                        "<<interface>> Map~K, V~\n"
+                        "List~K, V~ : +get(K) V\n"
+                        'note for Map~K, V~ "keyed"\n'
+                        "class Bag~List~K, V~~ { +size() int\n"
+                        "    +put(K key) bool\n"
+                        "}\n"
+                        "class Nested~Array~string~~\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    spaced_nodes = {node["id"]: node for node in spaced["nodes"]}
+    if spaced_nodes["Map"]["label"] != "Map<K, V>" or spaced_nodes["Map"]["stereotype"] != "interface":
+        fail(f"spaced generic class drifted: {spaced_nodes.get('Map')!r}")
+    if spaced_nodes["Map"]["shape"] != "interface":
+        fail(f"annotation on a spaced generic did not set the shape: {spaced_nodes['Map']!r}")
+    if spaced_nodes["List"]["label"] != "List<K, V>" or spaced_nodes["List"]["fields"] != ["+get(K) V"]:
+        fail(f"spaced generic member line drifted: {spaced_nodes.get('List')!r}")
+    if spaced_nodes["Bag"]["label"] != "Bag<List<K, V>>" or spaced_nodes["Bag"]["fields"] != [
+        "+size() int",
+        "+put(K key) bool",
+    ]:
+        fail(f"nested spaced generic body drifted: {spaced_nodes.get('Bag')!r}")
+    if spaced_nodes["Nested"]["label"] != "Nested<Array<string>>":
+        fail(f"space-free nested generic drifted: {spaced_nodes.get('Nested')!r}")
+    if [_class_edge(edge) for edge in spaced["edges"]] != [
+        ("Map", "Item", "association", "association", "solid", "", False, False, "", "1", "*"),
+    ]:
+        fail(f"spaced generic relationship drifted: {spaced['edges']!r}")
+    if spaced["notes"] != ["keyed"]:
+        fail(f"note for a spaced generic class drifted: {spaced['notes']!r}")
+
+    no_space = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "no-space-member.mmd",
+                        "classDiagram\nAnimal: +isMammal()\nFoo: +format(String... args)\n"
+                        "Map~K, V~: +get(K) V\nAnimal --> Foo: uses\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    no_space_nodes = {node["id"]: node for node in no_space["nodes"]}
+    if no_space_nodes.get("Animal", {}).get("fields") != ["+isMammal()"]:
+        fail(f"`Animal: +isMammal()` was not a member: {no_space_nodes.get('Animal')!r}")
+    if no_space_nodes.get("Foo", {}).get("fields") != ["+format(String... args)"]:
+        fail(f"`Foo: +format(String... args)` was not a member: {no_space_nodes.get('Foo')!r}")
+    if no_space_nodes.get("Map", {}).get("fields") != ["+get(K) V"]:
+        fail(f"no-space member on a spaced generic drifted: {no_space_nodes.get('Map')!r}")
+    if [(edge["source"], edge["target"], edge["label"]) for edge in no_space["edges"]] != [
+        ("Animal", "Foo", "uses")
+    ]:
+        fail(f"no-space edge label drifted: {no_space['edges']!r}")
+
+    closed = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "trailing-close.mmd",
+                        "classDiagram\nclass Duck {\n    +swim()\n    +quack()}\n"
+                        "class Goose {\n    +honk() }\nDuck --> Goose\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    closed_nodes = {node["id"]: node for node in closed["nodes"]}
+    if closed_nodes.get("Duck", {}).get("fields") != ["+swim()", "+quack()"]:
+        fail(f"`+quack()}}` did not close the body: {closed_nodes.get('Duck')!r}")
+    if closed_nodes.get("Goose", {}).get("fields") != ["+honk()"]:
+        fail(f"`+honk() }}` did not close the body: {closed_nodes.get('Goose')!r}")
+    if [(edge["source"], edge["target"]) for edge in closed["edges"]] != [("Duck", "Goose")]:
+        fail(f"statement after a trailing close was swallowed: {closed['edges']!r}")
+    expect_error(
+        [
+            str(_write_mmd(tmp, "close-then-text.mmd", "classDiagram\nclass A {\n    +x} B --> C\n")),
+            "--json",
+        ],
+        "malformed statement at line 3",
+    )
+
+    enclosing = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "enclosing-namespace.mmd",
+                        "classDiagram\nclass Money\nnamespace audit {\n    class Entry\n}\n"
+                        "namespace billing {\n    Entry --> Status\n    Entry --> Money\n"
+                        "    class Entry {\n        +post() bool\n    }\n}\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    enclosing_edges = [(edge["source"], edge["target"]) for edge in enclosing["edges"]]
+    if enclosing_edges != [("billing.Entry", "billing.Status"), ("billing.Entry", "Money")]:
+        fail(f"a bare name inside a namespace left its enclosing namespace: {enclosing_edges!r}")
+    enclosing_nodes = {node["id"]: node for node in enclosing["nodes"]}
+    if enclosing_nodes["billing.Entry"]["fields"] != ["+post() bool"]:
+        fail(f"later `class Entry` did not merge into billing.Entry: {enclosing_nodes['billing.Entry']!r}")
+    if enclosing_nodes["audit.Entry"]["in_degree"] or enclosing_nodes["audit.Entry"]["out_degree"]:
+        fail("a bare name inside billing attached to audit.Entry")
+
+    depth = extractor.MAX_STATEMENT_CHARS // 5
+    deep_generic = "classDiagram\nclass " + "A~" * depth + "B" + "~" * depth + "\n"
+    if len(deep_generic.splitlines()[1]) > extractor.MAX_STATEMENT_CHARS:
+        fail("deep generic test line is over the statement cap")
+    deep = json.loads(
+        run_extract([str(_write_mmd(tmp, "deep-generic.mmd", deep_generic)), "--json"])
+    )["diagrams"][0]
+    if [node["id"] for node in deep["nodes"]] != ["A"]:
+        fail(f"deeply nested generic did not parse as one class: {[node['id'] for node in deep['nodes']]!r}")
+
+    flow = json.loads(run_extract([str(FLOW), "--json"]))["diagrams"][0]
+    if any("stereotype" in node for node in flow["nodes"]):
+        fail("flowchart nodes gained a stereotype key")
+    class_keys = {"kind", "source_cardinality", "target_cardinality", "navigable"}
+    if any(class_keys & edge.keys() for edge in flow["edges"]):
+        fail("flowchart edges gained class-only keys")
+    ok("classDiagram parses, refuses named failures, and keeps other grammars unchanged")
+
+
 def check_docs_and_wiring() -> None:
     import_text = IMPORT_REF.read_text(encoding="utf-8")
     for needle in (
@@ -1844,6 +2502,52 @@ def check_docs_and_wiring() -> None:
         fail("import-mermaid.md lost the unsupported-kind edge-case row")
     if "`quadrantChart`" in unsupported_row:
         fail("quadrantChart is still listed as an unsupported kind")
+    if "classDiagram" not in extractor.SUPPORTED_KINDS:
+        fail("extractor SUPPORTED_KINDS does not include classDiagram")
+    if "classdiagram" in extractor.UNSUPPORTED_KINDS:
+        fail("classDiagram is still in UNSUPPORTED_KINDS")
+    for path, text in (
+        (IMPORT_REF, import_text),
+        (SKILL, skill_text),
+        (COMMAND, command_text),
+        (PROMPT, PROMPT.read_text(encoding="utf-8")),
+    ):
+        if "classDiagram" not in text:
+            fail(f"{path.relative_to(ROOT)} does not mention classDiagram")
+    if "[type-uml-class.md](type-uml-class.md)" not in import_text:
+        fail("import-mermaid.md does not map classDiagram to type-uml-class.md")
+    if "| `classDiagram`, `classDiagram-v2` |" not in import_text:
+        fail("supported-kinds table is missing a classDiagram row")
+    if "`classDiagram`" in unsupported_row:
+        fail("classDiagram is still listed as an unsupported kind")
+    for needle in (
+        '"kind": "classDiagram"',
+        "billing.Entry",
+        "source_cardinality",
+        "target_cardinality",
+        "Dashed inheritance is realization",
+        "Dashed association is dependency",
+        "unterminated class body",
+        "unterminated namespace",
+        "ambiguous class name",
+        "unsupported relationship arrow",
+        "navigable",
+    ):
+        if needle not in import_text:
+            fail(f"import-mermaid.md missing class mapping rule {needle!r}")
+    if "type-uml-class.md" not in command_text:
+        fail("import command does not route classDiagram to the UML class type")
+    if "classDiagram" not in command_text.split("Supported Mermaid grammars:", 1)[-1]:
+        fail("import command grammar list omits classDiagram")
+    command_class = command_text.casefold()
+    if "dashed inheritance (`..|>`, `<|..`) is realization" not in command_class:
+        fail("import command does not keep dashed inheritance as realization")
+    if "dashed association (`..>`, `<..`) is dependency" not in command_class:
+        fail("import command does not keep dashed association as dependency")
+    if "a dashed arrow is dependency" in command_class:
+        fail("import command treats every dashed arrow as dependency")
+    if "do not follow" not in command_text.casefold() or "click" not in command_text.casefold():
+        fail("import command does not tell the redraw to skip click targets")
     for needle in (
         "one word",
         "0.04",
@@ -2324,6 +3028,7 @@ def main() -> int:
         check_adversarial(tmp)
         check_errors_and_limits(tmp)
         check_quadrant_chart(tmp)
+        check_class_diagram(tmp)
         check_docs_and_wiring()
     print("\nAll Mermaid import gates passed.")
     return 0

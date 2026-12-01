@@ -7,8 +7,9 @@ Every label and directive value is untrusted data. Click targets and styling are
 counted and discarded; retained labels are emitted only as inert text.
 
 Supported grammars are flowchart/graph, sequenceDiagram, stateDiagram-v2 (or
-its older stateDiagram header), erDiagram, and quadrantChart. Inputs may be
-.mmd, .mermaid, or Markdown files containing fenced ``mermaid`` blocks.
+its older stateDiagram header), erDiagram, quadrantChart, and classDiagram
+(or its classDiagram-v2 header). Inputs may be .mmd, .mermaid, or Markdown
+files containing fenced ``mermaid`` blocks.
 
 Usage:
     python3 mermaid_extract.py <file> [--diagram N|all] [--json]
@@ -46,7 +47,8 @@ MAX_STATEMENT_CHARS = 4096
 # error the same on Pythons with and without an int-from-string digit limit.
 MAX_AUTONUMBER_DIGITS = 15
 SUPPORTED_KINDS = (
-    "flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, quadrantChart"
+    "flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, quadrantChart, "
+    "classDiagram"
 )
 UNSUPPORTED_KINDS = {
     "pie",
@@ -58,7 +60,6 @@ UNSUPPORTED_KINDS = {
     "sankey-beta",
     "gantt",
     "journey",
-    "classdiagram",
 }
 MARKDOWN_SUFFIXES = {".md", ".markdown", ".mdown", ".mkd"}
 MERMAID_SUFFIXES = {".mmd", ".mermaid"}
@@ -175,6 +176,8 @@ class Node:
     container: bool = False
     children: list[str] = field(default_factory=list)
     fields: list[str] = field(default_factory=list)
+    # Class diagrams only. JSON omits the key on every other grammar.
+    stereotype: str = ""
     in_degree: int = 0
     out_degree: int = 0
 
@@ -189,6 +192,14 @@ class Edge:
     arrowhead: str = "arrow"
     bidirectional: bool = False
     undirected: bool = False
+    # Class-diagram relationship IR. Empty on the other grammars; JSON omits
+    # these keys then. ``kind`` uses PlantUML's vocabulary (inheritance,
+    # composition, aggregation, association). ``navigable`` is the plain-head
+    # end of a diamond that also has an arrow, in post-swap coordinates.
+    kind: str = ""
+    source_cardinality: str = ""
+    target_cardinality: str = ""
+    navigable: str = ""
     order: int = 0
 
 
@@ -217,6 +228,8 @@ class Diagram:
     )
     _nodes_by_id: dict[str, Node] = field(default_factory=dict, init=False, repr=False)
     _state_descriptions: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
+    # Bare class name → package-qualified ids. Class diagrams only.
+    _class_bare_names: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def node_map(self) -> dict[str, Node]:
@@ -281,6 +294,10 @@ class Diagram:
         arrowhead: str = "arrow",
         bidirectional: bool = False,
         undirected: bool = False,
+        kind: str = "",
+        source_cardinality: str = "",
+        target_cardinality: str = "",
+        navigable: str = "",
     ) -> Edge:
         if len(self.edges) >= MAX_EDGES:
             _fail(f"edge limit exceeded (max {MAX_EDGES})")
@@ -293,6 +310,10 @@ class Diagram:
             arrowhead=arrowhead,
             bidirectional=bidirectional,
             undirected=undirected,
+            kind=kind,
+            source_cardinality=source_cardinality,
+            target_cardinality=target_cardinality,
+            navigable=navigable,
             order=len(self.edges) + 1,
         )
         self.edges.append(edge)
@@ -480,6 +501,8 @@ def _kind_and_direction(
             return "erDiagram", "TD", position
         if re.match(r"^quadrantChart\b", text, re.I):
             return "quadrant", "TD", position
+        if re.match(r"^classDiagram(?:-v2)?(?![\w-])", text, re.I):
+            return "classDiagram", "TB", position
         token = text.split(maxsplit=1)[0]
         if token.casefold() in UNSUPPORTED_KINDS:
             _fail(
@@ -1610,6 +1633,899 @@ def _parse_quadrant(
         diagram.notes.append(f"{styling} discarded styling")
 
 
+# Class-diagram arrows. Heads are read off the characters touching a `--` or
+# `..` run so `Foo--Bar` stays a link (the `o` is the end of the name) while
+# `Foo o-- Bar` and `Duck*--Wing` keep the aggregation or composition head.
+_CLASS_LEFT_HEADS = ("<|", "()", "*", "o", "<")
+_CLASS_RIGHT_HEADS = ("|>", "()", "*", "o", ">")
+_CLASS_DIRECTION = re.compile(r"^direction\s+(TB|BT|RL|LR|TD)\s*$", re.I)
+_CLASS_ACC_DIRECTIVE = re.compile(r"^(?:accTitle|accDescr)\b", re.I)
+_CLASS_NAMESPACE = re.compile(
+    r"^namespace\s+(?P<name>`[^`]+`|[^\s\[{]+)(?P<rest>.*)$",
+    re.I | re.S,
+)
+_CLASS_STYLE_KEYWORDS = {"style", "classdef", "cssclass"}
+_CLASS_CLICK_KEYWORDS = {"click", "callback", "link"}
+# Stereotype text that changes the classifier shape. Anything else stays a
+# class and keeps the stereotype string.
+_CLASS_STEREOTYPE_SHAPES = {
+    "interface": "interface",
+    "abstract": "abstract",
+    "enumeration": "enum",
+    "enum": "enum",
+}
+_CLASS_SHAPE_RANK = {"interface": 3, "abstract": 2, "enum": 2, "class": 1, "rect": 0}
+
+
+def _class_plain(value: str) -> str:
+    """Inert class text: quotes off, entities decoded, tags left as text.
+
+    ``*`` and ``$`` stay. They are the abstract and static flags, not markup.
+    """
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'`":
+        text = text[1:-1].strip()
+    text = _mermaid_entity_references(text)
+    text = html.unescape(text)
+    return " ".join(part.strip() for part in text.splitlines()).strip()
+
+
+def _class_generics(text: str) -> str:
+    """Rewrite Mermaid ``~T~`` generics as ``<T>``, including nested forms.
+
+    Mirrors Mermaid's ``parseGenericTypes``: commas split type arguments, and
+    a comma that sits between two single-tilde pieces is one argument list.
+    A leading ``~`` with an odd count is package visibility, not a generic.
+    """
+    parts = re.split(r"(,)", text)
+    output: list[str] = []
+    index = 0
+    while index < len(parts):
+        this = parts[index]
+        if (
+            this == ","
+            and output
+            and index + 1 < len(parts)
+            and parts[index - 1].count("~") == 1
+            and parts[index + 1].count("~") == 1
+        ):
+            this = parts[index - 1] + "," + parts[index + 1]
+            index += 1
+            output.pop()
+        output.append(_class_generic_set(this))
+        index += 1
+    return "".join(output)
+
+
+def _class_generic_set(text: str) -> str:
+    tilde_count = text.count("~")
+    if tilde_count <= 1:
+        return text
+    has_starting = False
+    if tilde_count % 2 != 0 and text.startswith("~"):
+        text = text[1:]
+        has_starting = True
+    chars = list(text)
+    first = "".join(chars).find("~")
+    last = "".join(chars).rfind("~")
+    while first != -1 and last != -1 and first != last:
+        chars[first] = "<"
+        chars[last] = ">"
+        joined = "".join(chars)
+        first = joined.find("~")
+        last = joined.rfind("~")
+    if has_starting:
+        chars.insert(0, "~")
+    return "".join(chars)
+
+
+def _mask_class_quotes(text: str) -> str:
+    """Blank double-quoted and backtick spans so arrows inside them stay text."""
+    output = list(text)
+    index = 0
+    while index < len(text):
+        if text[index] not in "\"`":
+            index += 1
+            continue
+        quote = text[index]
+        output[index] = " "
+        index += 1
+        while index < len(text) and text[index] != quote:
+            output[index] = " "
+            index += 1
+        if index < len(text):
+            output[index] = " "
+            index += 1
+    return "".join(output)
+
+
+def _class_arrow_at(text: str, mask: str, index: int) -> tuple[int, int, str, str, str] | None:
+    if mask.startswith("--", index):
+        line = text[index : index + 2]
+    elif mask.startswith("..", index):
+        line = text[index : index + 2]
+    else:
+        return None
+    if line not in {"--", ".."}:
+        return None
+    left = ""
+    left_start = index
+    for head in _CLASS_LEFT_HEADS:
+        start = index - len(head)
+        if start < 0 or mask[start:index] != head:
+            continue
+        if head == "o":
+            previous = mask[start - 1] if start else " "
+            if not previous.isspace() and previous not in "\"'`":
+                continue
+        left = head
+        left_start = start
+        break
+    right = ""
+    right_end = index + 2
+    for head in _CLASS_RIGHT_HEADS:
+        end = index + 2 + len(head)
+        if mask[index + 2 : end] != head:
+            continue
+        if head == "o":
+            nxt = mask[end] if end < len(mask) else " "
+            if not nxt.isspace() and nxt not in ":\"'`":
+                continue
+        right = head
+        right_end = end
+        break
+    return left_start, right_end, left, line, right
+
+
+def _find_class_arrow(text: str) -> tuple[int, int, str, str, str] | None:
+    mask = _mask_class_quotes(text)
+    for index, character in enumerate(mask):
+        if character not in "-.":
+            continue
+        found = _class_arrow_at(text, mask, index)
+        if found is not None:
+            return found
+    return None
+
+
+def _class_token_boundary(text: str, index: int) -> bool:
+    """True when ``index`` is past a class token or on a tail marker.
+
+    ``:``, ``[``, ``{``, and quotes stay outside the name so a declaration
+    tail can still see a label, a body, or a counted ``:::`` css class, and a
+    member line may omit the space before its colon (``Animal: +isMammal()``).
+    ``~`` is not a boundary: it opens a generic.
+    """
+    return (
+        index >= len(text)
+        or text[index].isspace()
+        or text[index] in "\"[{:"
+    )
+
+
+def _class_generic_end(text: str, index: int) -> int | None:
+    """Index after the ``~`` that closes a generic starting at ``index``.
+
+    Type arguments may contain spaces (``Map~K, V~``) and nested generics
+    (``Map~List~K, V~~``, ``Array~Array~string~~``). A nested generic that
+    does not close leaves its type name as the argument, so the enclosing
+    generic can close on that ``~``. The walk keeps its own stack, so deep
+    nesting under the statement cap cannot exhaust Python's recursion limit.
+    """
+    length = len(text)
+    if index >= length or text[index] != "~":
+        return None
+
+    def skip_ws(cursor: int) -> int:
+        while cursor < length and text[cursor].isspace():
+            cursor += 1
+        return cursor
+
+    def type_name_end(cursor: int) -> int | None:
+        cursor = skip_ws(cursor)
+        if cursor >= length or text[cursor] in "~,\"[{" or text.startswith(":::", cursor):
+            return None
+        while (
+            cursor < length
+            and not text[cursor].isspace()
+            and text[cursor] not in "~,\"[{"
+            and not text.startswith(":::", cursor)
+        ):
+            cursor += 1
+        return cursor
+
+    # One entry per open generic: the end of the type name that opened it,
+    # used when it fails to close. The outermost generic has no fallback.
+    fallbacks: list[int | None] = [None]
+    cursor = index + 1
+    while True:
+        parsed = type_name_end(cursor)
+        if parsed is not None:
+            after = skip_ws(parsed)
+            if after < length and text[after] == "~":
+                fallbacks.append(parsed)
+                cursor = after + 1
+                continue
+        # ``parsed`` is the end of one type argument in the innermost open
+        # generic, or None when that generic cannot close.
+        while True:
+            if parsed is None:
+                fallback = fallbacks.pop()
+                if not fallbacks:
+                    return None
+                parsed = fallback
+                continue
+            after = skip_ws(parsed)
+            if after < length and text[after] == ",":
+                cursor = after + 1
+                break
+            if after < length and text[after] == "~":
+                fallbacks.pop()
+                if not fallbacks:
+                    return after + 1
+                parsed = after + 1
+                continue
+            parsed = None
+
+
+def _class_token_span(text: str) -> int | None:
+    """Length of one class token at the start of ``text``.
+
+    Spaces end a name, except inside a ``~...~`` generic (``Map~K, V~``).
+    A space-free token keeps the old run, so ``Array~Array~string~~`` and a
+    name glued on after a closer still parse.
+    """
+    if not text:
+        return None
+    if text.startswith("`"):
+        end = text.find("`", 1)
+        return None if end < 0 else end + 1
+    bare_end = 0
+    while (
+        bare_end < len(text)
+        and not text[bare_end].isspace()
+        and text[bare_end] not in "\"[{~:"
+    ):
+        bare_end += 1
+    if bare_end and bare_end < len(text) and text[bare_end] == "~":
+        generic_end = _class_generic_end(text, bare_end)
+        if generic_end is not None and _class_token_boundary(text, generic_end):
+            return generic_end
+    end = bare_end
+    while end < len(text) and not _class_token_boundary(text, end):
+        end += 1
+    return end or None
+
+
+def _split_class_endpoint(text: str, *, cardinality_first: bool) -> tuple[str, str] | None:
+    """Return ``(name, cardinality)`` for one side of a class arrow."""
+    raw = text.strip()
+    if not raw:
+        return None
+    card = ""
+    if cardinality_first and raw.startswith('"'):
+        end = raw.find('"', 1)
+        if end < 0:
+            return None
+        card = raw[1:end]
+        raw = raw[end + 1 :].strip()
+        if not raw:
+            return None
+    span = _class_token_span(raw)
+    if not span:
+        return None
+    name = raw[:span]
+    rest = raw[span:].strip()
+    if cardinality_first:
+        if rest:
+            return None
+        return name, card
+    if not rest:
+        return name, ""
+    if len(rest) >= 2 and rest.startswith('"') and rest.endswith('"') and rest.count('"') == 2:
+        return name, rest[1:-1]
+    return None
+
+
+def _match_class_decl(text: str) -> tuple[str, str] | None:
+    prefix = re.match(r"^class\s+", text, re.I)
+    if not prefix:
+        return None
+    rest = text[prefix.end() :]
+    span = _class_token_span(rest)
+    if not span:
+        return None
+    return rest[:span], rest[span:]
+
+
+def _match_class_member(text: str) -> tuple[str, str] | None:
+    span = _class_token_span(text)
+    if not span:
+        return None
+    body = re.match(r"\s*:\s*(.*)$", text[span:], re.S)
+    if not body:
+        return None
+    return text[:span], body.group(1)
+
+
+def _match_class_annotation(text: str) -> tuple[str, str] | None:
+    prefix = re.match(r"^<<\s*([^<>]+?)\s*>>\s+", text)
+    if not prefix:
+        return None
+    rest = text[prefix.end() :]
+    span = _class_token_span(rest)
+    if not span or rest[span:].strip():
+        return None
+    return prefix.group(1), rest[:span]
+
+
+def _match_class_note(text: str) -> str | None:
+    """Return the note body, or None when ``text`` is not a quoted note."""
+    matched = re.match(r"^note\b", text, re.I)
+    if not matched:
+        return None
+    rest = text[matched.end() :]
+    for_target = re.match(r"\s+for\s+", rest, re.I)
+    if for_target:
+        rest = rest[for_target.end() :]
+        span = _class_token_span(rest)
+        if not span:
+            return None
+        rest = rest[span:]
+    body = re.match(r'\s+"(.*)"\s*$', rest, re.S)
+    if not body:
+        return None
+    return body.group(1)
+
+
+def _class_relationship_ends(
+    text: str,
+) -> tuple[str, str, str, str, str, str, str, str, str] | None:
+    """Return the pieces of a class relationship, or None.
+
+    ``Foo : bar(String... args)`` keeps the ``..`` inside the member: a colon
+    before the arrow means this is not a relationship. Both ends must be
+    class tokens, so ``namespace Foo --> Bar`` stays a namespace line.
+    """
+    arrow = _find_class_arrow(text)
+    if arrow is None:
+        return None
+    member_colon = _mask_class_quotes(text).find(":")
+    if member_colon != -1 and member_colon < arrow[0]:
+        return None
+    start, end, left_head, line, right_head = arrow
+    left_text = text[:start].strip()
+    right_text = text[end:].strip()
+    masked_right = _mask_class_quotes(right_text)
+    colon = masked_right.find(":")
+    edge_label = ""
+    if colon != -1:
+        edge_label = right_text[colon + 1 :]
+        right_text = right_text[:colon].strip()
+    left_end = _split_class_endpoint(left_text, cardinality_first=False)
+    right_end = _split_class_endpoint(right_text, cardinality_first=True)
+    if left_end is None or right_end is None:
+        return None
+    source_name, source_card = left_end
+    target_name, target_card = right_end
+    return (
+        left_head,
+        line,
+        right_head,
+        text[start:end],
+        source_name,
+        target_name,
+        source_card,
+        target_card,
+        edge_label,
+    )
+
+
+def _class_ref_parts(token: str) -> tuple[str, str]:
+    """Return ``(bare name, generic display)`` from a class token.
+
+    ``Invoice~T~`` is name ``Invoice`` and display ``T``. Nested
+    ``Array~Array~string~~`` displays ``Array<string>`` so the label can
+    read ``Array<Array<string>>``.
+    """
+    text = token.strip()
+    if len(text) >= 2 and text.startswith("`") and text.endswith("`"):
+        return _class_plain(text[1:-1]), ""
+    name, separator, rest = text.partition("~")
+    if not separator:
+        return name, ""
+    if rest.endswith("~"):
+        rest = rest[:-1]
+    generic = _class_generics(rest) if rest else ""
+    return name, generic
+
+
+def _class_display(bare: str, generic: str, explicit: str) -> str:
+    if explicit and generic:
+        return f"{explicit}<{generic}>"
+    if explicit:
+        return explicit
+    if generic:
+        return f"{bare}<{generic}>"
+    return bare
+
+
+def _merge_class_shape(current: str, new: str) -> str:
+    if _CLASS_SHAPE_RANK.get(new, 1) >= _CLASS_SHAPE_RANK.get(current, 1):
+        return new
+    return current
+
+
+def _apply_class_stereotype(node: Node, name: str) -> None:
+    text = _class_plain(name)
+    if not text:
+        return
+    current = [part.strip() for part in node.stereotype.split(",") if part.strip()]
+    if text not in current:
+        current.append(text)
+        node.stereotype = ", ".join(current)
+    mapped = _CLASS_STEREOTYPE_SHAPES.get(text.casefold())
+    if mapped:
+        node.shape = _merge_class_shape(node.shape, mapped)
+
+
+def _register_class_bare(diagram: Diagram, bare: str, node_id: str) -> None:
+    if not bare:
+        return
+    ids = diagram._class_bare_names.setdefault(bare, [])
+    if node_id not in ids:
+        ids.append(node_id)
+
+
+def _class_namespace_ids(stack: list[tuple[str, Node, int]]) -> list[str]:
+    return [node.id for kind, node, _line in stack if kind == "namespace"]
+
+
+def _class_parent(diagram: Diagram, node_id: str) -> str | None:
+    if "." not in node_id:
+        return None
+    parent = node_id.rsplit(".", 1)[0]
+    container = diagram.node_map.get(parent)
+    if container is not None and container.container:
+        return parent
+    return None
+
+
+def _ensure_class(
+    diagram: Diagram,
+    node_id: str,
+    bare: str,
+    label: str,
+    parent: str | None,
+    *,
+    explicit_label: bool = False,
+) -> Node:
+    existing = diagram.node_map.get(node_id)
+    if existing is None:
+        node = diagram.add_node(node_id, label or bare or node_id, "class", parent)
+    else:
+        node = diagram.add_node(node_id, "", "", parent)
+        if label and (
+            explicit_label or node.label in {bare, node_id, ""}
+        ):
+            node.label = label
+    if node.shape in {"", "rect"}:
+        node.shape = "class"
+    _register_class_bare(diagram, bare, node_id)
+    return node
+
+
+def _resolve_class(
+    diagram: Diagram,
+    token: str,
+    scope: list[str],
+    line_number: int,
+) -> tuple[str, str, str]:
+    """Return ``(node id, bare name, label)`` for a relationship endpoint.
+
+    A dotted token is already qualified (``billing.Entry``). A bare token
+    prefers the enclosing namespaces, innermost first, then a top-level id.
+    Inside a namespace it never reaches into a sibling namespace: an unknown
+    name belongs to the innermost enclosing namespace, so a later ``class``
+    there is the same class. At top level, the one class with that bare name
+    wins, and two namespaces and no qualifier is an error.
+    """
+    raw, generic = _class_ref_parts(token)
+    if not raw:
+        _fail(f"malformed edge at line {line_number}")
+    if "." in raw:
+        short = raw.rsplit(".", 1)[-1]
+        return raw, short, _class_display(short, generic, "")
+    bare = raw
+    label = _class_display(bare, generic, "")
+    for package in reversed(scope):
+        qualified = f"{package}.{bare}"
+        if qualified in diagram.node_map:
+            return qualified, bare, label
+    if bare in diagram.node_map:
+        return bare, bare, label
+    if scope:
+        return f"{scope[-1]}.{bare}", bare, label
+    matches = [
+        node_id
+        for node_id in diagram._class_bare_names.get(bare, [])
+        if node_id in diagram.node_map
+    ]
+    if len(matches) > 1:
+        _fail(
+            f"ambiguous class name `{bare}` (declared in several namespaces: "
+            f"{', '.join(matches)}); qualify it"
+        )
+    if len(matches) == 1:
+        return matches[0], bare, label
+    return bare, bare, label
+
+
+def _class_relationship(
+    left: str, line: str, right: str, raw: str, line_number: int
+) -> tuple[str, str, bool, bool, bool, str]:
+    """Return ``(kind, style, reverse, bidirectional, undirected, navigable)``.
+
+    Kind is PlantUML's vocabulary. The child is the source of an inheritance,
+    and the diamond end is the source of composition and aggregation.
+    ``navigable`` is pre-swap: ``source`` or ``target`` when a diamond shares
+    the arrow with a plain head.
+    """
+    if left == "()" or right == "()":
+        _fail(f"unsupported relationship arrow `{raw}` at line {line_number}")
+
+    def head(token: str) -> str:
+        if not token:
+            return ""
+        if token in {"<|", "|>"}:
+            return "inheritance"
+        if token == "*":
+            return "composition"
+        if token == "o":
+            return "aggregation"
+        if token in {"<", ">"}:
+            return "plain"
+        _fail(f"unsupported relationship arrow `{raw}` at line {line_number}")
+
+    style = "dashed" if line == ".." else "solid"
+    left_head, right_head = head(left), head(right)
+    structural = {"inheritance", "composition", "aggregation"}
+    if left_head in structural and right_head in structural and left_head != right_head:
+        _fail(f"unsupported relationship arrow `{raw}` at line {line_number}")
+    if left_head and right_head and left_head == right_head and left_head != "plain":
+        return left_head, style, False, True, False, ""
+    if left_head in {"composition", "aggregation"} and right_head == "plain":
+        return left_head, style, False, False, False, "target"
+    if right_head in {"composition", "aggregation"} and left_head == "plain":
+        return right_head, style, True, False, False, "source"
+    if left_head in {"composition", "aggregation"} and not right_head:
+        return left_head, style, False, False, False, ""
+    if right_head in {"composition", "aggregation"} and not left_head:
+        return right_head, style, True, False, False, ""
+    if left_head == "inheritance" and not right_head:
+        return "inheritance", style, True, False, False, ""
+    if right_head == "inheritance" and not left_head:
+        return "inheritance", style, False, False, False, ""
+    if left_head == "plain" and right_head == "plain":
+        return "association", style, False, True, False, ""
+    if left_head == "plain" and not right_head:
+        return "association", style, True, False, False, ""
+    if right_head == "plain" and not left_head:
+        return "association", style, False, False, False, ""
+    if not left_head and not right_head:
+        return "association", style, False, False, True, ""
+    _fail(f"unsupported relationship arrow `{raw}` at line {line_number}")
+
+
+def _add_class_member(node: Node, text: str) -> None:
+    raw = text.strip()
+    if not raw:
+        return
+    annotation = re.fullmatch(r"<<\s*([^<>]+?)\s*>>", raw)
+    if annotation:
+        _apply_class_stereotype(node, annotation.group(1))
+        return
+    label = _class_generics(_class_plain(raw))
+    if label:
+        node.fields.append(label)
+
+
+def _parse_class_tail(
+    rest: str, line_number: int
+) -> tuple[str, list[str], bool, str | None, str]:
+    """Return ``(explicit label, stereotypes, counted css, inline body, leading member)``.
+
+    ``inline body`` is ``None`` when the declaration does not open a brace,
+    ``"{"`` when a multiline body follows, and the inner text of ``{ ... }``.
+    ``leading member`` is the text after ``{`` on that same opening line
+    (``class Animal { +int age``). It is empty when the brace stands alone
+    or the body is a one-line ``{ ... }``.
+    """
+    text = rest.strip()
+    explicit = ""
+    stereotypes: list[str] = []
+    counted_css = False
+    labeled = re.match(r'^\["([^"]*)"\]\s*(.*)$', text, re.S)
+    if labeled:
+        explicit = _class_plain(labeled.group(1))
+        text = labeled.group(2).strip()
+    while text:
+        css = re.match(r"^:::(\S+)\s*(.*)$", text, re.S)
+        if css:
+            counted_css = True
+            text = css.group(2).strip()
+            continue
+        stereo = re.match(r"^<<\s*([^<>]+?)\s*>>\s*(.*)$", text, re.S)
+        if stereo:
+            stereotypes.append(stereo.group(1))
+            text = stereo.group(2).strip()
+            continue
+        break
+    inline: str | None = None
+    leading = ""
+    if text == "{":
+        inline = "{"
+        text = ""
+    elif text.startswith("{") and text.endswith("}") and text.count("{") == text.count("}"):
+        inline = text[1:-1]
+        text = ""
+    elif text.startswith("{") and "}" not in text:
+        # ``class Animal { +int age`` opens the body; later lines are members
+        # until a `}`, which may end a member line (`+quack()}`).
+        inline = "{"
+        leading = text[1:].strip()
+        text = ""
+    if text:
+        _fail(f"malformed statement at line {line_number}")
+    return explicit, stereotypes, counted_css, inline, leading
+
+
+def _open_class_body(inline: str | None, node: Node, line_number: int, stack: list[tuple[str, Node, int]]) -> None:
+    if inline is None:
+        return
+    if inline == "{":
+        stack.append(("class", node, line_number))
+        return
+    for part in inline.splitlines() or [inline]:
+        _add_class_member(node, part)
+
+
+def _emit_class_relationship(
+    diagram: Diagram,
+    scope: list[str],
+    line_number: int,
+    ends: tuple[str, str, str, str, str, str, str, str, str],
+) -> None:
+    left_head, line, right_head, raw_arrow, source_token, target_token, source_card, target_card, edge_label = ends
+    kind, style, reverse, bidirectional, undirected, navigable = _class_relationship(
+        left_head, line, right_head, raw_arrow, line_number
+    )
+    source_card = _class_plain(source_card)
+    target_card = _class_plain(target_card)
+    source_id, source_bare, source_label = _resolve_class(
+        diagram, source_token, scope, line_number
+    )
+    target_id, target_bare, target_label = _resolve_class(
+        diagram, target_token, scope, line_number
+    )
+    if reverse:
+        source_id, target_id = target_id, source_id
+        source_bare, target_bare = target_bare, source_bare
+        source_label, target_label = target_label, source_label
+        source_card, target_card = target_card, source_card
+        navigable = {"source": "target", "target": "source"}.get(navigable, navigable)
+    source_parent = _class_parent(diagram, source_id)
+    target_parent = _class_parent(diagram, target_id)
+    _ensure_class(diagram, source_id, source_bare, source_label, source_parent)
+    _ensure_class(diagram, target_id, target_bare, target_label, target_parent)
+    diagram.add_edge(
+        source_id,
+        target_id,
+        _class_plain(edge_label),
+        style,
+        kind,
+        bidirectional=bidirectional,
+        undirected=undirected,
+        kind=kind,
+        source_cardinality=source_card,
+        target_cardinality=target_card,
+        navigable=navigable,
+    )
+
+
+def _emit_class_member(
+    diagram: Diagram,
+    scope: list[str],
+    line_number: int,
+    name: str,
+    body: str,
+) -> None:
+    node_id, bare_name, label = _resolve_class(diagram, name, scope, line_number)
+    parent = _class_parent(diagram, node_id)
+    node = _ensure_class(diagram, node_id, bare_name, label, parent)
+    _add_class_member(node, body)
+
+
+def _parse_class_statement(
+    diagram: Diagram,
+    stack: list[tuple[str, Node, int]],
+    line_number: int,
+    text: str,
+) -> None:
+    scope = _class_namespace_ids(stack)
+    # A class may share a name with a directive (`Link --> Page`,
+    # `Callback : +run()`, `Note --> Other`). Parse the relationship or
+    # member first. A line that only starts with the keyword is still
+    # that directive.
+    relationship = _class_relationship_ends(text)
+    if relationship is not None:
+        _emit_class_relationship(diagram, scope, line_number, relationship)
+        return
+    if not _CLASS_ACC_DIRECTIVE.match(text):
+        member = _match_class_member(text)
+        # ``Status:::muted`` is a css shorthand. The first colon is not a
+        # member separator, so the line stays a counted style directive.
+        if member is not None and not text[len(member[0]) :].lstrip().startswith(":::"):
+            _emit_class_member(diagram, scope, line_number, member[0], member[1])
+            return
+    keyword = text.split(maxsplit=1)[0].casefold()
+    if keyword in _CLASS_STYLE_KEYWORDS:
+        diagram.discarded["style_directives"] += 1
+        return
+    if keyword in _CLASS_CLICK_KEYWORDS:
+        diagram.discarded["click_handlers"] += 1
+        return
+    if _CLASS_ACC_DIRECTIVE.match(text):
+        return
+    note_text = _match_class_note(text)
+    if note_text is not None:
+        body = _class_plain(note_text)
+        if body:
+            diagram.notes.append(body)
+        return
+    if keyword == "note":
+        _fail(f"malformed statement at line {line_number}")
+    direction = _CLASS_DIRECTION.match(text)
+    if direction:
+        diagram.direction = direction.group(1).upper()
+        return
+    if keyword == "direction":
+        _fail(f"malformed statement at line {line_number}")
+    namespace = _CLASS_NAMESPACE.match(text)
+    if namespace:
+        name, _generic = _class_ref_parts(namespace.group("name"))
+        if not name:
+            _fail(f"malformed statement at line {line_number}")
+        explicit, stereotypes, counted_css, inline, leading = _parse_class_tail(
+            namespace.group("rest"), line_number
+        )
+        if counted_css:
+            diagram.discarded["style_directives"] += 1
+        # ``{`` opens a block. ``{}`` is an empty block. A namespace has no
+        # one-line member list; anything else is malformed.
+        if inline not in ("{", "") or leading:
+            _fail(f"malformed statement at line {line_number}")
+        parent = scope[-1] if scope else None
+        node_id = f"{parent}.{name}" if parent and "." not in name else name
+        label = explicit or name
+        node = diagram.add_node(node_id, label, "container", parent, container=True)
+        for stereotype in stereotypes:
+            node.stereotype = stereotype if not node.stereotype else f"{node.stereotype}, {stereotype}"
+        if inline == "{":
+            stack.append(("namespace", node, line_number))
+        return
+    annotation = _match_class_annotation(text)
+    if annotation:
+        stereo_name, target = annotation
+        bare, generic = _class_ref_parts(target)
+        node_id, bare_name, label = _resolve_class(
+            diagram, target, scope, line_number
+        )
+        # A standalone annotation declares the class in the current namespace
+        # when it was not declared yet. ``_resolve_class`` already qualifies.
+        parent = _class_parent(diagram, node_id)
+        if parent is None and scope and node_id.startswith(scope[-1] + "."):
+            parent = scope[-1]
+        node = _ensure_class(
+            diagram,
+            node_id,
+            bare_name,
+            label or _class_display(bare, generic, ""),
+            parent,
+            explicit_label=bool(generic),
+        )
+        _apply_class_stereotype(node, stereo_name)
+        return
+    declaration = _match_class_decl(text)
+    if declaration:
+        name_token, rest = declaration
+        bare, generic = _class_ref_parts(name_token)
+        if not bare:
+            _fail(f"malformed statement at line {line_number}")
+        explicit, stereotypes, counted_css, inline, leading = _parse_class_tail(
+            rest, line_number
+        )
+        if counted_css:
+            diagram.discarded["style_directives"] += 1
+        parent = scope[-1] if scope else None
+        if parent and "." not in bare:
+            node_id = f"{parent}.{bare}"
+        else:
+            node_id = bare
+        label = _class_display(bare, generic, explicit)
+        node = _ensure_class(
+            diagram,
+            node_id,
+            bare,
+            label,
+            parent,
+            explicit_label=bool(explicit),
+        )
+        for stereotype in stereotypes:
+            _apply_class_stereotype(node, stereotype)
+        _open_class_body(inline, node, line_number, stack)
+        if leading:
+            _add_class_member(node, leading)
+        return
+    if ":::" in text:
+        diagram.discarded["style_directives"] += 1
+        return
+    if _find_class_arrow(text) is not None:
+        _fail(f"malformed edge at line {line_number}")
+    _fail(f"malformed statement at line {line_number}")
+
+
+def _parse_class(
+    diagram: Diagram, lines: list[tuple[int, str]], header_position: int
+) -> None:
+    """Parse ``classDiagram`` / ``classDiagram-v2`` into the class IR.
+
+    Namespaces qualify ids the way PlantUML packages do (``billing.Entry``).
+    Click, link, and callback targets are counted and never stored.
+    """
+    stack: list[tuple[str, Node, int]] = []
+    in_acc_descr = False
+    for line_number, raw in lines[header_position + 1 :]:
+        if in_acc_descr:
+            if "}" not in raw:
+                continue
+            in_acc_descr = False
+            raw = raw[raw.find("}") + 1 :]
+        text = raw.strip()
+        if not text:
+            continue
+        if len(text) > MAX_STATEMENT_CHARS:
+            _statement_too_long(line_number)
+        if re.match(r"^accDescr\b\s*\{[^}]*$", text, re.I):
+            in_acc_descr = True
+            continue
+        if stack and stack[-1][0] == "class":
+            # Mermaid lexes a body line up to the first `}` as a member and
+            # that `}` closes the body, so `+quack()}` is a member and a close.
+            close = text.find("}")
+            if close < 0:
+                _add_class_member(stack[-1][1], text)
+                continue
+            member = text[:close].strip()
+            if member:
+                _add_class_member(stack[-1][1], member)
+            stack.pop()
+            if text[close + 1 :].strip():
+                _fail(f"malformed statement at line {line_number}")
+            continue
+        if text == "}":
+            if stack and stack[-1][0] == "namespace":
+                stack.pop()
+                continue
+            _fail(f"malformed statement at line {line_number}")
+        _parse_class_statement(diagram, stack, line_number, text)
+    if stack:
+        kind, _node, line_number = stack[-1]
+        if kind == "class":
+            _fail(f"unterminated class body at line {line_number}")
+        _fail(f"unterminated namespace at line {line_number}")
+
+
 def parse_block(block: SourceBlock) -> Diagram:
     lines, config_directives = _prepared_lines(block)
     kind, direction, header_position = _kind_and_direction(lines)
@@ -1631,6 +2547,13 @@ def parse_block(block: SourceBlock) -> Diagram:
         if tail:
             lines[header_position] = (line_number, header[: rest.end()] if rest else header)
             lines.insert(header_position + 1, (line_number, tail))
+    if kind == "classDiagram":
+        line_number, header = lines[header_position]
+        rest = re.match(r"^\s*classDiagram(?:-v2)?\b", header, re.I)
+        tail = header[rest.end() :].strip() if rest else ""
+        if tail:
+            lines[header_position] = (line_number, header[: rest.end()] if rest else header)
+            lines.insert(header_position + 1, (line_number, tail))
     diagram = Diagram(block.index, kind, block.source_line, direction=direction)
     diagram.discarded["config_directives"] = config_directives
     if kind == "flowchart":
@@ -1641,6 +2564,8 @@ def parse_block(block: SourceBlock) -> Diagram:
         _parse_state(diagram, lines, header_position)
     elif kind == "quadrant":
         _parse_quadrant(diagram, lines, header_position)
+    elif kind == "classDiagram":
+        _parse_class(diagram, lines, header_position)
     else:
         _parse_er(diagram, lines, header_position)
     _finalize_degrees(diagram)
@@ -1745,6 +2670,7 @@ def analyze(diagram: Diagram) -> dict[str, Any]:
         "sequenceDiagram": ["sequence"],
         "stateDiagram-v2": ["state machine"],
         "erDiagram": ["ER / data model"],
+        "classDiagram": ["UML class"],
     }[diagram.kind]
     candidates = list(dict.fromkeys(candidates))
     collapsible = [
@@ -1844,6 +2770,18 @@ def _quadrant_digest_header(diagram: Diagram, info: dict[str, Any]) -> list[str]
     ]
 
 
+def _class_node_ref(node: Node) -> str:
+    """Name a class by id, plus its label when that differs.
+
+    Two classes named Entry in different namespaces share a label, so the
+    class digest names every node by the id its edges use.
+    """
+    label = node.label.replace("\n", " · ")
+    if not label or label == node.id:
+        return node.id
+    return f"{node.id} ({label})"
+
+
 def digest(
     path: Path,
     blocks: list[SourceBlock],
@@ -1896,32 +2834,74 @@ def digest(
             output.append(
                 f"- notes: {'; '.join(_escape_markdown(note) for note in diagram.notes[:6])}"
             )
+        class_diagram = diagram.kind == "classDiagram"
+        by_id = diagram.node_map
+        if class_diagram:
+            leaves = [
+                node for node in diagram.nodes if not (node.container or node.children)
+            ]
+            entry_labels = [
+                _class_node_ref(node)
+                for node in leaves
+                if node.out_degree and not node.in_degree
+            ][:6]
+            terminal_labels = [
+                _class_node_ref(node)
+                for node in leaves
+                if node.in_degree and not node.out_degree
+            ][:6]
+            orphan_labels = [
+                _class_node_ref(node)
+                for node in leaves
+                if not node.in_degree and not node.out_degree
+            ][:6]
+        else:
+            entry_labels = info["entry_points"]
+            terminal_labels = info["terminals"]
+            orphan_labels = info["orphans"]
         if info["hubs"]:
-            output.append(
-                "- hubs (focal candidates): "
-                + ", ".join(
-                    f"{_escape_markdown(hub['label'])}({hub['degree']})"
-                    for hub in info["hubs"]
+            hub_bits = []
+            for hub in info["hubs"]:
+                node = by_id.get(hub["id"])
+                label = (
+                    _class_node_ref(node)
+                    if class_diagram and node is not None
+                    else hub["label"]
                 )
-            )
-        if info["entry_points"]:
+                hub_bits.append(f"{_escape_markdown(label)}({hub['degree']})")
+            output.append("- hubs (focal candidates): " + ", ".join(hub_bits))
+        if entry_labels:
             output.append(
-                f"- entry points: {', '.join(_escape_markdown(label) for label in info['entry_points'])}"
+                "- entry points: "
+                + ", ".join(_escape_markdown(label) for label in entry_labels)
             )
-        if info["terminals"]:
+        if terminal_labels:
             output.append(
-                f"- terminals: {', '.join(_escape_markdown(label) for label in info['terminals'])}"
+                "- terminals: "
+                + ", ".join(_escape_markdown(label) for label in terminal_labels)
             )
-        if info["orphans"]:
+        if orphan_labels:
             output.append(
-                f"- unconnected: {', '.join(_escape_markdown(label) for label in info['orphans'])}"
+                "- unconnected: "
+                + ", ".join(_escape_markdown(label) for label in orphan_labels)
             )
         if info["collapsible_groups"]:
             output.append("- collapsible groups (simplify here first):")
             for group in info["collapsible_groups"]:
+                if class_diagram:
+                    node = by_id.get(group["id"])
+                    label = _class_node_ref(node) if node is not None else group["label"]
+                    children = [
+                        _class_node_ref(by_id[child])
+                        for child in (node.children if node is not None else [])
+                        if child in by_id
+                    ][:8]
+                else:
+                    label = group["label"]
+                    children = group["child_labels"]
                 output.append(
-                    f"  - {_escape_markdown(group['label'])} — {group['children']} children: "
-                    + ", ".join(_escape_markdown(label) for label in group["child_labels"])
+                    f"  - {_escape_markdown(label)} — {group['children']} children: "
+                    + ", ".join(_escape_markdown(child) for child in children)
                 )
 
         if diagram.kind == "quadrant":
@@ -1944,24 +2924,44 @@ def digest(
                 )
             continue
 
-        output.extend(
-            [
-                "",
-                "### Nodes",
-                "",
-                "| id | label | shape | depth | parent | deg | fields |",
-                "|---|---|---|---|---|---|---|",
-            ]
-        )
-        for node in diagram.nodes[:max_rows]:
-            output.append(
-                f"| {_escape_table(node.id)} | {_escape_table(node.label)} | {node.shape} | "
-                f"{node.depth} | {node.parent or '-'} | {node.in_degree}/{node.out_degree} | "
-                f"{_escape_table('; '.join(node.fields)) or '-'} |"
+        if class_diagram:
+            output.extend(
+                [
+                    "",
+                    "### Nodes",
+                    "",
+                    "| id | label | shape | stereotype | depth | parent | deg | fields |",
+                    "|---|---|---|---|---|---|---|---|",
+                ]
             )
+        else:
+            output.extend(
+                [
+                    "",
+                    "### Nodes",
+                    "",
+                    "| id | label | shape | depth | parent | deg | fields |",
+                    "|---|---|---|---|---|---|---|",
+                ]
+            )
+        for node in diagram.nodes[:max_rows]:
+            if class_diagram:
+                output.append(
+                    f"| {_escape_table(node.id)} | {_escape_table(node.label)} | {node.shape} | "
+                    f"{_escape_table(node.stereotype) or '-'} | "
+                    f"{node.depth} | {node.parent or '-'} | {node.in_degree}/{node.out_degree} | "
+                    f"{_escape_table('; '.join(node.fields)) or '-'} |"
+                )
+            else:
+                output.append(
+                    f"| {_escape_table(node.id)} | {_escape_table(node.label)} | {node.shape} | "
+                    f"{node.depth} | {node.parent or '-'} | {node.in_degree}/{node.out_degree} | "
+                    f"{_escape_table('; '.join(node.fields)) or '-'} |"
+                )
         if len(diagram.nodes) > max_rows:
+            extra = "| | | | | | |" if class_diagram else "| | | | | |"
             output.append(
-                f"| … | +{len(diagram.nodes) - max_rows} more (use --json) | | | | | |"
+                f"| … | +{len(diagram.nodes) - max_rows} more (use --json) {extra}"
             )
 
         output.extend(
@@ -1973,13 +2973,25 @@ def digest(
                 "|---|---|---|---|",
             ]
         )
-        names = {node.id: node.label.split("\n")[0] for node in diagram.nodes}
+        names = {
+            node.id: _class_node_ref(node) if class_diagram else node.label.split("\n")[0]
+            for node in diagram.nodes
+        }
         for edge in diagram.edges[:max_rows]:
-            marks = [edge.style, edge.arrowhead]
+            marks = [edge.style, edge.kind or edge.arrowhead]
             if edge.bidirectional:
                 marks.append("bidir")
             if edge.undirected:
                 marks.append("undirected")
+            if class_diagram and edge.navigable:
+                marks.append(f"navigable {edge.navigable}")
+            if class_diagram and (edge.source_cardinality or edge.target_cardinality):
+                ends = []
+                if edge.source_cardinality:
+                    ends.append(f"{_escape_table(edge.source_cardinality)} (source)")
+                if edge.target_cardinality:
+                    ends.append(f"{_escape_table(edge.target_cardinality)} (target)")
+                marks.append("cardinality " + " .. ".join(ends))
             output.append(
                 f"| {_escape_table(names.get(edge.source, edge.source))} | "
                 f"{_escape_table(names.get(edge.target, edge.target))} | "
@@ -1993,6 +3005,24 @@ def digest(
     return "\n".join(output)
 
 
+_CLASS_EDGE_KEYS = ("kind", "source_cardinality", "target_cardinality", "navigable")
+
+
+def _node_json(node: Node, kind: str) -> dict[str, Any]:
+    payload = asdict(node)
+    if kind != "classDiagram":
+        payload.pop("stereotype", None)
+    return payload
+
+
+def _edge_json(edge: Edge, kind: str) -> dict[str, Any]:
+    payload = asdict(edge)
+    if kind != "classDiagram":
+        for key in _CLASS_EDGE_KEYS:
+            payload.pop(key, None)
+    return payload
+
+
 def _diagram_json(diagram: Diagram) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "index": diagram.index,
@@ -2004,8 +3034,8 @@ def _diagram_json(diagram: Diagram) -> dict[str, Any]:
         "fragments": diagram.fragments,
         "notes": diagram.notes,
         "autonumber": diagram.autonumber,
-        "nodes": [asdict(node) for node in diagram.nodes],
-        "edges": [asdict(edge) for edge in diagram.edges],
+        "nodes": [_node_json(node, diagram.kind) for node in diagram.nodes],
+        "edges": [_edge_json(edge, diagram.kind) for edge in diagram.edges],
     }
     if diagram.kind == "quadrant":
         payload["title"] = diagram.title
