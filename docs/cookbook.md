@@ -110,8 +110,9 @@ Work in the **project that will own the HTML**, not inside `skills/diagram-desig
 2. **Confirm before drawing** ([SKILL.md §3](../skills/diagram-design/SKILL.md)): visual type, optional semantic pattern, size preset, and what the complexity budget will cut.
 3. **Load** the matching `references/type-*.md` before writing SVG. If a semantic pattern applies, load [`semantic-patterns.md`](../skills/diagram-design/references/semantic-patterns.md) first.
 4. **Write** a self-contained HTML file in the project (for example `docs/diagrams/<name>.html`). Do not silently overwrite gallery examples.
-5. **Render and look** ([SKILL.md §10](../skills/diagram-design/SKILL.md)): rasterize a scratch preview with `scripts/export_png.py`, open it, and fix overlaps or clipping before the checklist.
-6. **Run** the pre-output checklist ([SKILL.md §9](../skills/diagram-design/SKILL.md)). Orthogonal connectors, 4px grid, ≤9 nodes unless you split, accent on ≤2 focals.
+5. **Check** ([SKILL.md §10](../skills/diagram-design/SKILL.md)): run `scripts/self_check.py` and `scripts/verify_geometry.py` on the file and fix each finding as its message says. Every message names the parts, the measured overlap or distance, and the move that fixes it.
+6. **Render and look** ([SKILL.md §10](../skills/diagram-design/SKILL.md)): rasterize a scratch preview with `scripts/export_png.py`, open it, and fix what the checks cannot see before the checklist.
+7. **Run** the pre-output checklist ([SKILL.md §9](../skills/diagram-design/SKILL.md)). Orthogonal connectors, 4px grid, ≤9 nodes unless you split, accent on ≤2 focals.
 
 Marker file at the project root, entire file:
 
