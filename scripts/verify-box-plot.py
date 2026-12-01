@@ -1334,9 +1334,11 @@ def parse_series(source: str, findings: list, name: str) -> list:
                     if hides(attrs_of(group.group("attrs")), text_opacities)
                     or css_matches("g", element_tokens(attrs_of(group.group("attrs"))),
                                    around[group.start()], label_hide_rules, group.start())]
-    svgs = [("svg", attrs_of(m.group("attrs")), m.start(), outer)
-            for m in GROUP_OPEN_RE.finditer(source)
-            if m.group(0)[:4].lower() == "<svg"]
+    # `outer` ends with the root <svg> itself, so the root's strict ancestors are outer[:-1];
+    # a nested <svg> sits inside the root, so its chain keeps the root.
+    svgs = [("svg", attrs_of(m.group("attrs")), m.start(), outer if index else outer[:-1])
+            for index, m in enumerate(m for m in GROUP_OPEN_RE.finditer(source)
+                                      if m.group(0)[:4].lower() == "<svg")]
     for match in groups:
         raw = match.group("attrs")
         if not DECLARES_Q1_RE.search(raw):

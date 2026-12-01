@@ -1146,6 +1146,13 @@ def run_cases(h: Harness) -> int:
             '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
         ).replace("  <g ", '  <style>g g{stroke:#4f5d75}</style>\n  <g ', 1),
     )
+    h.expect_clean(
+        "an `svg svg` rule matches nothing in a single-SVG figure, so it "
+        "cannot stroke a paper mask",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>svg svg{stroke:#4f5d75}</style>\n  <g ', 1),
+    )
     h.expect_findings(
         "a `g g` rule that does select the series group strokes its paper "
         "mask",
