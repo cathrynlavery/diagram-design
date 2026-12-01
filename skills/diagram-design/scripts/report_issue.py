@@ -12,8 +12,8 @@ skill itself, after the user has seen the draft:
 Add --submit to file it with the GitHub CLI (gh). Without gh, or when gh is
 not logged in, the script prints a prefilled new-issue link instead.
 
-Every field is scrubbed before it is printed or sent: the home directory
-becomes ~, other absolute paths become their file name, and emails, likely
+Every field is scrubbed before it is printed or sent: home paths and other
+absolute paths become their file name, and emails, likely
 secrets and IPv4 addresses are redacted. A diagram file contributes only its
 name, never its contents. Security problems do not belong here: report them
 privately through the repository's security advisory form.
@@ -48,6 +48,8 @@ BUG_AREAS = (
     "Style guide / skin / linter",
     "draw.io import",
     "Mermaid import",
+    "Excalidraw import",
+    "PlantUML import",
     "Export (SVG / PNG)",
     "Documentation",
     "CI / tooling",
@@ -103,6 +105,7 @@ EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-
 # shortcut: a segment ends at whitespace, so in "/Volumes/My Disk/x.py" the word "My" survives; upgrade if a report leaks one.
 SEGMENT = r"[^\s/\\'\"`:;,()<>\[\]{}|]+"
 POSIX_PATH_RE = re.compile(rf"(?<![\w.~/:\\-])/(?:{SEGMENT}/)+({SEGMENT})?")
+TILDE_PATH_RE = re.compile(rf"(?<![\w~])~(?:[/\\]{SEGMENT})*[/\\]({SEGMENT})")
 WINDOWS_PATH_RE = re.compile(rf"\b[A-Za-z]:\\(?:{SEGMENT}\\)*({SEGMENT})?")
 IPV4_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 HEX_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
@@ -131,9 +134,11 @@ def scrub(text: str, home: str | None = None, counts: Counter | None = None) -> 
     text = sub(ASSIGNMENT_RE, "token", lambda m: m.group(1) + "[redacted-token]", text)
     text = sub(EMAIL_RE, "email", "[redacted-email]", text)
     home = os.path.expanduser("~") if home is None else home
+    # Folder names under home can name clients or projects, so a home path keeps only its file name.
     if home and home not in ("/", "~"):
-        home_re = re.compile(re.escape(home.rstrip("/\\")) + r"(?=[/\\]|\b|$)")
-        text = sub(home_re, "home path", "~", text)
+        home_re = re.compile(re.escape(home.rstrip("/\\")) + rf"(?=[/\\]|\b|$)((?:[/\\]{SEGMENT})*)")
+        text = sub(home_re, "home path", lambda m: re.split(r"[/\\]", m.group(1))[-1] or "~", text)
+    text = sub(TILDE_PATH_RE, "home path", lambda m: m.group(1), text)
     text = sub(POSIX_PATH_RE, "path", lambda m: m.group(1) or "[path]", text)
     text = sub(WINDOWS_PATH_RE, "path", lambda m: m.group(1) or "[path]", text)
     text = sub(

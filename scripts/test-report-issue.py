@@ -132,7 +132,11 @@ def main() -> int:
 
     # --- Scrubbing, one kind at a time.
     text, counts = module.scrub(f"open {HOME}/clients/plan.html now", home=HOME)
-    check("home directory becomes ~", text == "open ~/clients/plan.html now" and counts["home path"] == 1, repr((text, counts)))
+    check("home path keeps only its file name", text == "open plan.html now" and counts["home path"] == 1, repr((text, counts)))
+    text, counts = module.scrub(f"cd {HOME} first", home=HOME)
+    check("bare home directory becomes ~", text == "cd ~ first" and counts["home path"] == 1, repr((text, counts)))
+    text, counts = module.scrub("see ~/clients/acme/plan.html", home=HOME)
+    check("typed ~ path keeps only its file name", text == "see plan.html" and counts["home path"] == 1, repr((text, counts)))
 
     text, counts = module.scrub('File "/opt/tools/lib/render.py", line 3', home=HOME)
     check("other absolute path becomes its file name", text == 'File "render.py", line 3' and counts["path"] == 1, repr((text, counts)))
