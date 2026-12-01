@@ -82,6 +82,24 @@ jobs:
       - name: Validate Claude marketplace package without warnings
         run: .github/ci/node/node_modules/.bin/claude plugin validate . --strict
 
+  check-action:
+    name: Reusable Check Action
+    # Runs this repository's own action.yml the way another repository would.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check shipped examples with the action
+        # The $/ self-repository form is documented only for actions in subfolders, not one at the root.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          files: skills/diagram-design/assets/example-*.html
+
   python39-compat:
     name: Python 3.9 Compatibility
     # setup-python publishes 3.9 builds for 24.04, but not the newer latest runner.
@@ -140,7 +158,7 @@ jobs:
 
       - name: Set up uv
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: latest-known
           enable-cache: false
@@ -318,6 +336,16 @@ jobs:
         id: export_svg
         run: python scripts/test-export-svg-standalone.py
 
+      - name: Verify packaged MCP server
+        if: always()
+        id: mcp_server
+        run: python scripts/test-mcp-server.py
+
+      - name: Verify reusable check action
+        if: always()
+        id: check_action
+        run: python scripts/test-check-diagrams.py
+
       - name: Verify label geometry
         if: always()
         id: geometry
@@ -446,6 +474,16 @@ jobs:
         if: always()
         id: schedule_network_tests
         run: python scripts/test-verify-schedule-network.py
+
+      - name: Verify packet bit ruler and field geometry
+        if: always()
+        id: packet_structure
+        run: python scripts/verify-packet-structure.py --all
+
+      - name: Verify packet structure checker
+        if: always()
+        id: packet_structure_tests
+        run: python scripts/test-verify-packet-structure.py
 
       - name: Verify Steps ordered rail
         if: always()
@@ -666,6 +704,13 @@ jobs:
           esac
           echo "$out" | grep -q "ALL PDF EXPORT TESTS PASSED"
 
+      # With Playwright and Chromium installed, the MCP server's browser tools
+      # (render, PNG and PDF export) run for real rather than as install hints.
+      - name: Verify MCP server browser tools
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        id: mcp_browser
+        run: uv run --locked --project .github/ci/python python scripts/test-mcp-server.py
+
       # The checks before the sweep: a broken linter must not be able to report
       # a clean repository.
       - name: Verify render linter checks
@@ -728,6 +773,9 @@ jobs:
           echo "| README Thumbnail Freshness | ${{ steps.readme_thumbs.outcome == 'success' && '✅ Passed' || (steps.readme_thumbs.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Packaged Self-Check | ${{ steps.self_check.outcome == 'success' && '✅ Passed' || (steps.self_check.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Standalone SVG Export | ${{ steps.export_svg.outcome == 'success' && '✅ Passed' || (steps.export_svg.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| MCP Server | ${{ steps.mcp_server.outcome == 'success' && '✅ Passed' || (steps.mcp_server.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| MCP Server Browser Tools | ${{ steps.mcp_browser.outcome == 'success' && '✅ Passed' || (steps.mcp_browser.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Check Action | ${{ steps.check_action.outcome == 'success' && '✅ Passed' || (steps.check_action.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Label Geometry | ${{ steps.geometry.outcome == 'success' && '✅ Passed' || (steps.geometry.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Label Geometry Checker | ${{ steps.geometry_tests.outcome == 'success' && '✅ Passed' || (steps.geometry_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Block Registry | ${{ steps.block_registry.outcome == 'success' && '✅ Passed' || (steps.block_registry.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
@@ -756,6 +804,9 @@ jobs:
           echo "| Event Modeling Checker | ${{ steps.event_modeling_tests.outcome == 'success' && '✅ Passed' || (steps.event_modeling_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Schedule Network CPM & Printed Fields | ${{ steps.schedule_network.outcome == 'success' && '✅ Passed' || (steps.schedule_network.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Schedule Network Checker | ${{ steps.schedule_network_tests.outcome == 'success' && '✅ Passed' || (steps.schedule_network_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "| Packet Structure | ${{ steps.packet_structure.outcome == 'success' && '✅ Passed' || (steps.packet_structure.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Packet Structure Checker | ${{ steps.packet_structure_tests.outcome == 'success' && '✅ Passed' || (steps.packet_structure_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Ridgeline Shared Amplitude | ${{ steps.ridgeline.outcome == 'success' && '✅ Passed' || (steps.ridgeline.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Ridgeline Checker | ${{ steps.ridgeline_tests.outcome == 'success' && '✅ Passed' || (steps.ridgeline_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Bubble Position & Area | ${{ steps.bubble.outcome == 'success' && '✅ Passed' || (steps.bubble.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"

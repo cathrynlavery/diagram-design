@@ -8,14 +8,19 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 
 ### Added
 
+- The geometry check reports two more layout defects: boxes that partly overlap (including a box that sticks out of its zone), and an arrow that runs through a box it does not attach to.
 - A builder that packages a Claude Desktop skill ZIP under the upload file limit (#525).
 - Mermaid import redraws `quadrantChart` blocks as Quadrant diagrams.
 - A WCAG contrast gate in CI.
+- An MCP server, `skills/diagram-design/scripts/mcp_server.py`, with `check`, `render` and `export` actions on a diagram file. It needs only Python; the README has setup steps for Claude Desktop, Cursor and Claude Code.
 - An offline option that uses system fonts, so generated output works without loading Google Fonts.
 - `CONTRIBUTING.md` now holds the contributor internals that used to live in the README.
+- A reusable GitHub Action (`uses: cathrynlavery/diagram-design@main`) that re-checks committed diagram files on every push and pull request, with an annotation on the file and line for each problem. CI runs it on the shipped examples.
 
 ### Changed
 
+- Check messages say what to fix. `verify_geometry.py` names boxes and arrows by their own labels (`the arrow from 'Web' to 'DB' runs through 'API'`) and gives the move that clears each finding in px. `self_check.py` gives the box width or label length that fits, and the viewBox that holds clipped content. SKILL.md now has the agent run both checks and fix from the messages before it renders a preview.
+- The Mermaid and Excalidraw import examples' zones are 40px taller, so the database box sits inside its zone instead of across its bottom edge.
 - The default light skin's accent is darker, `#bf4520`, so accent text reaches 4.71:1 on paper. The soft and link tokens were adjusted on both skins to match (#161).
 - Type references use the skin's role tokens instead of the default skin's hex values, so they follow whichever skin is active (#65, based on #66).
 - The README is reorganized around a demo, a comparison table, and separate install sections.
