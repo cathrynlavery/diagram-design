@@ -249,6 +249,10 @@ def review_regressions() -> None:
     for attr in ("rx", "ry"):
         probe("round origin", lambda s, b, e: verify.one_mark(b["EXP-001-02"]).set(attr, "8"),
               "does not draw a 'origination'")
+    for d in ("M 556,257 H 564 A 0,0 0 0,1 564,275 H 556 Z", "M 556,257 H 564 A 9,9 0 0,1 572,275 H 556 Z",
+              "M 556,257 H 564 A 3,3 0 0,1 564,275 H 556 Z"):
+        probe("broken delay", lambda s, b, e: verify.one_mark(b["EXP-001-05"]).set("d", d),
+              "does not draw a 'delay'")
     probe("disjoint handoff", lambda s, b, e: e["EXP-H1"].set("d", "M 324,208 V 224 M 564,240 V 256"),
           "one continuous path")
     def duplicate(svg, blocks, edges):

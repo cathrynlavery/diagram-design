@@ -230,7 +230,11 @@ def mark_shape(mark: ET.Element, cx: float, cy: float, half: float) -> str | Non
             return None
         letters = [c for c, _ in commands]
         if letters == ["M", "H", "A", "H", "Z"]:
-            return "delay"
+            # A D: flat back, then a half-circle arc from the top corner straight down to the bottom one.
+            (x0, y0), (x1,), (rx, ry, _, _, _, x2, y2), (x3,), _ = (args for _, args in commands)
+            side = abs(y2 - y0)
+            if x1 > x0 and close(x2, x1) and close(x3, x0) and side > 0 and close(rx, side / 2) and close(ry, side / 2):
+                return "delay"
         if letters == ["M", "L", "L"]:
             (x0, y0), (x1, y1), (x2, y2) = vertices
             if close(x0, x2) and x1 > x0 and close(y1, cy) and y0 < y1 < y2:
