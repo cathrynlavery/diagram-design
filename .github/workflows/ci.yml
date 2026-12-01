@@ -82,6 +82,24 @@ jobs:
       - name: Validate Claude marketplace package without warnings
         run: .github/ci/node/node_modules/.bin/claude plugin validate . --strict
 
+  check-action:
+    name: Reusable Check Action
+    # Runs this repository's own action.yml the way another repository would.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check shipped examples with the action
+        # The $/ self-repository form is documented only for actions in subfolders, not one at the root.
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          files: skills/diagram-design/assets/example-*.html
+
   python39-compat:
     name: Python 3.9 Compatibility
     # setup-python publishes 3.9 builds for 24.04, but not the newer latest runner.
@@ -317,6 +335,16 @@ jobs:
         if: always()
         id: export_svg
         run: python scripts/test-export-svg-standalone.py
+
+      - name: Verify packaged MCP server
+        if: always()
+        id: mcp_server
+        run: python scripts/test-mcp-server.py
+
+      - name: Verify reusable check action
+        if: always()
+        id: check_action
+        run: python scripts/test-check-diagrams.py
 
       - name: Verify label geometry
         if: always()
@@ -661,6 +689,13 @@ jobs:
           esac
           echo "$out" | grep -q "ALL PDF EXPORT TESTS PASSED"
 
+      # With Playwright and Chromium installed, the MCP server's browser tools
+      # (render, PNG and PDF export) run for real rather than as install hints.
+      - name: Verify MCP server browser tools
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        id: mcp_browser
+        run: uv run --locked --project .github/ci/python python scripts/test-mcp-server.py
+
       # The checks before the sweep: a broken linter must not be able to report
       # a clean repository.
       - name: Verify render linter checks
@@ -723,6 +758,9 @@ jobs:
           echo "| README Thumbnail Freshness | ${{ steps.readme_thumbs.outcome == 'success' && '✅ Passed' || (steps.readme_thumbs.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Packaged Self-Check | ${{ steps.self_check.outcome == 'success' && '✅ Passed' || (steps.self_check.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Standalone SVG Export | ${{ steps.export_svg.outcome == 'success' && '✅ Passed' || (steps.export_svg.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| MCP Server | ${{ steps.mcp_server.outcome == 'success' && '✅ Passed' || (steps.mcp_server.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| MCP Server Browser Tools | ${{ steps.mcp_browser.outcome == 'success' && '✅ Passed' || (steps.mcp_browser.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Check Action | ${{ steps.check_action.outcome == 'success' && '✅ Passed' || (steps.check_action.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Label Geometry | ${{ steps.geometry.outcome == 'success' && '✅ Passed' || (steps.geometry.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Label Geometry Checker | ${{ steps.geometry_tests.outcome == 'success' && '✅ Passed' || (steps.geometry_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Block Registry | ${{ steps.block_registry.outcome == 'success' && '✅ Passed' || (steps.block_registry.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"

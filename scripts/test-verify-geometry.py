@@ -381,6 +381,213 @@ def main() -> int:
         0,
     )
 
+    # Findings name parts by their own label and say how far to move what.
+    def labelled(x: int, y: int, w: int, h: int, name: str) -> str:
+        return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="#fff" stroke="#2d3142"/>'
+                f'<text x="{x + w // 2}" y="{y + h // 2}" text-anchor="middle">{name}</text>')
+
+    check_message(
+        "clipped mask names its label, the node, and the move",
+        document('<rect x="240" y="80" width="48" height="12" fill="#fff"/>'
+                 '<text x="264" y="89" text-anchor="middle">HTTPS</text>' + labelled(100, 60, 160, 64, "API")),
+        "the label 'HTTPS' is covered by 'API', drawn later at line 1, by 20x12px"
+        " - move the label and its mask right 24px (mask to 264,80)",
+    )
+    check_message(
+        "connector findings name both ends",
+        document(labelled(20, 20, 80, 48, "Web &amp; App") + labelled(200, 120, 80, 48, "Orders")
+                 + f'<line x1="100" y1="44" x2="200" y2="144" {arrow}/>'),
+        "the arrow from 'Web & App' to 'Orders' has a diagonal segment 100,44 -> 200,144"
+        " - make it a right-angle elbow: run to 152,44, then to 152,144, then to 200,144",
+    )
+    check_message(
+        "a corner port says where to slide it",
+        document(labelled(100, 60, 160, 64, "API") + f'<path d="M 104,60 V 20" {arrow}/>'),
+        "only 4px from the top-left corner of 'API' (line 1), where the rounded corner hides"
+        " which side it uses - slide the port to 112,60, 12px from the corner",
+    )
+    check_message(
+        "crowded ports give the distance to add",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,80 H 300" {arrow}/><path d="M 260,90 H 280 Q 288,90 288,98 V 140" {arrow}/>'),
+        "both leave the right edge of 'API' (line 1) only 10px apart - space the 2 ports on that"
+        " edge at y=81, 103 (evenly, rule 4), keeping their order",
+    )
+    # Two ports near the bottom corner: the spacing must not push one into the corner.
+    check_message(
+        "crowded ports near a corner are spread clear of it",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,112 H 300" {arrow}/><path d="M 260,116 H 280 Q 288,116 288,124 V 160" {arrow}/>'),
+        "space the 2 ports on that edge at y=81, 103",
+    )
+    # A self-loop leaves and re-enters one edge: both of its ports count toward the spacing.
+    check_message(
+        "a self-loop's two ports are both spaced",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,80 H 300 V 100 H 260" {arrow}/><path d="M 260,90 H 280 Q 288,90 288,98 V 160" {arrow}/>'),
+        "space the 3 ports on that edge at y=76, 92, 108",
+    )
+    # Applying a suggested repair must clear the finding, not trade it for another.
+    five = labelled(100, 60, 160, 64, "API") + "".join(
+        f'<path d="M 260,{y} H 300" {arrow}/>' for y in (68, 76, 92, 100, 116))
+    check_message(
+        "an edge too short for its ports says how long it must be",
+        document(five),
+        "grow 'API' to a height of 72px, then space the 5 ports on that edge at y=72, 84, 96, 108, 120",
+    )
+    check("the grown edge with the suggested ports is clean", document(
+        labelled(100, 60, 160, 72, "API") + "".join(
+            f'<path d="M 260,{y} H 300" {arrow}/>' for y in (72, 84, 96, 108, 120))), 0)
+    diagonal = labelled(20, 20, 80, 48, "Web") + labelled(200, 120, 80, 48, "Orders")
+    check_message(
+        "a diagonal into a side edge gets a Z-shaped elbow",
+        document(diagonal + f'<line x1="100" y1="44" x2="200" y2="144" {arrow}/>'),
+        "make it a right-angle elbow: run to 152,44, then to 152,144, then to 200,144",
+    )
+    check("the suggested elbow is clean", document(diagonal + f'<path d="M 100,44 H 152 V 144 H 200" {arrow}/>'), 0)
+    top_entry = labelled(20, 20, 80, 48, "Web") + labelled(200, 120, 80, 48, "Orders")
+    check_message(
+        "a diagonal into a top edge turns down into it",
+        document(top_entry + f'<line x1="100" y1="44" x2="240" y2="120" {arrow}/>'),
+        "run to 240,44, then to 240,120",
+    )
+    check("the suggested L-route is clean", document(top_entry + f'<path d="M 100,44 H 240 V 120" {arrow}/>'), 0)
+    # The suggested elbow must not run through a box the diagonal itself misses.
+    detour = (labelled(20, 20, 80, 48, "Web") + labelled(300, 300, 80, 48, "DB")
+              + labelled(160, 80, 80, 40, "Cache"))
+    check_message(
+        "an elbow that would cross a third box bends elsewhere",
+        document(detour + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+        "make it a right-angle elbow: run to 124,44, then to 124,324, then to 300,324",
+    )
+    check("the elbow around the third box is clean",
+          document(detour + f'<path d="M 100,44 H 124 V 324 H 300" {arrow}/>'), 0)
+    boxed_in = (labelled(20, 20, 80, 48, "Web") + labelled(300, 300, 80, 48, "DB")
+                + labelled(104, 80, 192, 200, "Wall"))
+    # This diagonal also runs through Wall, so the crossing is reported too; the elbow names it.
+    with tempfile.TemporaryDirectory() as scratch:
+        candidate = Path(scratch) / "candidate.html"
+        candidate.write_text(document(boxed_in + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+                             encoding="utf-8")
+        found = module.check(candidate)
+    if not any("(this still passes 'Wall'; route around it)" in f for f in found):
+        failures.append(f"an elbow with no clear bend should name the box in its way: {found}")
+    else:
+        print("OK: an elbow with no clear bend names the box in its way")
+    # A zone around both ends is not an obstacle for the suggested elbow.
+    zoned_ends = (labelled(0, 0, 400, 360, "ZONE") + labelled(20, 20, 80, 48, "Web")
+                  + labelled(300, 300, 80, 48, "DB"))
+    check_message(
+        "a zone holding the arrow is not in the elbow's way",
+        document(zoned_ends + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+        "make it a right-angle elbow: run to 200,44, then to 200,324, then to 300,324",
+    )
+    # A fallback bend may not run inside the target before reaching its port.
+    near_target = (labelled(20, 20, 80, 48, "Web") + labelled(116, 300, 80, 48, "DB")
+                   + labelled(48, 100, 64, 40, "Cache"))
+    with tempfile.TemporaryDirectory() as scratch:
+        candidate = Path(scratch) / "candidate.html"
+        candidate.write_text(document(near_target + f'<line x1="100" y1="44" x2="116" y2="324" {arrow}/>'),
+                             encoding="utf-8")
+        found = [f for f in module.check(candidate) if "elbow" in f]
+    if not found or "then to 124," in found[0] and "still passes" not in found[0]:
+        failures.append(f"an elbow must not bend inside its target unflagged: {found}")
+    else:
+        print("OK: an elbow never bends inside its target unflagged")
+    # Only the arrow's own ends are exempt: a box that merely sits near an end is still crossed.
+    check_message(
+        "a box near an arrow's end is still checked for crossings",
+        document(labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API")
+                 + labelled(260, 60, 80, 48, "DB") + f'<path d="M 100,84 H 252" {arrow}/>'),
+        "runs through 'API'",
+    )
+
+    # An arrow stopping just short of a box inside a zone points at the box, not the zone.
+    check_message(
+        "an arrow end inside a zone names the box it points at",
+        document(labelled(0, 0, 400, 200, "INGEST") + labelled(20, 20, 80, 48, "Web")
+                 + labelled(188, 64, 80, 48, "NiFi") + f'<line x1="100" y1="44" x2="187" y2="88" {arrow}/>'),
+        "the arrow from 'Web' to 'NiFi' has a diagonal segment",
+    )
+
+    # Each top-level SVG is its own figure: boxes in different figures never collide.
+    two_figures = (f"<!DOCTYPE html><html><body>{SVG_HEAD}" + labelled(100, 60, 160, 64, "A") + "</svg>"
+                   + SVG_HEAD + labelled(120, 60, 160, 64, "B") + "</svg></body></html>")
+    check("boxes in two separate SVGs", two_figures, 0)
+
+    # Targets are the values to type into the file, inside any translate.
+    check_message(
+        "overlap target is local to its translate",
+        document('<g transform="translate(400 0)">' + labelled(100, 60, 160, 64, "API")
+                 + labelled(248, 60, 160, 64, "Cache") + "</g>"),
+        "move 'Cache' right 36px (to x=284)",
+    )
+    check_message(
+        "crossing detour is local to the arrow's translate",
+        document('<g transform="translate(0 100)">' + labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API")
+                 + labelled(300, 60, 80, 48, "DB") + f'<path d="M 100,84 H 300" {arrow}/></g>'),
+        "from x=163 to x=237 at y=84, so it reads as attached to 'API' - route it above it at y=48",
+    )
+
+    # Two nodes that partly overlap: move the later one the shortest way out.
+    check_message(
+        "overlapping nodes",
+        document(labelled(100, 60, 160, 64, "API") + labelled(248, 60, 160, 64, "Cache")),
+        "'API' (line 1) and 'Cache' overlap by 12x64px - move 'Cache' right 36px (to x=284),"
+        " which leaves a 24px gap",
+    )
+    check(
+        "nodes side by side with a gap",
+        document(labelled(100, 60, 160, 64, "API") + labelled(284, 60, 160, 64, "Cache")),
+        0,
+    )
+    check(
+        "nodes touching edge to edge",
+        document(labelled(100, 60, 160, 64, "API") + labelled(260, 60, 160, 64, "Cache")),
+        0,
+    )
+    check(
+        "a node nested in a zone",
+        document(labelled(40, 40, 320, 200, "CORE") + labelled(100, 60, 160, 64, "API")),
+        0,
+    )
+    check_message(
+        "a node poking out of its zone",
+        document(labelled(40, 40, 320, 200, "CORE") + labelled(100, 200, 160, 64, "Postgres")),
+        "'Postgres' sticks 24px out of the bottom edge of 'CORE' (line 1), so it is unclear which"
+        " group it belongs to - move 'Postgres' up 40px, or grow 'CORE' 40px at its bottom edge",
+    )
+
+    # Rule 5: a connector must not run through a box it does not attach to.
+    three = labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API") + labelled(300, 60, 80, 48, "DB")
+    check_message(
+        "connector through a node it skips",
+        document(three + f'<path d="M 100,84 H 300" {arrow}/>'),
+        "the arrow from 'Web' to 'DB' runs through 'API' (line 1) from x=163 to x=237 at y=84,"
+        " so it reads as attached to 'API' - route it above it at y=48, or move 'API' out of its way",
+    )
+    # A huge straight arrow is clipped to each box before sampling, so it stays cheap.
+    import time
+    began = time.monotonic()
+    check(
+        "a two-billion-unit arrow through a box",
+        document(labelled(160, 60, 80, 48, "API") + f'<path d="M -1000000000,84 H 1000000000" {arrow}/>'),
+        1,
+    )
+    if time.monotonic() - began > 5:
+        failures.append("a two-billion-unit arrow took more than 5s to check")
+    check(
+        "connector routed around a node",
+        document(three + f'<path d="M 60,60 V 40 H 340 V 60" {arrow}/>'),
+        0,
+    )
+    check(
+        "connector ending inside a zone that holds its target",
+        document(labelled(140, 20, 260, 140, "CORE") + labelled(20, 60, 80, 48, "Web")
+                 + labelled(300, 60, 80, 48, "DB") + f'<path d="M 100,84 H 300" {arrow}/>'),
+        0,
+    )
+
     check_file("shipped architecture example", ARCHITECTURE, 0)
     check_file("shipped swimlane example", SWIMLANE, 0)
     check_file("shipped high-level example", HIGH_LEVEL, 0)
@@ -410,7 +617,7 @@ def main() -> int:
             else:
                 print(f"OK: repo entry point matches packaged checker ({args[0]})")
         code, output = run(REPO_ENTRY, str(candidate))
-        if code != 1 or "is clipped by node" not in output:
+        if code != 1 or "is covered by" not in output:
             failures.append(f"repo entry point did not report the clipped mask: {code} {output}")
         else:
             print("OK: repo entry point reports findings and exits 1")
