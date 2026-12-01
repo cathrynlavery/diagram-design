@@ -2100,6 +2100,18 @@ diagram-design/
             raise AssertionError(f"data-single tab raised false variant error: {errs}")
         print("OK gallery: data-single tab exempt from variant check")
 
+        template_tab = (
+            '<button data-type="explore" data-template data-single data-parent-type="x">'
+            '<span class="eyebrow">01a</span>Interactive topology</button>'
+        )
+        html = make_gallery_html(make_tab("x", "01"), template_tab)
+        errs = run_gallery_check(html, full_trio)
+        if not any("missing template-explore.html" in error for error in errs):
+            raise AssertionError(f"missing gallery template was not reported: {errs}")
+        errs = run_gallery_check(html, full_trio + ["template-explore.html"])
+        if errs:
+            raise AssertionError(f"gallery template raised unexpected errors: {errs}")
+
         # 6. Complete non-single tab (all three variants present) passes.
         html = make_gallery_html(make_tab("x", "01"))
         errs = run_gallery_check(html, full_trio)
