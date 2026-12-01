@@ -745,6 +745,7 @@ diagram-design/
 │       │   ├── export_png.py         # Playwright PNG renderer
 │       │   ├── export_pdf.py         # Playwright vector PDF exporter
 │       │   ├── mcp_server.py         # MCP server: check, render, export
+│       │   ├── report_issue.py       # drafts a scrubbed bug report or feature request
 │       │   ├── self_check.py         # packaged output self-check (runs installed)
 │       │   └── verify_geometry.py    # label, connector and port geometry (runs installed)
 │       └── assets/
