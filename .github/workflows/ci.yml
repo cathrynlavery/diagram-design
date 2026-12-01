@@ -331,6 +331,11 @@ jobs:
         id: self_check
         run: python scripts/test-self-check.py
 
+      - name: Verify packaged issue drafter
+        if: always()
+        id: report_issue
+        run: python scripts/test-report-issue.py
+
       - name: Verify standalone SVG export (CSS carry + defs IDs)
         if: always()
         id: export_svg
@@ -772,6 +777,7 @@ jobs:
           echo "| Screenshot Freshness Checker | ${{ steps.screenshots_tests.outcome == 'success' && '✅ Passed' || (steps.screenshots_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| README Thumbnail Freshness | ${{ steps.readme_thumbs.outcome == 'success' && '✅ Passed' || (steps.readme_thumbs.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Packaged Self-Check | ${{ steps.self_check.outcome == 'success' && '✅ Passed' || (steps.self_check.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Packaged Issue Drafter | ${{ steps.report_issue.outcome == 'success' && '✅ Passed' || (steps.report_issue.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Standalone SVG Export | ${{ steps.export_svg.outcome == 'success' && '✅ Passed' || (steps.export_svg.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| MCP Server | ${{ steps.mcp_server.outcome == 'success' && '✅ Passed' || (steps.mcp_server.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| MCP Server Browser Tools | ${{ steps.mcp_browser.outcome == 'success' && '✅ Passed' || (steps.mcp_browser.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
