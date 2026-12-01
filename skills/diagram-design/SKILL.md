@@ -167,6 +167,7 @@ These mark "AI slop" schematics of any type:
 | Shadow on any element | Shadows are out. Borders are in. |
 | `rounded-2xl` on boxes | Max radius 6–10px or none |
 | Coral on every "important" node | Coral is 1–2 editorial accents, not a signaling system |
+| Hidden-by-default disclosure (hover or `:target` panels) | The default, no-interaction frame must carry every fact; PNG export, print, and embeds capture only that frame (nested `<title>` excepted — see [animation.md](references/animation.md)) |
 | Reproducing Mermaid's renderer layout | Imports automatic spacing and routing instead of making an editorial layout |
 | Any breach of the six §6 connector rules | Automatic fail: diagonal slants, labels touching their stroke, masks clipped by a later node, overlapping paths, shared attach points, transit behind a non-endpoint box |
 
@@ -289,7 +290,7 @@ Run before producing any diagram.
 **Technical:**
 
 - [ ] From the installed skill directory, did `python3 scripts/self_check.py <file>` pass? It covers the accessible-SVG contract (`role="img"`, `aria-labelledby`, `<title>` first, filled and prefixed `<title>` / `<desc>` IDs), single-file safety, document completeness, content inside the viewBox, and motion basics.
-- [ ] All six §6 connector rules hold? From the installed skill directory, run `python3 scripts/verify_geometry.py <file>`, then check the rest on the render-and-look PNG (§10).
+- [ ] All six §6 connector rules hold, and no box overlaps another? From the installed skill directory, run `python3 scripts/verify_geometry.py <file>` and fix each finding as it says, then check the rest on the render-and-look PNG (§10).
 - [ ] Arrows drawn before boxes, every arrow label on an opaque `fill="{paper}"` rect, legend as a horizontal bottom strip with ~60px of extra `viewBox`, no vertical `writing-mode` text?
 - [ ] **`min-width` equals the viewBox width, and the SVG sits in a local `overflow-x: auto` wrapper? (Otherwise a phone scrolls the whole page — or an `overflow: hidden` ancestor clips the diagram with no scrollbar at all. See [output-spec.md](references/output-spec.md).)**
 - [ ] Node origins, dimensions, gaps, padding on the 4px grid; type sizes on the role ramp?
@@ -325,8 +326,9 @@ Every diagram ships in three variants (see `assets/`):
 2. If behavior is load-bearing, choose a semantic pattern; then load the matching type reference linked in the visual-type guide.
 3. Replace the eyebrow, h1, and SVG body. Replace `[diagram-slug]` with the file slug and fill `<title>` / `<desc>`.
 4. If motion is requested, load `animation.md`; otherwise keep mode `none` and no script.
-5. Render and look. From this skill's directory, run `python3 scripts/export_png.py <file> <scratch-dir>/preview.png 1` into a temporary folder (scale `1`, so the preview is judged at real size), not beside the deliverable: this preview is not an export. Open the PNG and look for these defects: clipped or overlapping text; a label that sits away from its own connector; a connector crossing a box it does not attach to, or ending in empty space; stacked or converging connectors; uneven gaps between peers; a dense cluster beside an empty band; content cut at the viewBox edge; text too small to read at 100%. Name at least one defect, or say for each item why it does not apply; anything you would have to explain apologetically is a defect. Fix by restructuring before nudging coordinates: change the flow direction, regroup, shorten labels, merge parallel edges. Re-render after fixes, at most twice; when the image is ambiguous about geometry, trust `scripts/verify_geometry.py` over your eyes. If Playwright or its browser is missing, skip the step and write "automated checks passed; not visually reviewed" in your report.
-6. Run the §9 taste gate.
+5. Check, then fix from the messages. From this skill's directory, run `python3 scripts/self_check.py <file>` and `python3 scripts/verify_geometry.py <file>`. Each finding names the parts by their labels, gives the measured overlap or distance in px, and says what to move where, for example `'API' (line 41) and 'Cache' overlap by 12x64px - move 'Cache' right 36px (to x=284)`. Apply each fix as written (move the box's text and its connectors with it), then run both again until they report nothing. You do not need the picture for this step.
+6. Render and look. From this skill's directory, run `python3 scripts/export_png.py <file> <scratch-dir>/preview.png 1` into a temporary folder (scale `1`, so the preview is judged at real size), not beside the deliverable: this preview is not an export. Open the PNG and look for these defects: clipped or overlapping text; a label that sits away from its own connector; a connector crossing a box it does not attach to, or ending in empty space; stacked or converging connectors; uneven gaps between peers; a dense cluster beside an empty band; content cut at the viewBox edge; text too small to read at 100%. Name at least one defect, or say for each item why it does not apply; anything you would have to explain apologetically is a defect. Fix by restructuring before nudging coordinates: change the flow direction, regroup, shorten labels, merge parallel edges. Re-render after fixes, at most twice; when the image is ambiguous about geometry, trust `scripts/verify_geometry.py` over your eyes. If Playwright or its browser is missing, skip the step and write "automated checks passed; not visually reviewed" in your report.
+7. Run the §9 taste gate.
 
 ---
 
@@ -379,8 +381,8 @@ Every diagram is an accessible figure by default (long form: [primitives-core.md
 5. `<desc>` is one sentence about the content, not the geometry.
 6. Decorative-only SVG, such as the glyphs in `assets/icons.html`, carries `aria-hidden="true"` instead.
 
-### Exporting to PNG / SVG
+### Exporting to PNG / SVG / PDF
 
-When the user asks to export, save, rasterize, or convert a generated diagram to `.png` or `.svg`, load [`references/export.md`](references/export.md) and follow the procedure there. Run the packaged helpers `scripts/export_svg.py` and `scripts/export_png.py`; the reference owns their arguments and availability checks. Both formats deliver the diagram only (the `<svg>` node) — editorial wrappers like cards and headers are dropped by design. Export is **manual** — never produce export files unprompted. The scratch preview from the render-and-look step (§10) is not an export: it stays in a temporary folder.
+When the user asks to export, save, rasterize, or convert a generated diagram to `.png`, `.svg`, or `.pdf`, load [`references/export.md`](references/export.md) and follow the procedure there. Run the packaged helpers `scripts/export_svg.py`, `scripts/export_png.py`, and `scripts/export_pdf.py`; the reference owns their arguments and availability checks. All three formats deliver the diagram only (the `<svg>` node) by default — editorial wrappers like cards and headers are dropped unless `--full-page` is requested for PDF. Export is **manual** — never produce export files unprompted. The scratch preview from the render-and-look step (§10) is not an export: it stays in a temporary folder.
 
 For an imported diagram, pixel dimensions come from the `viewBox` × scale factor, so its size decision belongs to §11, not to export. For any diagram that needs an exact frame (an OG card or a slide image), see [`export.md` § Sizing the export](references/export.md).
