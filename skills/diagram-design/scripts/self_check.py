@@ -20,6 +20,7 @@ remain the authority for contributions to the repository itself.
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 import unicodedata
@@ -692,6 +693,7 @@ def check_viewbox(source: str, errors: list[str]) -> None:
         if len(box) != 4 or box[2] <= 0 or box[3] <= 0:
             continue
         left, top, width, height = box
+        numbers = (left, top, width, height)
         worst: dict[str, tuple[float, str]] = {}
         for x, y, label in svg.points:
             for side, overshoot in (
@@ -702,11 +704,26 @@ def check_viewbox(source: str, errors: list[str]) -> None:
             ):
                 if overshoot > VIEWBOX_TOLERANCE and overshoot > worst.get(side, (0.0, ""))[0]:
                     worst[side] = (overshoot, label)
+        # One viewBox that holds every clipped side, so fixing one message cannot undo another.
+        bigger = list(numbers)
+        for side, (overshoot, _label) in worst.items():
+            grow = grid_up(overshoot)
+            bigger[2 if side in {"left", "right"} else 3] += grow
+            if side in {"left", "top"}:
+                bigger[0 if side == "left" else 1] -= grow
         for side, (overshoot, label) in worst.items():
+            grow = grid_up(overshoot)
+            away = {"left": "right", "right": "left", "top": "down", "bottom": "up"}[side]
             errors.append(
                 f"svg {number}: {label} paints {overshoot:g}px past the viewBox {side} edge "
-                "and is clipped; grow the viewBox or move the content inside it"
+                f'and is clipped; grow the viewBox to "{" ".join(f"{v:g}" for v in bigger)}" '
+                f"or move it {grow:g}px {away}"
             )
+
+
+def grid_up(value: float) -> float:
+    """Round a length up to the 4px layout grid (references/layout-budget.md)."""
+    return float(math.ceil(value / 4) * 4)
 
 
 def declaring_css_subjects(
@@ -1012,10 +1029,42 @@ def check_text_fit(source: str, errors: list[str]) -> None:
             start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
             overshoot = max(left - start, start + width - right)
             if overshoot > TEXT_FIT_TOLERANCE_EM * size:
+                past_left, past_right = left - start, start + width - right
+                side = ("both sides" if min(past_left, past_right) > 0
+                        else "the left" if past_left > past_right else "the right")
+                # Measure from where the label is anchored, with 8px clear of each edge it grows toward.
+                pad = 8.0
+                if anchor == "middle":
+                    room = 2 * (min(x - left, right - x) - pad)
+                    needed = grid_up(width + 2 * pad)
+                    centered = abs((left + right) / 2 - x) <= 1
+                    keep = "" if centered else f" centered on x={x:g}"
+                elif anchor == "end":
+                    room = x - left - pad
+                    needed = grid_up(right - x + width + pad)
+                    keep = ", keeping its right edge"
+                else:
+                    room = right - x - pad
+                    needed = grid_up(x - left + width + pad)
+                    keep = ", keeping its left edge"
+                label = text.strip()
+                # Count characters by their own budgeted widths, so a CJK run is not averaged with Latin.
+                fits, used = 0, 0.0
+                for run, run_style in runs:
+                    for char in run:
+                        used += text_run_width(char, run_style) or 0.0
+                        if used > room:
+                            break
+                        fits += 1
+                    else:
+                        continue
+                    break
+                shorten = f", or cut the label to {fits} characters" if fits > 0 else ""
                 errors.append(
-                    f"svg {number}: text {text.strip()!r} at ({x:g}, {y:g}) is budgeted at "
-                    f"{width:.0f}px and overflows its {right - left:g}px box by {overshoot:.0f}px; "
-                    "widen the box or shorten the label (budget: 0.60em sans, 0.62em mono per char)"
+                    f"svg {number}: text {label!r} at ({x:g}, {y:g}) is about {width:.0f}px wide "
+                    f"and overflows its {right - left:g}px box by {overshoot:.0f}px on {side}; "
+                    f"widen the box to {needed:g}px{keep}{shorten} "
+                    "(budget: 0.60em sans, 0.62em mono per char)"
                 )
 
 
