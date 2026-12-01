@@ -587,6 +587,49 @@ For motion-enabled HTML, export the explicit final state: open `?motion=static`,
 
 ---
 
+## MCP server
+
+The skill ships a small MCP server, so an app that speaks MCP can check and export a diagram as one of its own actions. The agent still writes the HTML from the type guides; the server only works on a file that already exists. It runs on your computer over stdio and needs Python 3.9 or later and nothing else. `check` and SVG export read only the file. `render` and PNG or PDF export open the HTML in a local browser, which loads the Google Fonts stylesheet the diagram links (nothing, with system fonts).
+
+| Action | What it does |
+|---|---|
+| `check` | Runs `self_check.py` and `verify_geometry.py` on a diagram file and returns every problem. Each one names the parts by their labels, gives the overlap or distance in px, and says what to move where. |
+| `render` | Returns a PNG preview of the diagram so the agent can look at it. Writes only to a temporary folder. |
+| `export` | Writes `<name>.svg`, `<name>.png` or `<name>.pdf` next to the HTML file. |
+
+`render`, and `export` to PNG or PDF, need Playwright: `pip install playwright && playwright install chromium`. `check` and SVG export work without it. The server reads only `.html` files, and `export` writes only beside its source.
+
+Get the server by cloning this repository. The `scripts/` folder of a copy installed with `npx skills add` works too. Use the absolute path to `mcp_server.py` in the steps below.
+
+```bash
+git clone https://github.com/cathrynlavery/diagram-design ~/diagram-design
+```
+
+**Claude Desktop.** Open **Settings → Developer → Edit Config**. In `claude_desktop_config.json`, add the server and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "diagram-design": {
+      "command": "python3",
+      "args": ["/Users/you/diagram-design/skills/diagram-design/scripts/mcp_server.py"]
+    }
+  }
+}
+```
+
+**Cursor.** Put the same `mcpServers` block in `~/.cursor/mcp.json` for every project, or `.cursor/mcp.json` for one, then turn on **diagram-design** under **Settings → MCP**.
+
+**Claude Code.**
+
+```bash
+claude mcp add diagram-design -- python3 ~/diagram-design/skills/diagram-design/scripts/mcp_server.py
+```
+
+On Windows, use `"command": "python"` and a path such as `"C:\\Users\\you\\diagram-design\\skills\\diagram-design\\scripts\\mcp_server.py"`. Installing the skill or the plugin does not start the server; add it only if you want it.
+
+---
+
 ## Architecture
 
 Progressive disclosure. `SKILL.md` routes behavior first when needed, then layout. Semantic, type, and animation references load only when relevant.
@@ -697,6 +740,7 @@ diagram-design/
 │       │   ├── export_svg.py         # standalone SVG export
 │       │   ├── export_png.py         # Playwright PNG renderer
 │       │   ├── export_pdf.py         # Playwright vector PDF exporter
+│       │   ├── mcp_server.py         # MCP server: check, render, export
 │       │   ├── self_check.py         # packaged output self-check (runs installed)
 │       │   └── verify_geometry.py    # label, connector and port geometry (runs installed)
 │       └── assets/

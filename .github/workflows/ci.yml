@@ -336,6 +336,11 @@ jobs:
         id: export_svg
         run: python scripts/test-export-svg-standalone.py
 
+      - name: Verify packaged MCP server
+        if: always()
+        id: mcp_server
+        run: python scripts/test-mcp-server.py
+
       - name: Verify reusable check action
         if: always()
         id: check_action
@@ -674,6 +679,13 @@ jobs:
           esac
           echo "$out" | grep -q "ALL PDF EXPORT TESTS PASSED"
 
+      # With Playwright and Chromium installed, the MCP server's browser tools
+      # (render, PNG and PDF export) run for real rather than as install hints.
+      - name: Verify MCP server browser tools
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        id: mcp_browser
+        run: uv run --locked --project .github/ci/python python scripts/test-mcp-server.py
+
       # The checks before the sweep: a broken linter must not be able to report
       # a clean repository.
       - name: Verify render linter checks
@@ -736,6 +748,8 @@ jobs:
           echo "| README Thumbnail Freshness | ${{ steps.readme_thumbs.outcome == 'success' && '✅ Passed' || (steps.readme_thumbs.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Packaged Self-Check | ${{ steps.self_check.outcome == 'success' && '✅ Passed' || (steps.self_check.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Standalone SVG Export | ${{ steps.export_svg.outcome == 'success' && '✅ Passed' || (steps.export_svg.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| MCP Server | ${{ steps.mcp_server.outcome == 'success' && '✅ Passed' || (steps.mcp_server.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| MCP Server Browser Tools | ${{ steps.mcp_browser.outcome == 'success' && '✅ Passed' || (steps.mcp_browser.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Check Action | ${{ steps.check_action.outcome == 'success' && '✅ Passed' || (steps.check_action.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Label Geometry | ${{ steps.geometry.outcome == 'success' && '✅ Passed' || (steps.geometry.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Label Geometry Checker | ${{ steps.geometry_tests.outcome == 'success' && '✅ Passed' || (steps.geometry_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
