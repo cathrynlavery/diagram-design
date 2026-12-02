@@ -11,6 +11,7 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 - The geometry check reports two more layout defects: boxes that partly overlap (including a box that sticks out of its zone), and an arrow that runs through a box it does not attach to.
 - A builder that packages a Claude Desktop skill ZIP under the upload file limit (#525).
 - Mermaid import redraws `quadrantChart` blocks as Quadrant diagrams.
+- Mermaid import redraws `sankey-beta` blocks as Sankey diagrams.
 - A WCAG contrast gate in CI.
 - An MCP server, `skills/diagram-design/scripts/mcp_server.py`, with `check`, `render` and `export` actions on a diagram file. It needs only Python; the README has setup steps for Claude Desktop, Cursor and Claude Code.
 - An offline option that uses system fonts, so generated output works without loading Google Fonts.
