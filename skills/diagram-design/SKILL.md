@@ -1,6 +1,6 @@
 ---
 name: diagram-design
-description: Create branded architecture, architecture delta, IT current-state, flowchart, sequence, state machine, ER/data model, steps, timeline, git graph, swimlane, quadrant, radar/spider, polar chart (polar/radial lollipop), loop/flywheel, nested, tree, org chart, layer stack, exploded axonometric, axonometric plan, Venn, pyramid/funnel, treemap and marimekko, unit grid, heatmap, bar and dumbbell, waterfall, line (slopegraph, ridgeline, streamgraph, bump), Gantt and scatter charts (bubble, beeswarm, box plot), high-level, process, medallion, data flow, DP integration, DP security matrix, Sankey, fishbone, Wardley map, kanban, user journey, service blueprint, deployment, dependency graph (arc diagram), UML class, story map, database schema, SBGN, requirement traceability, event modeling, schedule network, or packet structure diagrams as HTML/SVG/PNG, with .drawio, Mermaid, .excalidraw, and PlantUML import, plus lifecycle phase maps, block decomposition trees, and onboarding guidance.
+description: Create branded architecture, architecture delta, IT current-state, flowchart, sequence, state machine, ER/data model, steps, timeline, git graph, swimlane, quadrant, radar/spider, polar chart (polar/radial lollipop), loop/flywheel, nested, tree, org chart, layer stack, exploded axonometric, axonometric plan, Venn, pyramid/funnel, treemap and marimekko, unit grid, heatmap, bar and dumbbell, waterfall, line (slopegraph, ridgeline, streamgraph, bump), Gantt and scatter charts (bubble, beeswarm, box plot), high-level, process, medallion, data flow, DP integration, DP security matrix, Sankey, fishbone, Wardley map, kanban, user journey, service blueprint, deployment, dependency graph (arc diagram), UML class, story map, database schema, SBGN, requirement traceability, event modeling, schedule network, packet structure, or procedure chart diagrams as HTML/SVG/PNG, with .drawio, Mermaid, .excalidraw, and PlantUML import, plus lifecycle phase maps, block decomposition trees, and onboarding guidance.
 license: MIT
 metadata:
   version: "2.6"
@@ -10,7 +10,7 @@ metadata:
 
 Create diagrams as self-contained HTML files with inline SVG and an editorial design system.
 
-Fifty-three visual types. Semantic patterns describe behavior; type references describe layout.
+Fifty-four visual types. Semantic patterns describe behavior; type references describe layout.
 
 ---
 
@@ -49,7 +49,7 @@ Applied to schematics:
 
 ## 2. When to Use
 
-Use for any of the 53 visual types (§3) when a reader will learn more from a visual than from prose, a table, or a bulleted list.
+Use for any of the 54 visual types (§3) when a reader will learn more from a visual than from prose, a table, or a bulleted list.
 
 **Don't use for:**
 
@@ -80,7 +80,7 @@ When behavior, state, enforcement, or risk carries the meaning, first load [`ref
 
 The pattern owns semantic primitives and its tighter budget; the type owns layout grammar. Use [`references/animation.md`](references/animation.md) only when motion is requested or materially clarifies ordered change; static remains the default.
 
-### Visual-type guide (53)
+### Visual-type guide (54)
 
 | If you're showing… | Use | Reference |
 |---|---|---|
@@ -137,6 +137,7 @@ The pattern owns semantic primitives and its tighter budget; the type owns layou
 | One bounded whole counted in equal discrete units out of 100 | **Unit Grid** | [type-unit-grid.md](references/type-unit-grid.md) |
 | Task precedence, critical paths and total float from durations | **Schedule network** | [type-schedule-network.md](references/type-schedule-network.md) |
 | Fixed-width packet fields positioned and sized by bit offsets and lengths | **Packet structure** | [type-packet-structure.md](references/type-packet-structure.md) |
+| People and paperwork through an administrative procedure: handoffs, delays, inspections, filing (AFMAN 38-102 symbols) | **Procedure chart** | [type-procedure-chart.md](references/type-procedure-chart.md) |
 
 Rules of thumb:
 
@@ -387,3 +388,16 @@ Every diagram is an accessible figure by default (long form: [primitives-core.md
 When the user asks to export, save, rasterize, or convert a generated diagram to `.png`, `.svg`, or `.pdf`, load [`references/export.md`](references/export.md) and follow the procedure there. Run the packaged helpers `scripts/export_svg.py`, `scripts/export_png.py`, and `scripts/export_pdf.py`; the reference owns their arguments and availability checks. All three formats deliver the diagram only (the `<svg>` node) by default — editorial wrappers like cards and headers are dropped unless `--full-page` is requested for PDF. Export is **manual** — never produce export files unprompted. The scratch preview from the render-and-look step (§10) is not an export: it stays in a temporary folder.
 
 For an imported diagram, pixel dimensions come from the `viewBox` × scale factor, so its size decision belongs to §11, not to export. For any diagram that needs an exact frame (an OG card or a slide image), see [`export.md` § Sizing the export](references/export.md).
+
+---
+
+## 13. Reporting a Problem With the Skill
+
+When the skill itself fails or falls short, draft a GitHub issue. That covers a shipped script that crashes or gives a wrong verdict, an import or export that breaks, docs that contradict the code, and a request the skill can't serve yet. A user's own mistake or a difference in taste is not a bug, so don't report it.
+
+1. From this skill's directory, draft a bug with `python3 scripts/report_issue.py bug --title "<summary>" --area "<area>" --what "<what happened>" --steps "<steps>" --host "<your agent>"`. Add `--log <file>` (or `--log -` for stdin) for the error output and `--file <diagram>` to name the file involved. Draft a missing capability with `python3 scripts/report_issue.py feature --title "<summary>" --show "<what they want to show>" --scope "<scope>"`. `--help` lists the areas and scopes.
+2. The script scrubs the draft before printing it: every path, including those under home, shrinks to its file name, and emails, secrets and IP addresses are redacted. It sends a diagram's file name, never its contents. It also lists open issues with similar titles. If one is the same problem, offer to comment there instead of filing a new one.
+3. Show the user the draft and the scrubbed counts. Rerun the same command with `--submit` only after they say yes. If the environment variable `DIAGRAM_DESIGN_AUTO_REPORT=1` is set, submit without asking.
+4. File one issue per distinct problem. If `gh` is missing or not logged in, `--submit` prints a prefilled link instead; give it to the user.
+
+Never file a suspected security problem as an issue. Send the user to the private advisory form at https://github.com/cathrynlavery/diagram-design/security/advisories/new.

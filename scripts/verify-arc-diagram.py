@@ -89,16 +89,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ASSET_DIR = ROOT / "skills/diagram-design/assets"
 
-CIRCLE_RE = re.compile(r"<circle\b(?P<attrs>[^>]*?)/?>", re.IGNORECASE)
-PATH_RE = re.compile(r"<path\b(?P<attrs>[^>]*?)/?>", re.IGNORECASE)
-TEXT_RE = re.compile(r"<text\b(?P<attrs>[^>]*)>(?P<body>.*?)</text>",
+# One unit of a tag's inside, read as the HTML tokenizer does: a separator
+# (ASCII whitespace or `/`), or one attribute. A name runs to whitespace, `/`,
+# `>` or `=`; a quoted value opens only right after `name=`, so a `>` in it
+# does not end the tag; an unquoted value runs to whitespace or `>`, quotes
+# and all. The lookaheads keep every name and value whole, so each input has
+# one parse and a tag with no end fails in linear time.
+TAG_BODY = (
+    r"""(?:[\t\n\f\r /]|[^\t\n\f\r />][^\t\n\f\r />=]*(?![^\t\n\f\r />=])"""
+    r"""(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'"""
+    r"""|[^\t\n\f\r >"'][^\t\n\f\r >]*(?![^\t\n\f\r >])|(?=>))"""
+    r"""|(?![\t\n\f\r ]*=)))"""
+)
+CIRCLE_RE = re.compile(r"<circle\b(?P<attrs>" + TAG_BODY + r"*?)/?>", re.IGNORECASE)
+PATH_RE = re.compile(r"<path\b(?P<attrs>" + TAG_BODY + r"*?)/?>", re.IGNORECASE)
+TEXT_RE = re.compile(r"<text\b(?P<attrs>" + TAG_BODY + r"*)>(?P<body>.*?)</text>",
                      re.IGNORECASE | re.DOTALL)
 COMMENT_RE = re.compile(r"<!--(?:-?>|.*?--!?>)", re.DOTALL)
-NAMED_RE = re.compile(r"<(?P<tag>title|desc)\b[^>]*>(?P<body>.*?)</(?P=tag)>",
+NAMED_RE = re.compile(r"<(?P<tag>title|desc)\b" + TAG_BODY + r"*>(?P<body>.*?)</(?P=tag)>",
                       re.IGNORECASE | re.DOTALL)
 CONTAINER_TAGS = r"g|svg|defs|symbol|marker|mask|clipPath|pattern"
 GROUP_OPEN_RE = re.compile(
-    r"<(?P<tag>%s)\b(?P<attrs>[^>]*?)(?P<selfclose>/?)>" % CONTAINER_TAGS,
+    r"<(?P<tag>%s)\b(?P<attrs>%s*?)(?P<selfclose>/?)>" % (CONTAINER_TAGS, TAG_BODY),
     re.IGNORECASE,
 )
 GROUP_CLOSE_RE = re.compile(r"</(?:%s)\s*>" % CONTAINER_TAGS, re.IGNORECASE)
@@ -112,7 +124,7 @@ CSS_HIDES_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
-STYLE_RE = re.compile(r"<style\b[^>]*>(?P<body>.*?)(?:</style\s*>|\Z)",
+STYLE_RE = re.compile(r"<style\b" + TAG_BODY + r"*>(?P<body>.*?)(?:</style\s*>|\Z)",
                       re.IGNORECASE | re.DOTALL)
 CSS_MOVES_MARK_RE = re.compile(
     r"(?:^|[{;}\n])\s*(?:-(?:webkit|moz|ms|o)-)?"
@@ -122,9 +134,16 @@ CSS_MOVES_MARK_RE = re.compile(
     r"\s*:",
     re.IGNORECASE,
 )
-TAG_RE = re.compile(r"<[^>]+>")
+TAG_RE = re.compile(r"<" + TAG_BODY + r"+>")
+# An attribute as the HTML tokenizer reads it: a quoted value, an unquoted
+# value (`display=none`), or no value at all (`<div hidden>`), which a
+# browser treats as present with an empty value. An unquoted value ends only
+# at whitespace or `>`, and a name at whitespace, `/`, `=` or `>` (a quote is
+# part of it), as in TAG_BODY. Whitespace is ASCII only, as in HTML: a
+# no-break space is a value character.
 ATTR_RE = re.compile(
-    r"""(?P<name>[\w:-]+)\s*=\s*(?P<quote>["'])(?P<value>.*?)(?P=quote)""",
+    r"""(?P<name>[^\t\n\f\r />][^\t\n\f\r />=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*"""
+    r"""(?:(?P<quote>["'])(?P<value>.*?)(?P=quote)|(?P<bare>[^\t\n\f\r >]*)))?""",
     re.DOTALL,
 )
 DECLARES_SPAN_RE = re.compile(r"\bdata-span\s*=", re.IGNORECASE)
@@ -236,7 +255,7 @@ def line_of(source: str, offset: int) -> int:
 # A <style> body is raw text, so comment markers inside it do not hide its
 # rules; the leftmost match wins, so a <style> inside a real comment is blanked.
 STYLE_OR_COMMENT_RE = re.compile(
-    r"<style\b[^>]*>.*?(?:</style\s*>|\Z)|<!--(?:-?>|.*?--!?>)", re.IGNORECASE | re.DOTALL)
+    r"<style\b" + TAG_BODY + r"*>.*?(?:</style\s*>|\Z)|<!--(?:-?>|.*?--!?>)", re.IGNORECASE | re.DOTALL)
 
 
 def blank_comments(source: str) -> str:
@@ -250,7 +269,8 @@ def attrs_of(raw: str) -> dict:
     for match in ATTR_RE.finditer(raw):
         name = match.group("name").lower()
         if name not in found:
-            found[name] = html.unescape(match.group("value"))
+            value = match.group("value") if match.group("quote") else match.group("bare")
+            found[name] = html.unescape(value or "")
     return found
 
 
@@ -385,6 +405,8 @@ def invisible_amount(value) -> bool:
 
 
 def hidden_carrier(attrs: dict):
+    if "hidden" in attrs:
+        return "hidden"
     if attrs.get("display", "").strip().lower() == "none":
         return "display=%r" % attrs["display"]
     if attrs.get("visibility", "").strip().lower() in ("hidden", "collapse"):
@@ -468,7 +490,8 @@ CSS_ALL_RE = re.compile(r"(?:^|[{};\s])all\s*:", re.IGNORECASE)
 KEYFRAMES_RE = re.compile(r"@(?:-[a-z]+-)?keyframes\b", re.IGNORECASE)
 CSS_STROKE_WIDTH_RE = re.compile(r"(?:^|[{};\s])stroke-width\s*:\s*(?P<amount>[^;}]*)",
                                  re.IGNORECASE)
-OPEN_TAG_RE = re.compile(r"<(?P<close>/?)(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*?)(?P<selfclose>/?)>")
+OPEN_TAG_RE = re.compile(
+    r"<(?P<close>/?)(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>" + TAG_BODY + r"*?)(?P<selfclose>/?)>")
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
              "meta", "source", "track", "wbr"}
 
