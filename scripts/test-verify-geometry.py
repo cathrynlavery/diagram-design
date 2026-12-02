@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Adversarial tests for the label geometry verifier (verify-geometry.py)."""
+"""Adversarial tests for the label geometry verifier (verify_geometry.py)."""
 
 from __future__ import annotations
 
 import importlib.util
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERIFIER = ROOT / "scripts/verify-geometry.py"
+VERIFIER = ROOT / "skills/diagram-design/scripts/verify_geometry.py"
+REPO_ENTRY = ROOT / "scripts/verify-geometry.py"
 ASSET_DIR = ROOT / "skills/diagram-design/assets"
 ARCHITECTURE = ASSET_DIR / "example-architecture.html"
 SWIMLANE = ASSET_DIR / "example-swimlane.html"
@@ -87,6 +90,18 @@ def main() -> int:
         document('<rect x="240" y="80" width="48" height="12" rx="2" fill="#f5f5f5"/>' + node),
         1,
     )
+    check(
+        "single-quoted mask clipped by a single-quoted node",
+        document("<rect x='240' y='80' width='48' height='12' fill='#f5f5f5'/>"
+                 "<rect x='100' y='60' width='160' height='64' fill='#eee'/>"),
+        1,
+    )
+    check(
+        "attribute-like text inside a value does not replace real coordinates",
+        document("<rect data-note=\"x='10' y='10'\" x='240' y='80' width='48' height='12' fill='#fff'/>"
+                 + node),
+        1,
+    )
     # Same geometry, but the node is painted first, so the label stays on top.
     check(
         "mask over an earlier node is legal",
@@ -123,6 +138,8 @@ def main() -> int:
     translated_mask = '<rect x="350" y="80" width="80" height="12" fill="#fff"/>'
     check("translated mask is clipped in canvas space", document(
         '<g transform="translate(-200 0)">' + translated_mask + '</g>' + panel_node), 1)
+    check("single-quoted group translation is applied", document(
+        "<g transform='translate(-200 0)'>" + translated_mask + '</g>' + panel_node), 1)
     check("nested translations accumulate", document(
         '<g transform="translate(-100 0)"><g transform="translate(-100 0)">'
         + translated_mask + '</g></g>' + panel_node), 1)
@@ -134,6 +151,43 @@ def main() -> int:
         panel_node + '<g transform="translate(-200 0)">' + translated_mask + '</g>'), 0)
     check("translated contained badge remains legal", document(
         '<g transform="translate(300 0)">' + badge + node + '</g>'), 0)
+
+    # Definitions are reusable geometry, not paint at their local coordinates.
+    mask = '<rect x="50" y="80" width="80" height="12" fill="#fff"/>'
+    prototype = '<rect x="100" y="70" width="100" height="60" fill="#eee" stroke="#000"/>'
+    check("unpainted reusable node cannot clip a mask", document(mask
+        + '<defs><g id="prototype">' + prototype + '</g></defs>'
+        + '<use href="#prototype" x="300"/>'), 0)
+    for container in ("symbol", "marker", "pattern", "clipPath", "mask"):
+        check(f"{container} definition is not a painted node", document(mask
+            + f'<{container} id="definition">' + prototype + f'</{container}>'), 0)
+    check("painted rectangle after definitions is still checked", document(mask
+        + '<defs><g id="prototype">' + prototype + '</g></defs>' + prototype), 1)
+    check("commented definition opening cannot hide painted nodes", document(mask
+        + '<!-- Reusable shapes can be placed under <defs>. -->' + prototype), 1)
+    check("commented definition close cannot expose prototypes", document(mask
+        + '<defs><!-- Close this section with </defs>. -->' + prototype + '</defs>'), 0)
+    check("commented definition wrapper cannot alter paint custody", document(mask
+        + '<!-- <defs><g>prototype</g></defs> -->' + prototype), 1)
+    check("ordinary painted group is still checked", document(mask + '<g>' + prototype + '</g>'), 1)
+    check("self-closing definitions do not hide following paint", document(mask + '<defs/>' + prototype), 1)
+    for quote in ('"', "'"):
+        for container in ("defs", "symbol", "marker", "pattern", "clipPath", "mask"):
+            quoted = f"<{container} data-note={quote}a > b{quote}/>"
+            check(f"quoted {container} self-close cannot hide following node ({quote})",
+                document(mask + quoted + prototype), 1)
+        check(f"quoted definition attribute keeps prototypes unpainted ({quote})",
+            document(mask + f"<defs data-note={quote}a > b{quote}>" + prototype + '</defs>'), 0)
+        check(f"quoted painted group preserves following connector ({quote})", document(
+            f"<g data-note={quote}a > b{quote}/>"
+            + '<path d="M 10 10 L 60 40" stroke="#000" marker-end="url(#arrow)"/>'), 1)
+    check("nested definition containers keep prototypes unpainted", document(mask
+        + '<defs><symbol id="prototype">' + prototype + '</symbol></defs>'), 0)
+    check("painted group after nested definitions is still checked", document(mask
+        + '<defs><symbol id="prototype">' + prototype + '</symbol></defs><g>'
+        + prototype + '</g>'), 1)
+    check("connector prototypes are not painted arrows", document(
+        '<defs><path d="M 10 10 L 60 40" stroke="#000" marker-end="url(#arrow)"/></defs>'), 0)
 
     # A long mono plate (128px, as shipped in example-sequence-oauth.html) or a
     # wide CJK label plate must be recognized as a mask and checked like any other.
@@ -174,6 +228,33 @@ def main() -> int:
     check(
         "diagonal connector",
         document(f'<line x1="10" y1="10" x2="60" y2="40" {arrow}/>'),
+        1,
+    )
+    check(
+        "single-quoted diagonal connector",
+        document("<line x1='10' y1='10' x2='60' y2='40' "
+                 "stroke='#4f5d75' marker-end='url(#arrow)'/>"),
+        1,
+    )
+    check(
+        "diagonal connector with adjacent attributes",
+        document(f'<line x1="10" y1="10"x2="60" y2="40" {arrow}/>'),
+        1,
+    )
+    check(
+        "diagonal connector with slash between attributes",
+        document(f'<line x1="10" y1="10"/x2="60" y2="40" {arrow}/>'),
+        1,
+    )
+    check(
+        "attribute-like coordinates inside an unusual name are ignored",
+        document(f'<line @click=" x1=\'10\' y1=\'10\' x2=\'60\' y2=\'10\'" '
+                 f'x1="10" y1="10" x2="60" y2="40" {arrow}/>'),
+        1,
+    )
+    check(
+        "single-quoted arrowed path",
+        document("<path d='M 10 10 L 60 40' stroke='#4f5d75' marker-end='url(#arrow)'/>"),
         1,
     )
     check(
@@ -300,6 +381,213 @@ def main() -> int:
         0,
     )
 
+    # Findings name parts by their own label and say how far to move what.
+    def labelled(x: int, y: int, w: int, h: int, name: str) -> str:
+        return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="#fff" stroke="#2d3142"/>'
+                f'<text x="{x + w // 2}" y="{y + h // 2}" text-anchor="middle">{name}</text>')
+
+    check_message(
+        "clipped mask names its label, the node, and the move",
+        document('<rect x="240" y="80" width="48" height="12" fill="#fff"/>'
+                 '<text x="264" y="89" text-anchor="middle">HTTPS</text>' + labelled(100, 60, 160, 64, "API")),
+        "the label 'HTTPS' is covered by 'API', drawn later at line 1, by 20x12px"
+        " - move the label and its mask right 24px (mask to 264,80)",
+    )
+    check_message(
+        "connector findings name both ends",
+        document(labelled(20, 20, 80, 48, "Web &amp; App") + labelled(200, 120, 80, 48, "Orders")
+                 + f'<line x1="100" y1="44" x2="200" y2="144" {arrow}/>'),
+        "the arrow from 'Web & App' to 'Orders' has a diagonal segment 100,44 -> 200,144"
+        " - make it a right-angle elbow: run to 152,44, then to 152,144, then to 200,144",
+    )
+    check_message(
+        "a corner port says where to slide it",
+        document(labelled(100, 60, 160, 64, "API") + f'<path d="M 104,60 V 20" {arrow}/>'),
+        "only 4px from the top-left corner of 'API' (line 1), where the rounded corner hides"
+        " which side it uses - slide the port to 112,60, 12px from the corner",
+    )
+    check_message(
+        "crowded ports give the distance to add",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,80 H 300" {arrow}/><path d="M 260,90 H 280 Q 288,90 288,98 V 140" {arrow}/>'),
+        "both leave the right edge of 'API' (line 1) only 10px apart - space the 2 ports on that"
+        " edge at y=81, 103 (evenly, rule 4), keeping their order",
+    )
+    # Two ports near the bottom corner: the spacing must not push one into the corner.
+    check_message(
+        "crowded ports near a corner are spread clear of it",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,112 H 300" {arrow}/><path d="M 260,116 H 280 Q 288,116 288,124 V 160" {arrow}/>'),
+        "space the 2 ports on that edge at y=81, 103",
+    )
+    # A self-loop leaves and re-enters one edge: both of its ports count toward the spacing.
+    check_message(
+        "a self-loop's two ports are both spaced",
+        document(labelled(100, 60, 160, 64, "API")
+                 + f'<path d="M 260,80 H 300 V 100 H 260" {arrow}/><path d="M 260,90 H 280 Q 288,90 288,98 V 160" {arrow}/>'),
+        "space the 3 ports on that edge at y=76, 92, 108",
+    )
+    # Applying a suggested repair must clear the finding, not trade it for another.
+    five = labelled(100, 60, 160, 64, "API") + "".join(
+        f'<path d="M 260,{y} H 300" {arrow}/>' for y in (68, 76, 92, 100, 116))
+    check_message(
+        "an edge too short for its ports says how long it must be",
+        document(five),
+        "grow 'API' to a height of 72px, then space the 5 ports on that edge at y=72, 84, 96, 108, 120",
+    )
+    check("the grown edge with the suggested ports is clean", document(
+        labelled(100, 60, 160, 72, "API") + "".join(
+            f'<path d="M 260,{y} H 300" {arrow}/>' for y in (72, 84, 96, 108, 120))), 0)
+    diagonal = labelled(20, 20, 80, 48, "Web") + labelled(200, 120, 80, 48, "Orders")
+    check_message(
+        "a diagonal into a side edge gets a Z-shaped elbow",
+        document(diagonal + f'<line x1="100" y1="44" x2="200" y2="144" {arrow}/>'),
+        "make it a right-angle elbow: run to 152,44, then to 152,144, then to 200,144",
+    )
+    check("the suggested elbow is clean", document(diagonal + f'<path d="M 100,44 H 152 V 144 H 200" {arrow}/>'), 0)
+    top_entry = labelled(20, 20, 80, 48, "Web") + labelled(200, 120, 80, 48, "Orders")
+    check_message(
+        "a diagonal into a top edge turns down into it",
+        document(top_entry + f'<line x1="100" y1="44" x2="240" y2="120" {arrow}/>'),
+        "run to 240,44, then to 240,120",
+    )
+    check("the suggested L-route is clean", document(top_entry + f'<path d="M 100,44 H 240 V 120" {arrow}/>'), 0)
+    # The suggested elbow must not run through a box the diagonal itself misses.
+    detour = (labelled(20, 20, 80, 48, "Web") + labelled(300, 300, 80, 48, "DB")
+              + labelled(160, 80, 80, 40, "Cache"))
+    check_message(
+        "an elbow that would cross a third box bends elsewhere",
+        document(detour + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+        "make it a right-angle elbow: run to 124,44, then to 124,324, then to 300,324",
+    )
+    check("the elbow around the third box is clean",
+          document(detour + f'<path d="M 100,44 H 124 V 324 H 300" {arrow}/>'), 0)
+    boxed_in = (labelled(20, 20, 80, 48, "Web") + labelled(300, 300, 80, 48, "DB")
+                + labelled(104, 80, 192, 200, "Wall"))
+    # This diagonal also runs through Wall, so the crossing is reported too; the elbow names it.
+    with tempfile.TemporaryDirectory() as scratch:
+        candidate = Path(scratch) / "candidate.html"
+        candidate.write_text(document(boxed_in + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+                             encoding="utf-8")
+        found = module.check(candidate)
+    if not any("(this still passes 'Wall'; route around it)" in f for f in found):
+        failures.append(f"an elbow with no clear bend should name the box in its way: {found}")
+    else:
+        print("OK: an elbow with no clear bend names the box in its way")
+    # A zone around both ends is not an obstacle for the suggested elbow.
+    zoned_ends = (labelled(0, 0, 400, 360, "ZONE") + labelled(20, 20, 80, 48, "Web")
+                  + labelled(300, 300, 80, 48, "DB"))
+    check_message(
+        "a zone holding the arrow is not in the elbow's way",
+        document(zoned_ends + f'<line x1="100" y1="44" x2="300" y2="324" {arrow}/>'),
+        "make it a right-angle elbow: run to 200,44, then to 200,324, then to 300,324",
+    )
+    # A fallback bend may not run inside the target before reaching its port.
+    near_target = (labelled(20, 20, 80, 48, "Web") + labelled(116, 300, 80, 48, "DB")
+                   + labelled(48, 100, 64, 40, "Cache"))
+    with tempfile.TemporaryDirectory() as scratch:
+        candidate = Path(scratch) / "candidate.html"
+        candidate.write_text(document(near_target + f'<line x1="100" y1="44" x2="116" y2="324" {arrow}/>'),
+                             encoding="utf-8")
+        found = [f for f in module.check(candidate) if "elbow" in f]
+    if not found or "then to 124," in found[0] and "still passes" not in found[0]:
+        failures.append(f"an elbow must not bend inside its target unflagged: {found}")
+    else:
+        print("OK: an elbow never bends inside its target unflagged")
+    # Only the arrow's own ends are exempt: a box that merely sits near an end is still crossed.
+    check_message(
+        "a box near an arrow's end is still checked for crossings",
+        document(labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API")
+                 + labelled(260, 60, 80, 48, "DB") + f'<path d="M 100,84 H 252" {arrow}/>'),
+        "runs through 'API'",
+    )
+
+    # An arrow stopping just short of a box inside a zone points at the box, not the zone.
+    check_message(
+        "an arrow end inside a zone names the box it points at",
+        document(labelled(0, 0, 400, 200, "INGEST") + labelled(20, 20, 80, 48, "Web")
+                 + labelled(188, 64, 80, 48, "NiFi") + f'<line x1="100" y1="44" x2="187" y2="88" {arrow}/>'),
+        "the arrow from 'Web' to 'NiFi' has a diagonal segment",
+    )
+
+    # Each top-level SVG is its own figure: boxes in different figures never collide.
+    two_figures = (f"<!DOCTYPE html><html><body>{SVG_HEAD}" + labelled(100, 60, 160, 64, "A") + "</svg>"
+                   + SVG_HEAD + labelled(120, 60, 160, 64, "B") + "</svg></body></html>")
+    check("boxes in two separate SVGs", two_figures, 0)
+
+    # Targets are the values to type into the file, inside any translate.
+    check_message(
+        "overlap target is local to its translate",
+        document('<g transform="translate(400 0)">' + labelled(100, 60, 160, 64, "API")
+                 + labelled(248, 60, 160, 64, "Cache") + "</g>"),
+        "move 'Cache' right 36px (to x=284)",
+    )
+    check_message(
+        "crossing detour is local to the arrow's translate",
+        document('<g transform="translate(0 100)">' + labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API")
+                 + labelled(300, 60, 80, 48, "DB") + f'<path d="M 100,84 H 300" {arrow}/></g>'),
+        "from x=163 to x=237 at y=84, so it reads as attached to 'API' - route it above it at y=48",
+    )
+
+    # Two nodes that partly overlap: move the later one the shortest way out.
+    check_message(
+        "overlapping nodes",
+        document(labelled(100, 60, 160, 64, "API") + labelled(248, 60, 160, 64, "Cache")),
+        "'API' (line 1) and 'Cache' overlap by 12x64px - move 'Cache' right 36px (to x=284),"
+        " which leaves a 24px gap",
+    )
+    check(
+        "nodes side by side with a gap",
+        document(labelled(100, 60, 160, 64, "API") + labelled(284, 60, 160, 64, "Cache")),
+        0,
+    )
+    check(
+        "nodes touching edge to edge",
+        document(labelled(100, 60, 160, 64, "API") + labelled(260, 60, 160, 64, "Cache")),
+        0,
+    )
+    check(
+        "a node nested in a zone",
+        document(labelled(40, 40, 320, 200, "CORE") + labelled(100, 60, 160, 64, "API")),
+        0,
+    )
+    check_message(
+        "a node poking out of its zone",
+        document(labelled(40, 40, 320, 200, "CORE") + labelled(100, 200, 160, 64, "Postgres")),
+        "'Postgres' sticks 24px out of the bottom edge of 'CORE' (line 1), so it is unclear which"
+        " group it belongs to - move 'Postgres' up 40px, or grow 'CORE' 40px at its bottom edge",
+    )
+
+    # Rule 5: a connector must not run through a box it does not attach to.
+    three = labelled(20, 60, 80, 48, "Web") + labelled(160, 60, 80, 48, "API") + labelled(300, 60, 80, 48, "DB")
+    check_message(
+        "connector through a node it skips",
+        document(three + f'<path d="M 100,84 H 300" {arrow}/>'),
+        "the arrow from 'Web' to 'DB' runs through 'API' (line 1) from x=163 to x=237 at y=84,"
+        " so it reads as attached to 'API' - route it above it at y=48, or move 'API' out of its way",
+    )
+    # A huge straight arrow is clipped to each box before sampling, so it stays cheap.
+    import time
+    began = time.monotonic()
+    check(
+        "a two-billion-unit arrow through a box",
+        document(labelled(160, 60, 80, 48, "API") + f'<path d="M -1000000000,84 H 1000000000" {arrow}/>'),
+        1,
+    )
+    if time.monotonic() - began > 5:
+        failures.append("a two-billion-unit arrow took more than 5s to check")
+    check(
+        "connector routed around a node",
+        document(three + f'<path d="M 60,60 V 40 H 340 V 60" {arrow}/>'),
+        0,
+    )
+    check(
+        "connector ending inside a zone that holds its target",
+        document(labelled(140, 20, 260, 140, "CORE") + labelled(20, 60, 80, 48, "Web")
+                 + labelled(300, 60, 80, 48, "DB") + f'<path d="M 100,84 H 300" {arrow}/>'),
+        0,
+    )
+
     check_file("shipped architecture example", ARCHITECTURE, 0)
     check_file("shipped swimlane example", SWIMLANE, 0)
     check_file("shipped high-level example", HIGH_LEVEL, 0)
@@ -309,6 +597,42 @@ def main() -> int:
     check_file("shipped db-schema example", DB_SCHEMA, 0)
     check_file("shipped zoned example", ZONED, 0)
     check_file("shipped sequence-oauth example", SEQUENCE_OAUTH, 0)
+
+    def run(script: Path, *args: str, cwd: Path = ROOT) -> tuple[int, str]:
+        result = subprocess.run(
+            [sys.executable, str(script), *args],
+            cwd=cwd, capture_output=True, text=True, check=False,
+        )
+        return result.returncode, result.stdout + result.stderr
+
+    clipped = document('<rect x="240" y="80" width="48" height="12" fill="#fff"/>' + node)
+    with tempfile.TemporaryDirectory() as scratch:
+        candidate = Path(scratch) / "candidate.html"
+        candidate.write_text(clipped, encoding="utf-8")
+        for args in (("--all",), (str(candidate),)):
+            repo, packaged = run(REPO_ENTRY, *args), run(VERIFIER, *args)
+            if repo != packaged:
+                failures.append(f"repo entry point drifts from packaged checker on {args}: "
+                                f"{repo} != {packaged}")
+            else:
+                print(f"OK: repo entry point matches packaged checker ({args[0]})")
+        code, output = run(REPO_ENTRY, str(candidate))
+        if code != 1 or "is covered by" not in output:
+            failures.append(f"repo entry point did not report the clipped mask: {code} {output}")
+        else:
+            print("OK: repo entry point reports findings and exits 1")
+
+        # An installed skill has only its own directory; --all must read its assets.
+        skill = Path(scratch) / "skill"
+        (skill / "scripts").mkdir(parents=True)
+        (skill / "assets").mkdir()
+        shutil.copy(VERIFIER, skill / "scripts/verify_geometry.py")
+        (skill / "assets/example-bad.html").write_text(clipped, encoding="utf-8")
+        code, output = run(Path("scripts/verify_geometry.py"), "--all", cwd=skill)
+        if code != 1 or "1 file(s) checked, 1 finding(s)" not in output:
+            failures.append(f"installed copy did not check its own assets: {code} {output}")
+        else:
+            print("OK: installed copy checks its own assets")
 
     if failures:
         print("\nFAILURES:")
