@@ -487,6 +487,15 @@
       "screenshot_sha256": "efc1002e4e9a2811212333ab476ce46426846d6ae9240582058f3778380e685e",
       "width": 2400,
       "height": 1200
+    },
+    {
+      "slug": "procedure-chart",
+      "source": "skills/diagram-design/assets/example-procedure-chart.html",
+      "screenshot": "docs/screenshots/procedure-chart.png",
+      "source_sha256": "2b867b88459dd4bfc2578791fc1ec3bf11d8416a7d52dce86aaab1c2a9837894",
+      "screenshot_sha256": "fe866257d45c05ef8a5e42a2e269aa3095faae94b81b1a7232ddcaf9824f28d9",
+      "width": 2400,
+      "height": 1614
     }
   ]
 }
