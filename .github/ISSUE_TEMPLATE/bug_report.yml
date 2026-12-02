@@ -17,6 +17,8 @@ body:
         - Style guide / skin / linter
         - draw.io import
         - Mermaid import
+        - Excalidraw import
+        - PlantUML import
         - Export (SVG / PNG)
         - Documentation
         - CI / tooling
