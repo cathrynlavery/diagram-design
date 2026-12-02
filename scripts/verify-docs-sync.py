@@ -71,7 +71,7 @@ LOOP_REFERENCE = ROOT / "skills/diagram-design/references/type-loop.md"
 LOOP_EXAMPLE_GLOB = "example-loop*.html"
 OUTPUT_SPEC_REFERENCE = ROOT / "skills/diagram-design/references/output-spec.md"
 VARIANTS = ("", "-dark", "-full")
-VISUAL_TYPE_COUNT = 52
+VISUAL_TYPE_COUNT = 54
 AGENT_SKILLS_DESCRIPTION_MAX = 1024
 PLUGIN_DESCRIPTION_MAX = 500
 # Types whose selection-table name differs from its description vocabulary.
@@ -138,6 +138,7 @@ REQUIRED_PACKAGED_RUNTIME_FILES = frozenset(
         "scripts/export_svg.py",
         "scripts/export_png.py",
         "scripts/export_pdf.py",
+        "scripts/report_issue.py",
         "assets/template.html",
         "assets/template-dark.html",
         "assets/template-full.html",

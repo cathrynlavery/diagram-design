@@ -206,6 +206,101 @@ def main() -> int:
             "missing reduced-motion CSS fallback",
         )
         check(
+            "string-cannot-spoof-reduced-motion",
+            source.replace(
+                "@media (prefers-reduced-motion: reduce)",
+                "@media (user-reduced-motion: reduce)",
+                1,
+            ).replace(
+                "</style>",
+                '  .fake::after { content: "@media (prefers-reduced-motion: reduce) { '
+                '[data-motion-controls] { display: none !important; } }"; }\n  </style>',
+                1,
+            ),
+            "missing reduced-motion CSS fallback",
+        )
+        check(
+            "string-cannot-spoof-print",
+            source.replace("@media print", "@media screen", 1).replace(
+                "</style>",
+                '  .fake::after { content: "@media print { '
+                '[data-motion-controls] { display: none !important; } }"; }\n  </style>',
+                1,
+            ),
+            "missing print CSS fallback",
+        )
+        check(
+            "multiline-bad-string-cannot-spoof-print",
+            source.replace("@media print", "@media screen", 1).replace(
+                "</style>",
+                '  .fake::after {\n    content: "@media print {\n'
+                '      [data-motion-controls] { display: none !important; }\n    }";\n  }\n  </style>',
+                1,
+            ),
+            "missing print CSS fallback",
+        )
+        check(
+            "string-brace-inside-media-block",
+            source.replace(
+                "      [data-motion-controls] { display: none !important; }\n    }",
+                '      .note::after { content: "}"; }\n'
+                "      [data-motion-controls] { display: none !important; }\n    }",
+                1,
+            ),
+            None,
+        )
+        check(
+            "string-cannot-spoof-static-override",
+            source.replace('data-motion="static"', 'data-motion="still"').replace(
+                "</style>",
+                '  .fake::after { content: "html[data-motion=\'static\']"; }\n  </style>',
+                1,
+            ),
+            "missing deterministic static override",
+        )
+        if module.css_at_rule_blocks('.fake { content: "@media print { x }"; }', r"@media\s+print\b"):
+            raise AssertionError("css_at_rule_blocks matched @media inside quoted string")
+        print("OK: css_at_rule_blocks ignores quoted strings")
+        check(
+            "unclosed-url-does-not-hide-next-style",
+            source.replace(
+                "</style>",
+                "  .unused { background: url(foo\n  </style>\n  <style>\n"
+                "    [data-motion-item] { opacity: 0; }\n  </style>",
+                1,
+            ),
+            "unscoped data-motion-item hiding",
+        )
+        check(
+            "unclosed-brace-does-not-hide-next-style",
+            source.replace(
+                "</style>",
+                "  .unused {\n  </style>\n  <style>\n"
+                "    [data-motion-item] { opacity: 0; }\n  </style>",
+                1,
+            ),
+            "unscoped data-motion-item hiding",
+        )
+        check(
+            "escaped-media-print-cannot-satisfy-print-fallback",
+            source.replace("@media print", r"@media\z print", 1),
+            "missing print CSS fallback",
+        )
+        check(
+            "escaped-newline-media-print-cannot-satisfy-print-fallback",
+            source.replace("@media print", "@media\\\nprint", 1),
+            "missing print CSS fallback",
+        )
+        check(
+            "escaped-reduced-motion-cannot-satisfy-fallback",
+            source.replace(
+                "prefers-reduced-motion: reduce",
+                r"prefers-reduced-motion\z: reduce",
+                1,
+            ),
+            "missing reduced-motion CSS fallback",
+        )
+        check(
             "reduced-motion-controls-visible",
             source.replace(
                 "[data-motion-controls] { display: none !important; }",
