@@ -230,6 +230,9 @@ class Diagram:
     _state_descriptions: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Bare class name → package-qualified ids. Class diagrams only.
     _class_bare_names: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
+    # Ids of every ``class`` declared inside a namespace, collected before any
+    # edge resolves, so declaration order cannot change where an edge lands.
+    _class_declared: set[str] = field(default_factory=set, init=False, repr=False)
 
     @property
     def node_map(self) -> dict[str, Node]:
@@ -2125,6 +2128,8 @@ def _resolve_class(
 
     A dotted token is already qualified (``billing.Entry``). A bare token
     prefers the enclosing namespaces, innermost first, then a top-level id.
+    A namespace's own ``class`` counts even when it is declared below the
+    edge, so moving the declaration never moves the edge.
     Inside a namespace it never reaches into a sibling namespace: an unknown
     name belongs to the innermost enclosing namespace, so a later ``class``
     there is the same class. At top level, the one class with that bare name
@@ -2140,7 +2145,7 @@ def _resolve_class(
     label = _class_display(bare, generic, "")
     for package in reversed(scope):
         qualified = f"{package}.{bare}"
-        if qualified in diagram.node_map:
+        if qualified in diagram.node_map or qualified in diagram._class_declared:
             return qualified, bare, label
     if bare in diagram.node_map:
         return bare, bare, label
@@ -2475,6 +2480,72 @@ def _parse_class_statement(
     _fail(f"malformed statement at line {line_number}")
 
 
+def _declared_namespace_classes(
+    lines: list[tuple[int, str]], header_position: int
+) -> set[str]:
+    """Return the qualified id of every ``class`` declared inside a namespace.
+
+    A light first pass over the same statements ``_parse_class`` reads, in the
+    same order: class bodies, ``accDescr`` blocks, relationships and members
+    are skipped, and only namespace openers and class declarations count. A
+    statement the full pass refuses stops the collection; that pass then
+    reports it at its own line.
+    """
+    declared: set[str] = set()
+    stack: list[tuple[str, str]] = []
+    in_acc_descr = False
+    try:
+        for line_number, raw in lines[header_position + 1 :]:
+            if in_acc_descr:
+                if "}" not in raw:
+                    continue
+                in_acc_descr = False
+                raw = raw[raw.find("}") + 1 :]
+            text = raw.strip()
+            if not text or len(text) > MAX_STATEMENT_CHARS:
+                continue
+            if re.match(r"^accDescr\b\s*\{[^}]*$", text, re.I):
+                in_acc_descr = True
+                continue
+            if stack and stack[-1][0] == "class":
+                if "}" in text:
+                    stack.pop()
+                continue
+            if text == "}":
+                if stack:
+                    stack.pop()
+                continue
+            if _class_relationship_ends(text) is not None:
+                continue
+            if not _CLASS_ACC_DIRECTIVE.match(text):
+                member = _match_class_member(text)
+                if member is not None and not text[len(member[0]) :].lstrip().startswith(":::"):
+                    continue
+            parent = stack[-1][1] if stack else None
+            namespace = _CLASS_NAMESPACE.match(text)
+            if namespace:
+                name, _generic = _class_ref_parts(namespace.group("name"))
+                _explicit, _stereo, _css, inline, _leading = _parse_class_tail(
+                    namespace.group("rest"), line_number
+                )
+                if inline == "{" and name:
+                    stack.append(("namespace", f"{parent}.{name}" if parent and "." not in name else name))
+                continue
+            declaration = _match_class_decl(text)
+            if declaration:
+                bare, _generic = _class_ref_parts(declaration[0])
+                _explicit, _stereo, _css, inline, _leading = _parse_class_tail(
+                    declaration[1], line_number
+                )
+                if parent and bare and "." not in bare:
+                    declared.add(f"{parent}.{bare}")
+                if inline == "{":
+                    stack.append(("class", ""))
+    except ExtractError:
+        pass
+    return declared
+
+
 def _parse_class(
     diagram: Diagram, lines: list[tuple[int, str]], header_position: int
 ) -> None:
@@ -2483,6 +2554,7 @@ def _parse_class(
     Namespaces qualify ids the way PlantUML packages do (``billing.Entry``).
     Click, link, and callback targets are counted and never stored.
     """
+    diagram._class_declared = _declared_namespace_classes(lines, header_position)
     stack: list[tuple[str, Node, int]] = []
     in_acc_descr = False
     for line_number, raw in lines[header_position + 1 :]:

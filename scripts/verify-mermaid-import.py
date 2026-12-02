@@ -2406,6 +2406,37 @@ def check_class_diagram(tmp: Path) -> None:
     if enclosing_nodes["audit.Entry"]["in_degree"] or enclosing_nodes["audit.Entry"]["out_degree"]:
         fail("a bare name inside billing attached to audit.Entry")
 
+    # A namespace's own class wins over a top-level one of the same name,
+    # wherever in the namespace it is declared.
+    shadowed = []
+    for name, body in (
+        ("shadow-after.mmd", "    Entry --> Status\n    class Entry {\n        +post() bool\n    }\n"),
+        ("shadow-before.mmd", "    class Entry {\n        +post() bool\n    }\n    Entry --> Status\n"),
+    ):
+        shadowed.append(
+            json.loads(
+                run_extract(
+                    [
+                        str(_write_mmd(tmp, name, "classDiagram\nclass Entry\nnamespace billing {\n" + body + "}\n")),
+                        "--json",
+                    ]
+                )
+            )["diagrams"][0]
+        )
+    for diagram in shadowed:
+        shadow_edges = [(edge["source"], edge["target"]) for edge in diagram["edges"]]
+        if shadow_edges != [("billing.Entry", "billing.Status")]:
+            fail(f"an edge before a namespace's own `class` reached the top-level class: {shadow_edges!r}")
+        shadow_nodes = {node["id"]: node for node in diagram["nodes"]}
+        if shadow_nodes["Entry"]["in_degree"] or shadow_nodes["Entry"]["out_degree"]:
+            fail("the top-level Entry took an edge meant for billing.Entry")
+        if shadow_nodes["billing.Entry"]["fields"] != ["+post() bool"]:
+            fail(f"billing.Entry lost its body: {shadow_nodes['billing.Entry']!r}")
+    if [sorted(node["id"] for node in diagram["nodes"]) for diagram in shadowed][0] != sorted(
+        node["id"] for node in shadowed[1]["nodes"]
+    ):
+        fail("declaration order changed the class diagram's nodes")
+
     depth = extractor.MAX_STATEMENT_CHARS // 5
     deep_generic = "classDiagram\nclass " + "A~" * depth + "B" + "~" * depth + "\n"
     if len(deep_generic.splitlines()[1]) > extractor.MAX_STATEMENT_CHARS:
