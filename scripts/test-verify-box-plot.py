@@ -20,6 +20,7 @@ Exit: 0 all pass, 1 any failure.
 
 from __future__ import annotations
 
+import itertools
 import re
 import shutil
 import subprocess
@@ -162,10 +163,21 @@ A_LABEL = '<text data-name="A" x="148" y="84" text-anchor="end">A</text>'
 A_BOX = 'data-role="box" x="200"'
 
 AUTH_G = '<g data-name="Auth"'
+SVG_OPEN = '<svg viewBox="0 0 1000 500"'
 AUTH_BOX = ('<rect data-role="box" x="196" y="64.0" width="20" height="32" rx="2" '
             'fill="rgba(45,49,66,0.15)" stroke="#4f5d75" stroke-width="1"/>')
+AUTH_LABEL = ('<text data-name="Auth" x="148" y="84" fill="#2d3142" font-size="11" '
+              'font-weight="600" font-family="\'Geist\', sans-serif" text-anchor="end">Auth</text>')
 CHECKOUT_BOX = ('<rect data-role="box" x="320" y="200.0" width="240" height="32" '
                 'rx="2" fill="rgba(191,69,32,0.12)" stroke="#bf4520"')
+AUTH_MEDIAN = ('<line data-role="median" x1="204" y1="64.0" x2="204" y2="96.0" '
+               'stroke="#2d3142" stroke-width="1.5"/>')
+AUTH_WHISKER_LO = ('<line data-role="whisker-lo" x1="184" y1="80" x2="196" y2="80" '
+                   'stroke="rgba(45,49,66,0.55)" stroke-width="1"/>')
+AUTH_WHISKER_HI = ('<line data-role="whisker-hi" x1="216" y1="80" x2="240" y2="80" '
+                   'stroke="rgba(45,49,66,0.55)" stroke-width="1"/>')
+AUTH_CAP = ('<line data-role="cap" x1="184" y1="72" x2="184" y2="88" '
+            'stroke="rgba(45,49,66,0.55)" stroke-width="1"/>')
 
 
 def shipped_with(*swaps: tuple, index: int = 0) -> str:
@@ -266,9 +278,63 @@ def main() -> int:
 
 
 def run_cases(h: Harness) -> int:
+    for css, expected in (
+        ("", False),
+        (r".b\6fx { fill: red; }", True),
+        (r'.box { content: "\62"; }', False),
+        (r'.box { content: "\62"; } .b\6fx { fill: red; }', True),
+        ("\\", False),
+    ):
+        h.check("selector escape detection for %r" % css,
+                verify.selector_has_escape(css) == expected)
+
+    h.check(
+        "selector escape scan matches the original regex on short inputs",
+        all(verify.selector_has_escape(css)
+            == any("\\" in match.group(1)
+                   for match in re.finditer(r"([^{}]+)\{", css))
+            for length in range(7)
+            for chars in itertools.product("a\\{}", repeat=length)
+            for css in ("".join(chars),)),
+    )
+
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "import sys; sys.path.insert(0, %r); "
+             "verify = __import__('verify-box-plot'); "
+             "assert not verify.selector_has_escape('.box {' + "
+             "'color: red;' * 20000 + '}')" % str(ROOT / "scripts")],
+            capture_output=True, text=True, timeout=10,
+        )
+        h.check("20,000 declarations scan within 10 seconds",
+                result.returncode == 0, result.stderr.strip())
+    except subprocess.TimeoutExpired:
+        h.check("20,000 declarations scan within 10 seconds", False,
+                "selector escape scan timed out")
     for path in SHIPPED:
         h.check("shipped %s exists" % path.name, path.is_file())
-        findings = verify.check(path)
+        parsed_document = verify.SelectorDocument(verify.blank_comments(path.read_text(encoding="utf-8")))
+        positions = []
+        original_matches = verify.css_matches
+
+        def recording_matches(tag, tokens, chain, rules, at=None):
+            positions.append((tag, at))
+            return original_matches(tag, tokens, chain, rules, at)
+
+        verify.css_matches = recording_matches
+        try:
+            findings = verify.check(path)
+        finally:
+            verify.css_matches = original_matches
+        h.check(
+            "every selector offset in shipped %s aligns with its parsed element" % path.name,
+            bool(positions) and all(at in parsed_document.nodes and parsed_document.nodes[at][0] == tag
+                                    for tag, at in positions),
+            "unmapped positions=%s" % [(tag, at) for tag, at in positions
+                                       if at not in parsed_document.nodes
+                                       or parsed_document.nodes[at][0] != tag],
+        )
         h.check(
             "shipped %s is clean" % path.name,
             findings == [],
@@ -1028,6 +1094,76 @@ def run_cases(h: Harness) -> int:
         1, "paper mask",
     )
 
+    h.expect_clean(
+        "a leaf-shape class rule (rect.m) cannot paint a paper mask circle with class m",
+        papered.replace(
+            '<circle data-outlier="B"',
+            mask.replace("<circle ", '<circle class="m" ', 1) + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", "  <style>rect.m{stroke:#4f5d75}</style>\n  <g ", 1),
+    )
+    h.expect_clean(
+        "a leaf-shape class rule (line.m) cannot paint a paper mask circle with class m",
+        papered.replace(
+            '<circle data-outlier="B"',
+            mask.replace("<circle ", '<circle class="m" ', 1) + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", "  <style>line.m{stroke:#4f5d75}</style>\n  <g ", 1),
+    )
+    h.expect_clean(
+        "a type-only rule on a leaf shape (rect) cannot paint a paper mask circle",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", "  <style>rect{stroke:#2d3142}</style>\n  <g ", 1),
+    )
+    h.expect_clean(
+        "a type-only rule on a leaf shape (line) cannot paint a paper mask circle",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", "  <style>line{stroke:#2d3142}</style>\n  <g ", 1),
+    )
+    h.expect_clean(
+        "a leaf-shape accent rule on the focal series rect leaves a paper mask clean",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>[data-name="Checkout"] rect{stroke:var(--color-accent)}</style>\n  <g ', 1),
+    )
+    h.expect_clean(
+        "a type-only rule on a type this figure never uses cannot paint a paper mask",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>symbol{stroke:#bf4520}</style>\n  <g ', 1),
+    )
+    h.expect_clean(
+        "a type-only rule that does select the mask paints it paper",
+        papered.replace(
+            '<circle data-outlier="B"',
+            mask.replace(' fill="#f5f5f5"', "", 1) + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>circle{fill:#f5f5f5}</style>\n  <g ', 1),
+    )
+    h.expect_clean(
+        "a `g g` rule above a top-level series cannot stroke its own paper "
+        "masks",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>g g{stroke:#4f5d75}</style>\n  <g ', 1),
+    )
+    h.expect_clean(
+        "an `svg svg` rule matches nothing in a single-SVG figure, so it "
+        "cannot stroke a paper mask",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>svg svg{stroke:#4f5d75}</style>\n  <g ', 1),
+    )
+    h.expect_findings(
+        "a `g g` rule that does select the series group strokes its paper "
+        "mask",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace('  <g data-name="B"', '  <g class="outer">\n  <g data-name="B"', 1
+        ).replace("</svg>", "  </g>\n</svg>", 1
+        ).replace("  <g ", '  <style>g g{stroke:#4f5d75}</style>\n  <g ', 1),
+        1, "paper mask",
+    )
+
     # The accent and visibility as a browser resolves them, on the shipped
     # example's muted Auth series: var(), hsl(), id and attribute selectors,
     # and display/visibility/opacity on the series or a mark.
@@ -1086,6 +1222,154 @@ def run_cases(h: Harness) -> int:
             "a series hidden by %s is one finding" % title,
             shipped_with(*swaps), 1, "never drawn",
         )
+    # The HTML parser also reads an unquoted value (`display=none`) and an
+    # attribute with no value at all (`<div hidden>`), so the checker must
+    # read them too (#487 item 4). Quoted text that only spells an attribute
+    # is not one.
+    for title, swaps, count, needle in (
+        ("display=none unquoted on the series group",
+         [(AUTH_G, '<g display=none data-name="Auth"')], 1, "never drawn"),
+        ("visibility=hidden unquoted on the series group",
+         [(AUTH_G, '<g visibility=hidden data-name="Auth"')], 1, "never drawn"),
+        ("opacity=0 unquoted on the box",
+         [(AUTH_BOX, AUTH_BOX.replace("/>", " opacity=0 />"))], 1, "never drawn"),
+        ("a boolean hidden on the page element around the svg",
+         [('<div class="frame">', '<div class="frame" hidden>')], 5, "never drawn"),
+        ("stroke=none unquoted on the median",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke="#2d3142"', "stroke=none"))],
+         1, "paints nothing"),
+        ("display=none unquoted on the bound label",
+         [(AUTH_LABEL, AUTH_LABEL.replace('<text ', "<text display=none ", 1))],
+         1, "hides its bound label"),
+        # An unquoted value runs to whitespace or `>`, so a quote, `=` or `<`
+        # inside it does not end it before the hide token.
+        ("display:none after a quote in an unquoted style",
+         [(AUTH_G, "<g style=font-family:'Geist';display:none data-name=\"Auth\"")],
+         1, "never drawn"),
+        ("display:none after = in an unquoted style",
+         [(AUTH_G, '<g style=a=b;display:none data-name="Auth"')], 1, "never drawn"),
+        ("display=none after a stray quote in an unquoted value",
+         [(AUTH_G, '<g title=x"y display=none data-name="Auth"')], 1, "never drawn"),
+        # A quote inside an unquoted value does not open a quoted one, so the
+        # wrapper's tag still ends at its `>`, before the <svg>, and hides it.
+        ("an unquoted style holding =\" on a wrapper around the svg",
+         [(SVG_OPEN, '<span style=display:none;x="y>' + SVG_OPEN)],
+         5, "never drawn"),
+        ("an unquoted style holding =' on a wrapper around the svg",
+         [(SVG_OPEN, "<span style=display:none;x='y>" + SVG_OPEN)],
+         5, "never drawn"),
+    ):
+        h.expect_findings(
+            "%s is %d finding(s)" % (title, count),
+            shipped_with(*swaps), count, needle,
+        )
+    for title, swaps in (
+        ("unquoted rx and stroke-width on the box",
+         [(AUTH_BOX, AUTH_BOX.replace('rx="2"', "rx=2").replace(
+             'stroke-width="1"', "stroke-width=1"))]),
+        ("a quoted value that spells display=none",
+         [(AUTH_G, '<g aria-label="display=none" data-name="Auth"')]),
+        ("a boolean data attribute on the series group",
+         [(AUTH_G, '<g data-pinned data-name="Auth"')]),
+        ("one valueless attribute whose name holds a dot",
+         [(AUTH_G, '<g data-note.hidden data-name="Auth"')]),
+        # A quoted `>` does not end the tag.
+        ("a quoted > inside the series group's aria-label",
+         [(AUTH_G, '<g aria-label="not hidden > threshold" data-name="Auth"')]),
+        # HTML splits attributes only at ASCII whitespace, so NBSP is a value
+        # character.
+        ("an unquoted value holding a no-break space",
+         [(AUTH_G, '<g data-note=foo\u00a0hidden data-name="Auth"')]),
+        # A quote inside a name belongs to the name: this is `x"display`.
+        ("a valueful attribute whose name holds a quote",
+         [(AUTH_G, '<g x"display=none data-name="Auth"')]),
+    ):
+        h.expect_clean("%s passes" % title, shipped_with(*swaps))
+    # A bound mark may state paint that draws nothing. Its coordinates still
+    # land on the scale, so the checker used to read a summary no reader sees.
+    # Only the mark's own attribute and inline style count: a channel it does
+    # not state may be inherited, and a stylesheet rule is the other class.
+    for title, swaps in (
+        ('stroke="none" on the median',
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke="#2d3142"', 'stroke="none"'))]),
+        ('stroke-width="0" on the median',
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke-width="1.5"', 'stroke-width="0"'))]),
+        ('stroke-opacity="0" on the median',
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke-width="1.5"',
+                                            'stroke-width="1.5" stroke-opacity="0"'))]),
+        ('stroke="none" on whisker-lo',
+         [(AUTH_WHISKER_LO, AUTH_WHISKER_LO.replace(
+             'stroke="rgba(45,49,66,0.55)"', 'stroke="none"'))]),
+        ('stroke="transparent" on whisker-hi',
+         [(AUTH_WHISKER_HI, AUTH_WHISKER_HI.replace(
+             'stroke="rgba(45,49,66,0.55)"', 'stroke="transparent"'))]),
+        ('stroke-width="0" on a cap',
+         [(AUTH_CAP, AUTH_CAP.replace('stroke-width="1"', 'stroke-width="0"'))]),
+        ('style="stroke:none" on the median',
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace("/>", ' style="stroke:none"/>'))]),
+        ('style="stroke-width:0" on the median',
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke-width="1.5"', "").replace(
+             "/>", ' style="stroke-width:0"/>'))]),
+        ('fill="none" and stroke="none" on the box',
+         [(AUTH_BOX, AUTH_BOX.replace('fill="rgba(45,49,66,0.15)"', 'fill="none"')
+           .replace('stroke="#4f5d75"', 'stroke="none"'))]),
+        ('style="stroke:transparent" on whisker-lo',
+         [(AUTH_WHISKER_LO, AUTH_WHISKER_LO.replace(
+             'stroke="rgba(45,49,66,0.55)"', 'stroke="#4f5d75"').replace(
+             "/>", ' style="stroke:transparent"/>'))]),
+        ('style="stroke:#2d3142; stroke:none !important" on the median',
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace(' stroke="#2d3142"', "").replace(
+             "/>", ' style="stroke:#2d3142; stroke:none !important"/>'))]),
+    ):
+        h.expect_findings(
+            "a bound mark with %s is one finding" % title,
+            shipped_with(*swaps), 1, "paints nothing",
+        )
+
+    # Both polarities of the same rule: a mark that paints through either
+    # channel, or inherits a channel it does not state, is honest.
+    for title, swaps in (
+        ("a hollow box with fill=none still stroked",
+         [(AUTH_BOX, AUTH_BOX.replace('fill="rgba(45,49,66,0.15)"', 'fill="none"'))]),
+        ("a box with fill-opacity=0 still stroked",
+         [(AUTH_BOX, AUTH_BOX.replace('fill="rgba(45,49,66,0.15)"',
+                                      'fill="#2d3142" fill-opacity="0"'))]),
+        ("a median with no stroke of its own under a stroked series group",
+         [(AUTH_G, '<g stroke="#4f5d75" data-name="Auth"'),
+          (AUTH_MEDIAN, AUTH_MEDIAN.replace(' stroke="#2d3142"', ""))]),
+        ("a median with a hairline stroke-width=0.5",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke-width="1.5"', 'stroke-width="0.5"'))]),
+        ("a median whose inline style restores a colour over stroke=none",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke="#2d3142"', 'stroke="none"').replace(
+             "/>", ' style="stroke:#2d3142"/>'))]),
+        ("a cap with stroke-opacity=0.25",
+         [(AUTH_CAP, AUTH_CAP.replace('stroke-width="1"',
+                                      'stroke-width="1" stroke-opacity="0.25"'))]),
+        ("a stroke-width in percent, 100%",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke-width="1.5"', 'stroke-width="100%"'))]),
+        ("a width this checker cannot read is held to paint",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace('stroke-width="1.5"',
+                                            'stroke-width="calc(1px + 1px)"'))]),
+        ("a median whose !important stroke beats a later stroke:none",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace(' stroke="#2d3142"', "").replace(
+             "/>", ' style="stroke:#2d3142 !important; stroke:none"/>'))]),
+        ("a median whose later !important stroke beats stroke:none",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace(' stroke="#2d3142"', "").replace(
+             "/>", ' style="stroke:none; stroke:#2d3142 !important"/>'))]),
+        ("a median whose last !important declaration wins",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace(' stroke="#2d3142"', "").replace(
+             "/>", ' style="stroke:none !important; stroke:#2d3142 !important"/>'))]),
+        ("a median whose ! important wins with a space after the bang",
+         [(AUTH_MEDIAN, AUTH_MEDIAN.replace(' stroke="#2d3142"', "").replace(
+             "/>", ' style="stroke:#2d3142 ! important; stroke:none"/>'))]),
+    ):
+        h.expect_clean("%s passes" % title, shipped_with(*swaps))
+    h.expect_clean(
+        "a stylesheet rule removing a bound stroke is the other class of the "
+        "issue, and passes here",
+        shipped_with(styled('line[data-role="median"]{stroke:none}')),
+    )
+
     for title, swaps in (
         ("the focal series painted through var(--color-accent)",
          [(CHECKOUT_BOX, CHECKOUT_BOX.replace(
@@ -1122,11 +1406,239 @@ def run_cases(h: Harness) -> int:
             "a stylesheet rule %s is %d never-drawn finding(s)" % (title, count),
             shipped_with(*swaps), count, "never drawn",
         )
+    # A <style> rule can hide a bound label while its series still draws
+    # (#487 item 1). A rule hiding the whole series stays one never-drawn
+    # finding, above.
+    for title, swaps, count in (
+        ("text[data-name]{display:none}", [styled("text[data-name]{display:none}")], 5),
+        ('[data-name="Auth"] text{visibility:hidden}',
+         [styled('[data-name="Auth"] text{visibility:hidden}')], 1),
+        ('text[data-name="Auth"]{opacity:0}', [styled('text[data-name="Auth"]{opacity:0}')], 1),
+        ('text[data-name="Auth"]{fill-opacity:0}',
+         [styled('text[data-name="Auth"]{fill-opacity:0}')], 1),
+        (".tag{display:none} on a group around the label",
+         [styled(".tag{display:none}"), (AUTH_LABEL, '<g class="tag">%s</g>' % AUTH_LABEL)], 1),
+        (".tag{fill-opacity:0} on a group around the label",
+         [styled(".tag{fill-opacity:0}"), (AUTH_LABEL, '<g class="tag">%s</g>' % AUTH_LABEL)], 1),
+        ('fill-opacity="0" on a group around the label',
+         [(AUTH_LABEL, '<g fill-opacity="0">%s</g>' % AUTH_LABEL)], 1),
+        ("g[data-q1]{fill-opacity:0} on every series", [styled("g[data-q1]{fill-opacity:0}")], 5),
+        ("svg{fill-opacity:0} on the page", [styled("svg{fill-opacity:0}")], 5),
+        (".n{display:none} on the label's tspan",
+         [styled(".n{display:none}"),
+          (AUTH_LABEL, AUTH_LABEL.replace(">Auth</text>", '><tspan class="n">Auth</tspan></text>'))], 1),
+        (".outer .inner{display:none} on a nested tspan",
+         [styled(".outer .inner{display:none}"),
+          (AUTH_LABEL, AUTH_LABEL.replace(
+              ">Auth</text>", '><tspan class="outer"><tspan class="inner">Auth</tspan></tspan></text>'))], 1),
+    ):
+        h.expect_findings(
+            "a stylesheet rule %s is %d hidden-label finding(s)" % (title, count),
+            shipped_with(*swaps), count, "hides its bound label",
+        )
+    h.expect_clean(
+        "a rule .inner .outer{display:none} on nested tspans with no .inner around "
+        "the .outer matches nothing and passes",
+        shipped_with(styled(".inner .outer{display:none}"),
+                     (AUTH_LABEL, AUTH_LABEL.replace(
+                         ">Auth</text>",
+                         '><tspan class="outer"><tspan class="inner">Auth</tspan></tspan></text>'))),
+    )
+    for title, css in (
+        ("a label rule that only paints", "text[data-name]{fill:#2d3142}"),
+        ("a label rule with a nonzero opacity", "text[data-name]{opacity:0.8}"),
+        ("a hollow box (fill-opacity:0 still draws its stroke)",
+         '[data-role="box"]{fill-opacity:0}'),
+    ):
+        h.expect_clean("%s passes" % title, shipped_with(styled(css)))
     for title, css in (
         ("a hiding rule on a class used only outside the svg", ".eyebrow{display:none}"),
         ("a type-only hiding rule no chart element can match", "p{opacity:0}"),
     ):
         h.expect_clean("%s passes" % title, shipped_with(styled(css)))
+
+    for bogus in ("</ g>", "</>"):
+        h.expect_findings(
+            "a bogus end tag does not break a sibling hide (%s)" % bogus,
+            shipped_with(
+                (AUTH_BOX, '<a class="x">%s</a>' % bogus + AUTH_BOX),
+                styled("a.x + rect{display:none}"),
+            ), 1, "series 'Auth'",
+        )
+        h.expect_clean(
+            "an unrelated bogus-end-tag sibling rule passes (%s)" % bogus,
+            shipped_with(
+                (AUTH_BOX, '<a class="x">%s</a>' % bogus + AUTH_BOX),
+                styled("a.y + rect{display:none}"),
+            ),
+        )
+
+    for title, opening, closing, selector in (
+        ("a paragraph implicitly closed by figure", '<p>intro<figure>', '</figure>',
+         'p + figure rect'),
+        ("a list item implicitly closed by another list item", '<ul><li>intro<li>', '</li></ul>',
+         'li + li rect'),
+        ("unreliable page-level child and descendant relationships",
+         '<p>intro<figure>', '</figure>', 'body > p + figure > svg rect'),
+    ):
+        h.expect_findings(
+            "%s cannot let hidden series pass" % title,
+            shipped_with((SVG_OPEN, opening + SVG_OPEN), ('</svg>', '</svg>' + closing),
+                         styled(selector + '{display:none}')),
+            5, "never drawn",
+        )
+
+    h.expect_findings(
+        "an HTML void name in SVG still contains its child before Auth",
+        shipped_with((AUTH_G, '<source class="x"><g></g></source>' + AUTH_G),
+                     styled('.x + [data-name="Auth"] rect{display:none}')),
+        1, "series 'Auth'",
+    )
+    h.expect_findings(
+        "a self-closing SVG source does not leave an open container",
+        shipped_with((AUTH_G, '<source class="x"/>' + AUTH_G),
+                     styled('.x + [data-name="Auth"] rect{display:none}')),
+        1, "series 'Auth'",
+    )
+    h.expect_findings(
+        "a browser-created body does not discard the sibling rule",
+        shipped_with(('<body>', ''), ('</body>', ''),
+                     (AUTH_G, '<g class="x"></g>' + AUTH_G),
+                     styled('body .x + [data-name="Auth"] rect{display:none}')),
+        1, "series 'Auth'",
+    )
+    for subject in ("p", "br", "unrecorded-element"):
+        h.expect_clean(
+            "a non-ancestor subject %s does not hide the page" % subject,
+            shipped_with(styled('h1 + %s{display:none}' % subject)),
+        )
+    h.expect_findings(
+        "a browser-created subject can hide its descendants",
+        shipped_with(('<body>', ''), ('</body>', ''),
+                     styled('head + body{display:none}')),
+        5, "never drawn",
+    )
+    h.expect_findings(
+        "browser-created head and body still hide every series",
+        shipped_with(('<head>', ''), ('</head>', ''), ('<body>', ''), ('</body>', ''),
+                     styled('head + body{display:none}')),
+        5, "never drawn",
+    )
+    h.expect_findings(
+        "an SVG namesake does not rule out a browser-created tbody ancestor",
+        shipped_with((SVG_OPEN, '<table><tr><td>' + SVG_OPEN),
+                     ('</svg>', '</svg></td></tr></table>'),
+                     (AUTH_G, '<tbody></tbody><g class="x"></g>' + AUTH_G),
+                     styled('tbody .x + [data-name="Auth"] rect{display:none}')),
+        1, "series 'Auth'",
+    )
+    h.expect_named(
+        "an HTML breakout makes later sibling relationships conservative",
+        shipped_with((AUTH_G, '<span class="x"/>' + AUTH_G),
+                     (AUTH_BOX, '<a class="y"></a>' + AUTH_BOX),
+                     styled('.x [data-name="Auth"] .y + rect{display:none}')),
+        "series 'Auth' has a bound <rect> hidden",
+    )
+
+    before_auth = (AUTH_G, '<g class="x"></g><!-- sibling -->' + AUTH_G)
+    for selector in ('.x + [data-name="Auth"] rect',
+                     '.x ~ [data-name="Auth"] rect',
+                     'svg > .x + [data-name="Auth"] > rect',
+                     '.frame svg .x + [data-name="Auth"] rect',
+                     'svg|g.x + [data-name="Auth"] rect',
+                     ':is(.x, .unknown) + [data-name="Auth"] rect'):
+        findings = h.run(shipped_with(before_auth, styled(selector + '{display:none}')))
+        h.check("sibling rule %s hides only Auth" % selector,
+                len(findings) == 1 and "series 'Auth'" in findings[0]
+                and "never drawn" in findings[0], "findings=%s" % findings)
+
+    for selector in ('.missing + [data-name="Auth"] rect',
+                     '.missing ~ [data-name="Auth"] rect',
+                     '[data-name="Catalog"] + [data-name="Auth"] rect',
+                     '[data-name="Auth"] + [data-name="Checkout"] rect',
+                     '.x + [data-name="Auth"] > g rect',
+                     '.x + .missing:is(.anything) rect'):
+        h.expect_clean("impossible sibling rule %s passes" % selector,
+                       shipped_with(before_auth, styled(selector + '{display:none}')))
+
+    for selector, expected in (
+        ('[data-name="Auth"] + [data-name="Catalog"] rect', "Catalog"),
+        ('[data-name="Auth"] ~ [data-name="Checkout"] line', "Checkout"),
+        ('[data-role="whisker-lo"] + [data-role="whisker-hi"]', "Auth"),
+        ('.x + [data-name="Auth"]', "Auth"),
+    ):
+        if selector.startswith('[data-role'):
+            selector = '[data-name="Auth"] ' + selector
+        findings = h.run(shipped_with(before_auth, styled(selector + '{opacity:0}')))
+        h.check("real sibling rule %s still hides %s" % (selector, expected),
+                len(findings) == 1 and "series %r" % expected in findings[0]
+                and "never drawn" in findings[0], "findings=%s" % findings)
+
+    h.expect_findings(
+        "sibling accent rule still catches a second focal series",
+        shipped_with(before_auth, styled('.x + [data-name="Auth"] rect{fill:#bf4520}')),
+        1, "at most one focal",
+    )
+    h.expect_clean(
+        "impossible sibling accent rule does not add a focal series",
+        shipped_with(styled('.missing + [data-name="Auth"] rect{fill:#bf4520}')),
+    )
+    h.expect_findings(
+        "a sibling rule hides only Auth's label",
+        shipped_with(before_auth, styled('.x + [data-name="Auth"] text{fill-opacity:0}')),
+        1, "hides its bound label",
+    )
+    h.expect_findings(
+        "a sibling tspan rule hides a bound label",
+        shipped_with(styled('tspan + tspan{display:none}'),
+                     (AUTH_LABEL, AUTH_LABEL.replace(
+                         '>Auth</text>', '><tspan>A</tspan><tspan>uth</tspan></text>'))),
+        1, "hides its bound label",
+    )
+    for combinator, names in (("+", ()), ("~", ("Auth",))):
+        source = shipped_with(
+            (AUTH_G, '<g class="x"></g><g></g>' + AUTH_G),
+            styled('.x %s [data-name="Auth"] rect{display:none}' % combinator),
+        )
+        findings = h.run(source)
+        h.check("%s respects intervening element siblings" % combinator,
+                len(findings) == len(names)
+                and all("series %r" % name in findings[index]
+                        for index, name in enumerate(names)), "findings=%s" % findings)
+
+    h.expect_findings(
+        "a descendant sibling inside a nested group hides only Auth",
+        shipped_with((AUTH_BOX, '<g class="nested"><g class="x"></g>' + AUTH_BOX + '</g>'),
+                     styled('[data-name="Auth"] > .nested .x + rect{display:none}')),
+        1, "series 'Auth'",
+    )
+    h.expect_findings(
+        "a sibling rule on a page ancestor still hides every series",
+        shipped_with(('<div class="frame">', '<div class="x"></div><div class="frame">'),
+                     styled('.x + .frame{display:none}')),
+        5, "never drawn",
+    )
+    h.expect_findings(
+        "unknown pseudo-classes retain surrounding attribute constraints",
+        shipped_with(before_auth,
+                     (AUTH_G, '<g data-note="x:y" data-name="Auth"'),
+                     styled('.x + [data-note="x:y"]:is(.unknown) rect{display:none}')),
+        1, "series 'Auth'",
+    )
+    h.expect_findings(
+        "duplicate sibling attributes use the browser's first attribute",
+        shipped_with((AUTH_G, '<g class="x" class="missing"></g>' + AUTH_G),
+                     styled('.x + [data-name="Auth"] rect{display:none}')),
+        1, "series 'Auth'",
+    )
+    fallback_rules = verify.selector_rules(
+        '<style>.x + [data-name="Auth"] rect{display:none}</style>', lambda css: True)
+    h.check(
+        "an unknown element position fails closed only within the selector suffix",
+        verify.css_matches("rect", set(), [("g", {"[data-name=auth]"})], fallback_rules)
+        and not verify.css_matches("rect", set(), [("g", {"[data-name=catalog]"})], fallback_rules)
+        and not verify.css_matches("line", set(), [("g", {"[data-name=auth]"})], fallback_rules),
+    )
 
     # Every compound left of the subject must match a strict ancestor, in
     # order: never the element itself, a sibling or a descendant.
@@ -1176,7 +1688,8 @@ def run_cases(h: Harness) -> int:
     )
 
     for sibling in ("verify-slopegraph.py", "verify-bump.py",
-                    "verify-bubble.py", "verify-beeswarm.py"):
+                    "verify-bubble.py", "verify-beeswarm.py",
+                    "verify-git-graph.py"):
         script = ROOT / "scripts" / sibling
         if not script.is_file():
             print("skip  %s not on this branch; treaty case not applicable"
