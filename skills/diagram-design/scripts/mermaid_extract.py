@@ -2289,8 +2289,15 @@ def _git_main_config(text: str, origin: int) -> tuple[str, int]:
     end = _frontmatter_end(lines)
     if end >= 0:
         blocks.append((0, "\n".join(lines[: end + 1])))
-    for found in re.finditer(r"%%\{.*?\}%%", preamble, flags=re.DOTALL):
-        blocks.append((preamble.count("\n", 0, found.start()), found.group(0)))
+    # One forward pass: each `%%{` pairs with the next `}%%`, and an unclosed
+    # opener ends the scan, so a run of openers cannot rescan the preamble.
+    cursor = 0
+    while (opener := preamble.find("%%{", cursor)) >= 0:
+        closer = preamble.find("}%%", opener + 3)
+        if closer < 0:
+            break
+        blocks.append((preamble.count("\n", 0, opener), preamble[opener : closer + 3]))
+        cursor = closer + 3
     for start, block in blocks:
         if "gitgraph" not in block.casefold():
             continue
@@ -2501,6 +2508,14 @@ class _GitModel:
                 f"{_git_count_label(commit_count, 'commit')}; the Git graph type needs at least "
                 f"{RECOMMENDED_GIT_COMMITS_MIN}"
             )
+        lane_of = {commit["id"]: commit["lane"] for commit in diagram.commits}
+        for commit in diagram.commits:
+            merge = commit["merge"]
+            if merge and len({lane_of[parent] for parent in merge}) < 2:
+                diagram.notes.append(
+                    f"merge {commit['id']} has both parents on lane {lane_of[merge[0]]}; "
+                    "the Git graph type needs merge parents on different lanes"
+                )
         highlights = sum(1 for commit in diagram.commits if commit["focal"])
         if highlights:
             diagram.notes.append(

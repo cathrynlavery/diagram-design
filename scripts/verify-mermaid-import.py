@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -2333,6 +2334,15 @@ def check_gitgraph(tmp: Path) -> None:
         or catch_up_commits["f"]["parents"] != ["m"]
     ):
         fail(f"merging main into a fresh feature branch was misread: {catch_up_commits!r}")
+    catch_up_notes = json.loads(run_extract([str(catch_up), "--json"]))["diagrams"][0]["notes"]
+    if not any("merge m has both parents on lane main" in note for note in catch_up_notes):
+        fail(f"a merge with both parents on one lane was not flagged: {catch_up_notes!r}")
+    openers = tmp / "git-unclosed-init.mmd"
+    openers.write_text("%% " + "%%{" * 400_000 + "\ngitGraph\ncommit\n", encoding="utf-8")
+    started = time.monotonic()
+    run_extract([str(openers), "--json"])
+    if time.monotonic() - started > 10:
+        fail("unclosed %%{ openers in the preamble made the extractor slow")
     unknown_merge = tmp / "git-unknown-merge.mmd"
     unknown_merge.write_text("gitGraph\ncommit\nmerge missing\n", encoding="utf-8")
     expect_error([str(unknown_merge)], "merge of unknown branch 'missing' at line 3")
