@@ -78,7 +78,7 @@ The skill ships three complete profiles in `references/presets/` next to this fi
 
 1. Copy a shipped preset (or the current `style-guide.md`) to a new `<slug>.md`.
 2. Keep every row and token role. Change values, and the prose that describes those values, only.
-3. Run `python3 scripts/verify-contrast.py --style-guide <file>` from a repository checkout (or `python3 scripts/verify-contrast.py --all-presets` for the shipped set). Every text token must clear 4.5:1 and every essential mark 3:1, in both skins.
+3. Run `python3 scripts/verify-contrast.py --style-guide <file> --series` from a repository checkout (or `python3 scripts/verify-contrast.py --all-presets` for the shipped set). Every text token must clear 4.5:1 and every essential mark 3:1, in both skins; `--series` also checks the `### Series palette` strokes radar uses against `paper` at 3:1.
 4. `save` or `load` it as a normal profile. Do not add a new web-font host; fonts must come from the families `lint-skin.py` already allows.
 
 ## Resolution before every generation

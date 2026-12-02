@@ -21,13 +21,15 @@ Every row in the table must be classified below. A role this file does not
 know, a role it expects that is missing, or a value it cannot parse is a
 finding, so a new token cannot slip past the gate unmeasured.
 
-In `--all-presets` mode, each preset's optional `### Series palette` table
-(`series-N` rows) is also checked against that skin's `paper` at the 3:1
+In `--all-presets` mode, and in single-file mode when `--series` is passed
+(`--style-guide <file> --series`), each preset's optional `### Series palette`
+table (`series-N` rows) is also checked against that skin's `paper` at the 3:1
 non-text threshold for full-opacity strokes.
 
 Usage:
     python3 scripts/verify-contrast.py
     python3 scripts/verify-contrast.py --style-guide path/to/style-guide.md
+    python3 scripts/verify-contrast.py --style-guide <file> --series
     python3 scripts/verify-contrast.py --all-presets
     python3 scripts/verify-contrast.py --all-presets --presets-dir path/to/presets
 
@@ -397,6 +399,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="directory for --all-presets (default: references/presets/)",
     )
+    parser.add_argument(
+        "--series",
+        action="store_true",
+        help="also check the ### Series palette series-N rows against paper at 3:1, as --all-presets does",
+    )
     parser.add_argument("--quiet", action="store_true", help="print only findings and the summary")
     args = parser.parse_args(argv)
 
@@ -410,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         return check_all_presets(args.quiet, args.presets_dir)
 
     style_guide = args.style_guide if args.style_guide is not None else STYLE_GUIDE
-    rows, findings, error = check_path(style_guide)
+    rows, findings, error = check_path(style_guide, include_series=args.series)
     if error:
         print(f"FAIL: {error}")
         return 1

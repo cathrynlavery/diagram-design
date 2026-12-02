@@ -21,6 +21,9 @@ Cases:
 - every shipped preset parses with the same token roles as style-guide.md,
   passes contrast, and has exactly one accent colour per skin (green);
 - a fixture whose light accent sits at 2.86:1 fails (red);
+- `--style-guide <file> --series` passes on every shipped preset (green) and
+  exits 1 with a series finding when a preset's `series-1` stroke is too faint
+  against paper (red);
 - `--all-presets` against a temporary directory: one failing preset, a
   failing series-palette stroke, a missing required slug, and an invalid
   filename each make the batch fail (red); a passing series palette is
@@ -228,6 +231,40 @@ def test_shipped_presets() -> None:
         )
         result = run_cli_args(["--style-guide", str(path), "--quiet"])
         ok(result.returncode == 0, f"the CLI exits 0 on {path.stem}")
+        series_result = run_cli_args(["--style-guide", str(path), "--series", "--quiet"])
+        ok(series_result.returncode == 0, f"the CLI exits 0 on {path.stem} with --series")
+        ok(
+            "30 role checks" in series_result.stdout,
+            f"--style-guide --series measures roles and series on {path.stem} ({series_result.stdout.strip()!r})",
+        )
+
+
+def test_style_guide_series_flag() -> None:
+    source = (PRESETS_DIR / "blueprint.md").read_text(encoding="utf-8")
+    row = "| `series-1` | `#6b7f93` (steel) | `#8fa3b8` | Non-focal series |"
+    if source.count(row) != 1:
+        raise SystemExit("fixture drift: blueprint `series-1` row changed")
+    faint = source.replace(
+        row, "| `series-1` | `#e8eef5` (near-paper) | `#8fa3b8` | Non-focal series |"
+    )
+    with tempfile.TemporaryDirectory() as raw:
+        path = Path(raw) / "custom-preset.md"
+        path.write_text(faint, encoding="utf-8")
+        without_series = run_cli_args(["--style-guide", str(path), "--quiet"])
+        with_series = run_cli_args(["--style-guide", str(path), "--series", "--quiet"])
+    ok(
+        without_series.returncode == 0,
+        "a faint series row is ignored in single-file mode without --series",
+    )
+    ok(
+        with_series.returncode == 1,
+        "a faint series row makes --style-guide --series exit 1",
+    )
+    ok(
+        "light: `series-1` as non-text is" in with_series.stdout
+        and "below 3:1" in with_series.stdout,
+        f"--style-guide --series reports the faint series finding ({with_series.stdout.strip()!r})",
+    )
 
 
 def test_broken_preset_fixture_fails() -> None:
@@ -371,6 +408,7 @@ def main() -> int:
     test_fails_closed()
     ok(run_cli(SHIPPED) == 0, "the CLI exits 0 on the shipped style guide")
     test_shipped_presets()
+    test_style_guide_series_flag()
     test_broken_preset_fixture_fails()
     test_all_presets_cli()
     test_all_presets_series_palette()
