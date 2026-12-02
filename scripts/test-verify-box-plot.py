@@ -405,6 +405,9 @@ def run_cases(h: Harness) -> int:
         "oklab(0.5544 0.1317 0.0982)",
         "oklch(0.5544 0.1643 36.7)",
         "oklch(55.44% 0.1643 36.7)",
+        "oklch(0.5544 0.1643 3.67e1)",
+        "lab(46.9 38.888% 38.008%)",
+        "oklab(0.5544 32.925% 24.55%)",
     ):
         painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
                    .replace(ACCENT_FILL, notation)
@@ -429,6 +432,20 @@ def run_cases(h: Harness) -> int:
         document(
             series("A", 20, 30, 40, 10, 50, 80, focal=True),
             painted,
+            series("C", 15, 22, 28, 8, 40, 240),
+            TICKS,
+        ),
+    )
+
+    # A hue this parser cannot read is not the accent, and must not raise.
+    malformed = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                 .replace(ACCENT_FILL, "oklch(0.5544 0.1643 1.2.3)")
+                 .replace(ACCENT_STROKE, "oklch(0.5544 0.1643 1.2.3)"))
+    h.expect_clean(
+        "a malformed hue is not the accent and does not stop the checker",
+        document(
+            series("A", 20, 30, 40, 10, 50, 80, focal=True),
+            malformed,
             series("C", 15, 22, 28, 8, 40, 240),
             TICKS,
         ),
@@ -1163,6 +1180,43 @@ def run_cases(h: Harness) -> int:
         papered.replace(
             '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
         ).replace("  <g ", '  <style>[data-name="Checkout"] rect{stroke:var(--color-accent)}</style>\n  <g ', 1),
+    )
+    h.expect_clean(
+        "a type-only rule on a type this figure never uses cannot paint a paper mask",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>symbol{stroke:#bf4520}</style>\n  <g ', 1),
+    )
+    h.expect_clean(
+        "a type-only rule that does select the mask paints it paper",
+        papered.replace(
+            '<circle data-outlier="B"',
+            mask.replace(' fill="#f5f5f5"', "", 1) + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>circle{fill:#f5f5f5}</style>\n  <g ', 1),
+    )
+    h.expect_clean(
+        "a `g g` rule above a top-level series cannot stroke its own paper "
+        "masks",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>g g{stroke:#4f5d75}</style>\n  <g ', 1),
+    )
+    h.expect_clean(
+        "an `svg svg` rule matches nothing in a single-SVG figure, so it "
+        "cannot stroke a paper mask",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace("  <g ", '  <style>svg svg{stroke:#4f5d75}</style>\n  <g ', 1),
+    )
+    h.expect_findings(
+        "a `g g` rule that does select the series group strokes its paper "
+        "mask",
+        papered.replace(
+            '<circle data-outlier="B"', mask + '<circle data-outlier="B"', 1,
+        ).replace('  <g data-name="B"', '  <g class="outer">\n  <g data-name="B"', 1
+        ).replace("</svg>", "  </g>\n</svg>", 1
+        ).replace("  <g ", '  <style>g g{stroke:#4f5d75}</style>\n  <g ', 1),
+        1, "paper mask",
     )
 
     # The accent and visibility as a browser resolves them, on the shipped

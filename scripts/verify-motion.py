@@ -17,6 +17,9 @@ MOTION_TEMPLATE = ASSET_DIR / "template-motion.html"
 MODES = {"none", "reveal", "step", "loop"}
 ACTIONS = {"play", "pause", "replay", "prev", "next"}
 ASCII_DECIMAL_RE = re.compile(r"^[0-9]+$")
+CSS_SIMPLE_STRING_VALUE_RE = re.compile(r"^[A-Za-z0-9_-]*$")
+CSS_WHITESPACE = " \t\n\r\f"
+CSS_URL_PREFIX_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-@#")
 
 
 class MotionParser(TokenizerComments, HTMLParser):
@@ -182,7 +185,118 @@ def without_comments(source: str) -> str:
     return "".join(output)
 
 
-def parsed_bodies(blocks: list[dict[str, object]]) -> str:
+def _append_masked_slice(output: list[str], text: str) -> None:
+    """Append text with non-newline characters replaced by spaces to preserve offsets."""
+    for character in text:
+        output.append(character if character in "\r\n" else " ")
+
+
+def without_css_comments_and_strings(source: str) -> str:
+    """Strip CSS comments, unquoted URLs, and quoted data outside attribute selectors.
+
+    Attribute-selector identifier values (e.g. `[data-motion="static"]`) remain
+    intact so contract selector checks still match, while declaration strings and
+    comments cannot spoof `@media` blocks, braces, or selectors.
+    """
+    output: list[str] = []
+    bracket_depth = 0
+    index = 0
+    length = len(source)
+    while index < length:
+        character = source[index]
+        following = source[index + 1] if index + 1 < length else ""
+        if character == "\\" and index + 1 < length:
+            # Keep a non-whitespace marker so escaped CSS tokens (e.g. `@media\z print`) cannot collapse into valid fallback rules.
+            if source[index + 1 : index + 3] == "\r\n":
+                output.append("_\r\n")
+                index += 3
+            elif following in "\r\n\f":
+                output.append("_" + following)
+                index += 2
+            else:
+                output.append("__")
+                index += 2
+            continue
+        if character == "/" and following == "*":
+            end = source.find("*/", index + 2)
+            stop = end + 2 if end >= 0 else length
+            _append_masked_slice(output, source[index:stop])
+            index = stop
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            cursor = index + 1
+            closed = False
+            while cursor < length:
+                current = source[cursor]
+                if current == "\\" and cursor + 1 < length:
+                    if source[cursor + 1 : cursor + 3] == "\r\n":
+                        cursor += 3
+                    else:
+                        cursor += 2
+                    continue
+                if current in "\r\n\f":
+                    break
+                if current == quote:
+                    cursor += 1
+                    closed = True
+                    break
+                cursor += 1
+            raw = source[index:cursor]
+            if (
+                closed
+                and bracket_depth > 0
+                and CSS_SIMPLE_STRING_VALUE_RE.fullmatch(raw[1:-1])
+            ):
+                output.append(raw)
+            else:
+                _append_masked_slice(output, raw)
+            index = cursor
+            continue
+        if (
+            source[index : index + 4].lower() == "url("
+            and (index == 0 or source[index - 1] not in CSS_URL_PREFIX_CHARS)
+        ):
+            cursor = index + 4
+            while cursor < length and source[cursor] in CSS_WHITESPACE:
+                cursor += 1
+            if cursor < length and source[cursor] not in {"'", '"'}:
+                while cursor < length and source[cursor] != ")":
+                    if source[cursor] == "\\" and cursor + 1 < length:
+                        cursor += 2
+                    else:
+                        cursor += 1
+                if cursor < length and source[cursor] == ")":
+                    cursor += 1
+                output.append(source[index : index + 4])
+                inner_end = cursor - 1 if source[cursor - 1] == ")" else cursor
+                _append_masked_slice(output, source[index + 4 : inner_end])
+                if inner_end < cursor:
+                    output.append(")")
+                index = cursor
+                continue
+        if character == "[":
+            bracket_depth += 1
+        elif character == "]" and bracket_depth > 0:
+            bracket_depth -= 1
+        output.append(character)
+        index += 1
+    return "".join(output)
+
+
+def parsed_style_sheets(blocks: list[dict[str, object]]) -> list[str]:
+    """Return each `<style>` block masked independently so stylesheet boundaries hold."""
+    sheets: list[str] = []
+    for block in blocks:
+        body = block["body"]
+        assert isinstance(body, list)
+        sheets.append(without_css_comments_and_strings("".join(body)))
+    return sheets
+
+
+def parsed_bodies(blocks: list[dict[str, object]], *, is_css: bool = False) -> str:
+    if is_css:
+        return "\n".join(parsed_style_sheets(blocks))
     bodies = []
     for block in blocks:
         body = block["body"]
@@ -193,19 +307,20 @@ def parsed_bodies(blocks: list[dict[str, object]]) -> str:
 
 def css_at_rule_blocks(source: str, header_pattern: str) -> list[str]:
     """Return balanced bodies for CSS at-rules whose headers match a pattern."""
+    sanitized = without_css_comments_and_strings(source)
     blocks: list[str] = []
-    for match in re.finditer(header_pattern + r"\s*\{", source, re.IGNORECASE):
+    for match in re.finditer(header_pattern + r"\s*\{", sanitized, re.IGNORECASE):
         depth = 1
         index = match.end()
         start = index
-        while index < len(source) and depth:
-            if source[index] == "{":
+        while index < len(sanitized) and depth:
+            if sanitized[index] == "{":
                 depth += 1
-            elif source[index] == "}":
+            elif sanitized[index] == "}":
                 depth -= 1
             index += 1
         if depth == 0:
-            blocks.append(source[start : index - 1])
+            blocks.append(sanitized[start : index - 1])
     return blocks
 
 
@@ -388,40 +503,46 @@ def verify(path: Path) -> list[str]:
             )
 
     script_source = parsed_bodies(parser.scripts)
-    style_source = parsed_bodies(parser.styles)
-    reduced_motion_css = "\n".join(
-        css_at_rule_blocks(
-            style_source,
+    style_sheets = parsed_style_sheets(parser.styles)
+    reduced_motion_blocks = [
+        block
+        for sheet in style_sheets
+        for block in css_at_rule_blocks(
+            sheet,
             r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)",
         )
-    )
-    print_css = css_at_rule_blocks(style_source, r"@media\s+print\b")
+    ]
+    print_css = [
+        block
+        for sheet in style_sheets
+        for block in css_at_rule_blocks(sheet, r"@media\s+print\b")
+    ]
 
-    if not reduced_motion_css:
+    if not reduced_motion_blocks:
         errors.append("missing reduced-motion CSS fallback (prefers-reduced-motion)")
     if not print_css:
         errors.append("missing print CSS fallback (@media print)")
 
     required_css = {
         r"\[data-motion-controls\]\s*\{[^{}]*display\s*:\s*none\s*!important": (
-            reduced_motion_css,
+            reduced_motion_blocks,
             "reduced-motion hidden controls",
             "[data-motion-controls] { display: none !important; }",
         ),
         r"\[data-motion-controls\]\[hidden\]\s*\{[^{}]*display\s*:\s*none\s*!important": (
-            style_source,
+            style_sheets,
             "hidden control override",
             "[data-motion-controls][hidden] { display: none !important; }",
         ),
         r"html\[data-motion\s*=\s*['\"]static['\"]\]": (
-            style_source,
+            style_sheets,
             "deterministic static override",
             'data-motion="static"',
         ),
     }
     if parser.scripts:
-        for pattern, (scope, label, example) in required_css.items():
-            if re.search(pattern, scope, re.IGNORECASE | re.DOTALL) is None:
+        for pattern, (scopes, label, example) in required_css.items():
+            if not any(re.search(pattern, scope, re.IGNORECASE | re.DOTALL) for scope in scopes):
                 errors.append(f"missing {label} ({example})")
 
     required_script: dict[str, str] = {}
@@ -455,13 +576,21 @@ def verify(path: Path) -> list[str]:
     ):
         errors.append("motion-ready must be added only after the initial render succeeds")
 
-    unscoped_selectors = hidden_unscoped_motion_selectors(style_source)
+    unscoped_selectors = [
+        selector
+        for sheet in style_sheets
+        for selector in hidden_unscoped_motion_selectors(sheet)
+    ]
     if unscoped_selectors:
         errors.append(
             "unscoped data-motion-item hiding breaks the no-JS fallback: "
             + ", ".join(unscoped_selectors)
         )
-    infinite_selectors = infinite_unscoped_selectors(style_source)
+    infinite_selectors = [
+        selector
+        for sheet in style_sheets
+        for selector in infinite_unscoped_selectors(sheet)
+    ]
     if infinite_selectors:
         errors.append(
             "infinite animation must be scoped to data-motion-mode=loop: "

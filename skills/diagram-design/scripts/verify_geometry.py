@@ -45,8 +45,19 @@ and chart bars stay out of it. Five shapes are reported:
   shape is compared too. Forks and merges from one point count from that
   point; only a head-to-tail joint is exempt near the joint.
 
+It also reports two layout collisions between stroked nodes:
+
+* Two nodes that partly overlap, including a node that sticks out of the
+  zone around it. A node fully inside another is a nested box and legal.
+* A connector that runs through a node it does not start or end at
+  (primitives-core.md rule 5). A zone that holds one of its ends is skipped.
+
 An arrowed path whose data the checker cannot parse is reported too, so a
 connector never passes because nothing read it.
+
+Every finding names the parts by their own label (the first text drawn inside
+them), gives the measured overlap or distance in px, and says how far to move
+what, so an agent can fix the file from the message alone.
 
 Usage, from the installed skill directory:
     python3 scripts/verify_geometry.py path/to/diagram.html
@@ -58,6 +69,7 @@ From a repository checkout, `python3 scripts/verify-geometry.py` runs this file.
 from __future__ import annotations
 
 import argparse
+import html
 import math
 import re
 import sys
@@ -71,15 +83,17 @@ MASK_MIN_W = 20.0
 MASK_MAX_W = 200.0
 MASK_MIN_H = 8.0
 MASK_MAX_H = 14.0
+MASK_CLEARANCE = 4.0  # a moved label mask keeps this far from the node it cleared
 EPSILON = 0.5
 
 
 class Rect:
-    __slots__ = ("x", "y", "w", "h", "line", "offset")
+    __slots__ = ("x", "y", "w", "h", "line", "offset", "name", "frame")
 
-    def __init__(self, x, y, w, h, line, offset) -> None:
+    def __init__(self, x, y, w, h, line, offset, name=None, frame=(0.0, 0.0)) -> None:
         self.x, self.y, self.w, self.h = x, y, w, h
-        self.line, self.offset = line, offset
+        self.line, self.offset, self.name = line, offset, name
+        self.frame = frame  # the enclosing translate; canvas minus frame is what the file says
 
     @property
     def right(self) -> float:
@@ -92,6 +106,12 @@ class Rect:
     def __repr__(self) -> str:
         return f"({self.x:g},{self.y:g} {self.w:g}x{self.h:g})"
 
+    def __str__(self) -> str:
+        """How a message names the box: its own label, else where it is."""
+        if self.name:
+            return f"'{self.name}'"
+        return f"the box at {self.x - self.frame[0]:g},{self.y - self.frame[1]:g} ({self.w:g}x{self.h:g})"
+
 
 def parse_rects(source: str) -> list[Rect]:
     """Mask and node bounds in the same translated canvas as connectors."""
@@ -103,8 +123,50 @@ def parse_rects(source: str) -> list[Rect]:
         if None in (x, y, w, h):
             continue
         rects.append(Rect(x + frame[0], y + frame[1], w, h,
-                          source.count("\n", 0, start) + 1, start))
+                          source.count("\n", 0, start) + 1, start, frame=frame))
+    name_rects(rects, source)
     return rects
+
+
+NAME_MAX = 40  # longer labels are cut so a message stays one readable line
+TEXT_END_RE = re.compile(r"</text\s*>", re.IGNORECASE)
+
+
+def texts(source: str) -> list[tuple[float, float, int, str]]:
+    """(x, y, offset, words) for each positioned <text>, in canvas space."""
+
+    found = []
+    for tag, attrs, start, frame in shapes(source):
+        if tag != "text" or frame is None or source.startswith("</", start):
+            continue
+        x, y = number(attrs, "x"), number(attrs, "y")
+        end = TEXT_END_RE.search(source, start)
+        if x is None or y is None or end is None:
+            continue
+        inner = source[source.index(">", start) + 1 : end.start()]
+        words = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", inner)).split())
+        if words:
+            found.append((x + frame[0], y + frame[1], start, words))
+    return found
+
+
+def name_rects(rects: list[Rect], source: str) -> None:
+    """Name each rect after the first text it owns.
+
+    A text belongs to the latest rect declared before it that holds its anchor,
+    so a node's title names the node, a mask's word names the mask, and a zone
+    is named by its eyebrow rather than by a node drawn inside it.
+    """
+
+    for x, y, offset, words in texts(source):
+        owner = None
+        for rect in rects:
+            if rect.offset > offset:
+                break
+            if rect.x <= x <= rect.right and rect.y <= y <= rect.bottom:
+                owner = rect
+        if owner is not None and owner.name is None:
+            owner.name = words if len(words) <= NAME_MAX else words[: NAME_MAX - 3] + "..."
 
 
 def overlap(a: Rect, b: Rect) -> tuple[float, float]:
@@ -124,7 +186,7 @@ def contained(inner: Rect, outer: Rect) -> bool:
 
 
 TAG_RE = re.compile(
-    r"<!--(?:-?>|[\s\S]*?--!?>)|<(?P<close>/?)(?P<tag>g|svg|defs|symbol|marker|pattern|clipPath|mask|rect|path|line)\b(?P<attrs>(?:\"[^\"]*\"|'[^']*'|[^'\">])*?)(?P<empty>/?)>",
+    r"<!--(?:-?>|[\s\S]*?--!?>)|<(?P<close>/?)(?P<tag>g|svg|defs|symbol|marker|pattern|clipPath|mask|rect|path|line|text)\b(?P<attrs>(?:\"[^\"]*\"|'[^']*'|[^'\">])*?)(?P<empty>/?)>",
     re.IGNORECASE,
 )
 ATTR_RE = re.compile(r'''([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|[^\s>]*))?''')
@@ -326,7 +388,7 @@ def translation(attrs: str) -> Offset | None:
 
 
 def shapes(source: str):
-    """Yield (tag, attrs, match start, offset) for each rect, path, and line.
+    """Yield (tag, attrs, match start, offset) for each rect, path, line, and text.
 
     Offsets accumulate `translate()` on enclosing groups, so panels drawn with
     the same local coordinates (architecture delta snapshots) are compared in
@@ -368,14 +430,14 @@ def shifted(segments: list[Segment], frame: Offset) -> list[Segment]:
     return [(kind, x1 + dx, y1 + dy, x2 + dx, y2 + dy) for kind, x1, y1, x2, y2 in segments]
 
 
-def connectors(source: str) -> list[tuple[int, str, list[Segment] | None]]:
-    """Return (line number, short label, segments) for every arrowed connector.
+def connectors(source: str) -> list[tuple[int, str, list[Segment] | None, Offset]]:
+    """Return (line number, short label, segments, translate) for every arrowed connector.
 
     Segments are None for a path the parser cannot read, so the caller can
     fail closed instead of passing a connector nothing checked.
     """
 
-    found: list[tuple[int, str, list[Segment] | None]] = []
+    found: list[tuple[int, str, list[Segment] | None, Offset]] = []
     for tag, attrs, start, frame in shapes(source):
         if tag == "rect" or frame is None:
             continue
@@ -396,14 +458,15 @@ def connectors(source: str) -> list[tuple[int, str, list[Segment] | None]]:
             segments = path_segments(d)
             label = f'<path d="{d if len(d) <= 48 else d[:45] + "..."}">'
         if segments is None:
-            found.append((line, label, None))
+            found.append((line, label, None, frame))
         elif segments:
-            found.append((line, label, shifted(segments, frame)))
+            found.append((line, label, shifted(segments, frame), frame))
     return found
 
 
 def stroked_nodes(source: str) -> list[Rect]:
     nodes: list[Rect] = []
+    names = {rect.offset: rect.name for rect in parse_rects(source)}
     for tag, attrs, start, frame in shapes(source):
         if tag != "rect" or frame is None:
             continue
@@ -414,8 +477,39 @@ def stroked_nodes(source: str) -> list[Rect]:
         if stroke in {"none", "transparent"} or number(attrs, "stroke-width") == 0:
             continue
         line = source.count("\n", 0, start) + 1
-        nodes.append(Rect(x + frame[0], y + frame[1], w, h, line, start))
+        nodes.append(Rect(x + frame[0], y + frame[1], w, h, line, start, names.get(start), frame))
     return nodes
+
+
+ENDPOINT_REACH = 12.0  # an arrow tip this close to a node belongs to it (the marker leaves a gap)
+
+
+def outside_distance(px: float, py: float, node: Rect) -> float:
+    """Distance from a point to a node's outline; 0 on or inside it."""
+
+    return math.hypot(max(node.x - px, 0.0, px - node.right), max(node.y - py, 0.0, py - node.bottom))
+
+
+def end_node(px: float, py: float, nodes: list[Rect]) -> Rect | None:
+    """The node an arrow end sits on or points at.
+
+    A zone around a nearby box is dropped first (the box is the target, not the zone it
+    sits in); among the rest, the nearest wins, then the smallest.
+    """
+
+    near = [n for n in nodes if outside_distance(px, py, n) <= ENDPOINT_REACH]
+    inner = [n for n in near if not any(m is not n and contained(m, n) for m in near)]
+    return min(inner, key=lambda n: (outside_distance(px, py, n), n.w * n.h)) if inner else None
+
+
+def arrow_name(segments: list[Segment], nodes: list[Rect]) -> str:
+    """'the arrow from 'A' to 'B'', falling back to coordinates for a free end."""
+
+    ends = []
+    for px, py in ((segments[0][1], segments[0][2]), (segments[-1][3], segments[-1][4])):
+        node = end_node(px, py, nodes)
+        ends.append(str(node) if node is not None and node.name else f"{px:g},{py:g}")
+    return f"the arrow from {ends[0]} to {ends[1]}"
 
 
 def rides_border(segment: Segment, node: Rect) -> str | None:
@@ -469,25 +563,31 @@ def near_corner(px: float, py: float, node: Rect) -> tuple[float, float] | None:
     return None
 
 
+BORDER_CLEARANCE = 12.0  # how far a stretch moved off a node edge should sit from it
+
+
 def check_connectors(path: Path, source: str) -> list[str]:
     nodes = stroked_nodes(source)
     findings: list[str] = []
-    ports: list[tuple[int, float, float, int, str, str, int]] = []
-    parsed: list[tuple[int, str, list[Segment]]] = []
-    for ident, (line, label, segments) in enumerate(connectors(source)):
-        where = f"{path.name}:{line}: connector {label}"
+    ports: list[tuple[int, float, float, int, str, str, int, Offset]] = []
+    parsed: list[tuple[int, str, list[Segment], Offset]] = []
+    for ident, (line, label, segments, frame) in enumerate(connectors(source)):
         if segments is None:
             findings.append(
-                f"{where} has path data the checker cannot parse"
+                f"{path.name}:{line}: connector {label} has path data the checker cannot parse"
                 f" - write it with absolute M/L/H/V/Q/C/A commands"
             )
             continue
-        parsed.append((line, label, segments))
+        name = arrow_name(segments, nodes)
+        where = f"{path.name}:{line}: {name}"
+        parsed.append((line, name, segments, frame))
+        fx, fy = frame  # report coordinates as the file writes them, inside any translate
         for kind, x1, y1, x2, y2 in segments:
             if kind == "line" and abs(x1 - x2) > AXIS_TOLERANCE and abs(y1 - y2) > AXIS_TOLERANCE:
+                a, b, c, d = x1 - fx, y1 - fy, x2 - fx, y2 - fy
                 findings.append(
-                    f"{where} has a diagonal segment {x1:g},{y1:g} -> {x2:g},{y2:g}"
-                    f" - route it as a rounded right-angle elbow"
+                    f"{where} has a diagonal segment {a:g},{b:g} -> {c:g},{d:g}"
+                    f" - make it a right-angle elbow: {elbow(x1, y1, x2, y2, nodes, frame)}"
                 )
                 break
         for segment in segments:
@@ -496,9 +596,13 @@ def check_connectors(path: Path, source: str) -> list[str]:
             hit = next(((node, side) for node in nodes if (side := rides_border(segment, node))), None)
             if hit:
                 node, side = hit
+                _, x1, y1, x2, y2 = segment
+                axis, at = ("y", y1 - fy) if side in {"top", "bottom"} else ("x", x1 - fx)
+                away = -BORDER_CLEARANCE if side in {"top", "left"} else BORDER_CLEARANCE
                 findings.append(
-                    f"{where} runs along the {side} border of node {node} (line {node.line})"
-                    f" - leave the node perpendicular to the edge the port sits on"
+                    f"{where} runs along the {side} edge of {node} (line {node.line}) at {axis}={at:g}"
+                    f", where the box hides it - leave {node} at a right angle from that edge,"
+                    f" or move this stretch {BORDER_CLEARANCE:g}px off the edge (to {axis}={at + away:g})"
                 )
                 break
         ends = ((segments[0][1], segments[0][2]), (segments[-1][3], segments[-1][4]))
@@ -506,18 +610,224 @@ def check_connectors(path: Path, source: str) -> list[str]:
             corner = next(((node, c) for node in nodes if (c := near_corner(px, py, node))), None)
             if corner:
                 node, (cx, cy) = corner
+                side, _, _ = port_edge(px, py, node)
+                if side in {"top", "bottom"}:
+                    gap = abs(px - cx)
+                    tx, ty = cx + (SHARED_PORT_MIN if cx == node.x else -SHARED_PORT_MIN), py
+                else:
+                    gap = abs(py - cy)
+                    tx, ty = px, cy + (SHARED_PORT_MIN if cy == node.y else -SHARED_PORT_MIN)
                 findings.append(
-                    f"{where} attaches at {px:g},{py:g}, within {CORNER_CLEARANCE:g}px of the"
-                    f" {cx:g},{cy:g} corner of node {node} (line {node.line})"
-                    f" - move the port onto the straight part of the edge"
+                    f"{where} attaches at {px - fx:g},{py - fy:g}, only {gap:g}px from the {vertical(cy, node)}-"
+                    f"{horizontal(cx, node)} corner of {node} (line {node.line}), where the rounded"
+                    f" corner hides which side it uses - slide the port to {tx - fx:g},{ty - fy:g},"
+                    f" {SHARED_PORT_MIN:g}px from the corner"
                 )
                 break
         for (px, py), role in zip(ends, ("start", "end")):
             for index, node in enumerate(nodes):
                 if attached(px, py, node):
-                    ports.append((index, px, py, line, label, role, ident))
+                    ports.append((index, px, py, line, name, role, ident, frame))
     findings.extend(shared_ports(path, nodes, ports))
     findings.extend(stacked_connectors(path, parsed))
+    findings.extend(crossings(path, parsed, nodes))
+    return findings
+
+
+def holds(node: Rect, px: float, py: float) -> bool:
+    """True when a point sits inside a node, clear of its border: the node is a zone around it."""
+
+    return (node.x + CROSS_INSET < px < node.right - CROSS_INSET
+            and node.y + CROSS_INSET < py < node.bottom - CROSS_INSET)
+
+
+def leaves_sideways(px: float, py: float, nodes: list[Rect]) -> bool | None:
+    """True when a point sits on a node's left or right edge, False on top or bottom, None if free."""
+
+    node = end_node(px, py, nodes)
+    return None if node is None else port_edge(px, py, node)[0] in {"left", "right"}
+
+
+def elbow(x1: float, y1: float, x2: float, y2: float, nodes: list[Rect], frame: Offset) -> str:
+    """Waypoints for an orthogonal route that meets each end's edge at a right angle.
+
+    Bends are tried at the midpoint and then near each end, and the first route whose
+    legs clear every other box is suggested. If none does, the message says which box
+    the route still has to go around, so following it never hides a new crossing.
+    """
+
+    start, end = leaves_sideways(x1, y1, nodes), leaves_sideways(x2, y2, nodes)
+    start = end if start is None else start
+    end = start if end is None else end
+    if start is None:
+        start = end = True
+    grid = lambda v: round(v / 4) * 4  # noqa: E731
+    if start and end:
+        bends = [grid((x1 + x2) / 2), grid(x1 + math.copysign(24, x2 - x1)), grid(x2 - math.copysign(24, x2 - x1))]
+        routes = [[(mx, y1), (mx, y2), (x2, y2)] for mx in bends]
+    elif not start and not end:
+        bends = [grid((y1 + y2) / 2), grid(y1 + math.copysign(24, y2 - y1)), grid(y2 - math.copysign(24, y2 - y1))]
+        routes = [[(x1, my), (x2, my), (x2, y2)] for my in bends]
+    elif start:
+        routes = [[(x2, y1), (x2, y2)]]
+    else:
+        routes = [[(x1, y2), (x2, y2)]]
+    # A zone holding an end is legal to cross. The end boxes themselves stay in: a leg may touch
+    # a port on their border but must not run through their inside.
+    others = [n for n in nodes if not (holds(n, x1, y1) or holds(n, x2, y2))]
+    blocker = None
+    for points in routes:
+        legs = [("line", ax, ay, bx, by) for (ax, ay), (bx, by) in zip([(x1, y1)] + points, points)]
+        blocker = next((n for n in others if any(clip(leg, (n.x + CROSS_INSET, n.y + CROSS_INSET,
+                        n.right - CROSS_INSET, n.bottom - CROSS_INSET)) for leg in legs)), None)
+        if blocker is None:
+            break
+    fx, fy = frame
+    route = "run to " + ", then to ".join(f"{x - fx:g},{y - fy:g}" for x, y in points)
+    return route if blocker is None else f"{route} (this still passes {blocker}; route around it)"
+
+
+def vertical(cy: float, node: Rect) -> str:
+    return "top" if cy == node.y else "bottom"
+
+
+def horizontal(cx: float, node: Rect) -> str:
+    return "left" if cx == node.x else "right"
+
+
+CROSS_INSET = 2.0  # a point must sit this far inside a node to count as crossing it
+
+
+def clip(segment: Segment, box: tuple[float, float, float, float]) -> Segment | None:
+    """The part of a segment inside a box (Liang-Barsky), or None."""
+
+    kind, x1, y1, x2, y2 = segment
+    left, top, right, bottom = box
+    dx, dy = x2 - x1, y2 - y1
+    low, high = 0.0, 1.0
+    for p, q in ((-dx, x1 - left), (dx, right - x1), (-dy, y1 - top), (dy, bottom - y1)):
+        if p == 0:
+            if q < 0:
+                return None
+            continue
+        t = q / p
+        if p < 0:
+            low = max(low, t)
+        else:
+            high = min(high, t)
+        if low > high:
+            return None
+    return kind, x1 + dx * low, y1 + dy * low, x1 + dx * high, y1 + dy * high
+
+
+def samples(segments: list[Segment], box: tuple[float, float, float, float]) -> list[tuple[float, float]]:
+    """Points about 1px apart along the parts of a connector inside a box.
+
+    Clipping first keeps the work to the box's size, however far the arrow runs.
+    """
+
+    points = []
+    for segment in segments:
+        piece = clip(segment, box)
+        if piece is None:
+            continue
+        _, x1, y1, x2, y2 = piece
+        steps = max(1, math.ceil(math.hypot(x2 - x1, y2 - y1)))
+        points.extend((x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps) for i in range(steps + 1))
+    return points
+
+
+def crossings(
+    path: Path, parsed: list[tuple[int, str, list[Segment], Offset]], nodes: list[Rect]
+) -> list[str]:
+    """Report a connector that runs through a node it does not start or end at."""
+
+    findings: list[str] = []
+    for line, name, segments, (fx, fy) in parsed:
+        left, top, right, bottom = bounds(segments, 0.0)
+        ends = ((segments[0][1], segments[0][2]), (segments[-1][3], segments[-1][4]))
+        for node in nodes:
+            if right < node.x or left > node.right or bottom < node.y or top > node.bottom:
+                continue
+            # Only the arrow's own source and target are exempt, plus a zone that holds an end;
+            # a different box that merely sits near an end is still checked.
+            if any(node is end_node(px, py, nodes) or holds(node, px, py) for px, py in ends):
+                continue
+            box = (node.x + CROSS_INSET, node.y + CROSS_INSET, node.right - CROSS_INSET, node.bottom - CROSS_INSET)
+            inside = [
+                (px, py) for px, py in samples(segments, box)
+                if box[0] < px < box[2] and box[1] < py < box[3]
+            ]
+            if not inside:
+                continue
+            xs, ys = [p[0] for p in inside], [p[1] for p in inside]
+            if max(xs) - min(xs) >= max(ys) - min(ys):  # passes across: go over or under
+                at = sum(ys) / len(ys)
+                span = f"from x={min(xs) - fx:.0f} to x={max(xs) - fx:.0f} at y={at - fy:.0f}"
+                above, below = node.y - BORDER_CLEARANCE - fy, node.bottom + BORDER_CLEARANCE - fy
+                detour = (f"above it at y={above:g}" if at - node.y <= node.bottom - at
+                          else f"below it at y={below:g}")
+            else:  # passes down through: go left or right
+                at = sum(xs) / len(xs)
+                span = f"from y={min(ys) - fy:.0f} to y={max(ys) - fy:.0f} at x={at - fx:.0f}"
+                before, after = node.x - BORDER_CLEARANCE - fx, node.right + BORDER_CLEARANCE - fx
+                detour = (f"left of it at x={before:g}" if at - node.x <= node.right - at
+                          else f"right of it at x={after:g}")
+            findings.append(
+                f"{path.name}:{line}: {name} runs through {node} (line {node.line}) {span},"
+                f" so it reads as attached to {node} - route it {detour}, or move {node} out of its way"
+            )
+    return findings
+
+
+NODE_GAP = 24.0  # the default gap between nodes (layout-budget.md gap row)
+ZONE_PAD = 16.0  # inner padding a zone keeps around the nodes it holds
+
+
+def overlaps(path: Path, nodes: list[Rect]) -> list[str]:
+    """Report two nodes that partly overlap, or a node poking out of its zone.
+
+    A node fully inside another is nesting (a zone, a card on a panel) and legal.
+    """
+
+    findings: list[str] = []
+    for i, a in enumerate(nodes):
+        for b in nodes[i + 1 :]:
+            dx, dy = overlap(a, b)
+            if dx <= 1.0 or dy <= 1.0 or contained(a, b) or contained(b, a):
+                continue
+            small, big = sorted((a, b), key=lambda r: r.w * r.h)
+            cx, cy = small.x + small.w / 2, small.y + small.h / 2
+            if big.w * big.h >= 2 * small.w * small.h and big.x <= cx <= big.right and big.y <= cy <= big.bottom:
+                out = {
+                    "left": big.x - small.x, "right": small.right - big.right,
+                    "top": big.y - small.y, "bottom": small.bottom - big.bottom,
+                }
+                side, by = max(out.items(), key=lambda item: item[1])
+                move = {"left": "right", "right": "left", "top": "down", "bottom": "up"}[side]
+                need = by + ZONE_PAD
+                findings.append(
+                    f"{path.name}:{small.line}: {small} sticks {by:g}px out of the {side} edge of"
+                    f" {big} (line {big.line}), so it is unclear which group it belongs to - move"
+                    f" {small} {move} {need:g}px, or grow {big} {need:g}px at its {side} edge,"
+                    f" keeping {ZONE_PAD:g}px of padding"
+                )
+                continue
+            # Move the box drawn later, by the shortest way out that leaves the default gap.
+            moves = {
+                "right": a.right + NODE_GAP - b.x, "left": b.right - (a.x - NODE_GAP),
+                "down": a.bottom + NODE_GAP - b.y, "up": b.bottom - (a.y - NODE_GAP),
+            }
+            direction, by = min(moves.items(), key=lambda item: item[1])
+            bx, by_ = b.x - b.frame[0], b.y - b.frame[1]
+            to = {
+                "right": f"x={bx + by:g}", "left": f"x={bx - by:g}",
+                "down": f"y={by_ + by:g}", "up": f"y={by_ - by:g}",
+            }[direction]
+            findings.append(
+                f"{path.name}:{b.line}: {a} (line {a.line}) and {b} overlap by {dx:g}x{dy:g}px"
+                f" - move {b} {direction} {by:g}px (to {to}), which leaves a {NODE_GAP:g}px gap"
+            )
     return findings
 
 
@@ -587,56 +897,117 @@ def shared_run(a: list[Segment], b: list[Segment]) -> float:
 
 
 def stacked_connectors(
-    path: Path, parsed: list[tuple[int, str, list[Segment]]]
+    path: Path, parsed: list[tuple[int, str, list[Segment], Offset]]
 ) -> list[str]:
     """Report two connectors drawn on top of each other (primitives-core rule 3)."""
 
     findings: list[str] = []
-    for i, (line_a, label_a, segments_a) in enumerate(parsed):
-        for line_b, label_b, segments_b in parsed[i + 1 :]:
+    for i, (line_a, label_a, segments_a, _) in enumerate(parsed):
+        for line_b, label_b, segments_b, _ in parsed[i + 1 :]:
             shared = max(shared_run(segments_a, segments_b), shared_run(segments_b, segments_a))
             if shared > BORDER_MIN_RUN:
                 findings.append(
-                    f"{path.name}:{line_b}: connector {label_b} runs on top of {label_a}"
-                    f" (line {line_a}) for about {shared:g}px - offset one route by at least"
-                    f" {SHARED_PORT_MIN:g}px so each arrow stays traceable"
+                    f"{path.name}:{line_b}: {label_b} runs on top of {label_a}"
+                    f" (line {line_a}) for about {shared:g}px, so a reader cannot tell them apart"
+                    f" - move one route {SHARED_PORT_MIN:g}px sideways along that stretch"
                 )
     return findings
 
 
 def shared_ports(
-    path: Path, nodes: list[Rect], ports: list[tuple[int, float, float, int, str, str, int]]
+    path: Path, nodes: list[Rect], ports: list[tuple[int, float, float, int, str, str, int, Offset]]
 ) -> list[str]:
     """Report two connectors leaving, or two arriving, at one point on a node.
 
     A head-to-tail joint, where one arrow lands and the next leaves, is a chain
     the reader traces in order (Medallion's documented promotion joints), so it
-    is not reported. Two starts are a fork and two ends are a merge.
+    is not reported. Two starts are a fork and two ends are a merge. Each
+    crowded edge is reported once, with the rule 4 spacing for every port on
+    it, so applying the fix cannot bounce a port into a corner and back.
     """
 
     findings: list[str] = []
-    for i, (node_a, ax, ay, line_a, label_a, role_a, id_a) in enumerate(ports):
-        for node_b, bx, by, line_b, label_b, role_b, id_b in ports[i + 1 :]:
+    reported: set[tuple[int, str]] = set()
+    for i, (node_a, ax, ay, line_a, label_a, role_a, id_a, _) in enumerate(ports):
+        for node_b, bx, by, line_b, label_b, role_b, id_b, frame in ports[i + 1 :]:
             if node_a != node_b or id_a == id_b or role_a != role_b:
                 continue
             node = nodes[node_a]
             side_a, length, along_a = port_edge(ax, ay, node)
             side_b, _, along_b = port_edge(bx, by, node)
-            if side_a != side_b:
+            if side_a != side_b or (node_a, side_a) in reported:
                 continue
             minimum = SMALL_PORT_MIN if length < SMALL_EDGE else SHARED_PORT_MIN
             gap = abs(along_a - along_b)
-            if gap < minimum:
-                findings.append(
-                    f"{path.name}:{line_b}: connector {label_b} attaches {gap:g}px from"
-                    f" {label_a} (line {line_a}) on the {side_a} edge of node {node}"
-                    f" (line {node.line}) - fan the ports at least {minimum:g}px apart"
-                )
+            if gap >= minimum:
+                continue
+            reported.add((node_a, side_a))
+            # Rule 4: N connectors on one edge sit at L * k / (N + 1), in their current order.
+            # Keyed by arrow and end, so a self-loop's two ports on this edge both count.
+            on_edge = sorted({
+                (ident, role): port_edge(px, py, node)[2]
+                for index, px, py, _line, _label, role, ident, _frame in ports
+                if index == node_a and port_edge(px, py, node)[0] == side_a
+            }.values())
+            horizontal_edge = side_a in {"top", "bottom"}
+            axis, origin = ("x", node.x - frame[0]) if horizontal_edge else ("y", node.y - frame[1])
+            count = len(on_edge)
+            # Even spacing only works if the edge has room for it; otherwise say how long it must be.
+            room = length
+            if room / (count + 1) < (SMALL_PORT_MIN if room < SMALL_EDGE else SHARED_PORT_MIN):
+                room = math.ceil((count + 1) * SMALL_PORT_MIN / 4) * 4
+                if room >= SMALL_EDGE:
+                    room = math.ceil((count + 1) * SHARED_PORT_MIN / 4) * 4
+            spots = ", ".join(f"{origin + room * k / (count + 1):.0f}" for k in range(1, count + 1))
+            size = "width" if horizontal_edge else "height"
+            grow = f"grow {node} to a {size} of {room:g}px, then " if room > length else ""
+            verb = "leave" if role_a == "start" else "arrive at"
+            findings.append(
+                f"{path.name}:{line_b}: {label_b} and {label_a} (line {line_a}) both {verb}"
+                f" the {side_a} edge of {node} (line {node.line}) only {gap:g}px apart"
+                f" - {grow}space the {count} ports on that edge at {axis}={spots}"
+                f" (evenly, rule 4), keeping their order"
+            )
     return findings
 
 
+def svg_spans(source: str) -> list[tuple[int, int]]:
+    """(start, end) of each top-level <svg> element; nested icon SVGs stay inside theirs."""
+
+    spans, depth, start = [], 0, 0
+    for match in TAG_RE.finditer(source):
+        if (match.group("tag") or "").lower() != "svg" or match.group("empty"):
+            continue
+        if match.group("close"):
+            depth -= 1
+            if depth == 0:
+                spans.append((start, match.end()))
+        else:
+            if depth == 0:
+                start = match.start()
+            depth += 1
+    return spans
+
+
 def check(path: Path) -> list[str]:
+    """Check each top-level SVG on its own: two figures on one page never collide.
+
+    Everything outside the SVG being checked is blanked (newlines kept), so
+    offsets and line numbers still point into the original file.
+    """
+
     source = path.read_text(encoding="utf-8")
+    spans = svg_spans(source)
+    if len(spans) <= 1:
+        return check_source(path, source)
+    blank = lambda text: re.sub(r"[^\n]", " ", text)  # noqa: E731
+    findings: list[str] = []
+    for start, end in spans:
+        findings.extend(check_source(path, blank(source[:start]) + source[start:end] + blank(source[end:])))
+    return findings
+
+
+def check_source(path: Path, source: str) -> list[str]:
     rects = parse_rects(source)
     nodes = [r for r in rects if r.w >= NODE_MIN_W and r.h >= NODE_MIN_H]
     masks = [
@@ -653,12 +1024,21 @@ def check(path: Path) -> list[str]:
             dx, dy = overlap(mask, node)
             if dx <= 1.0 or dy <= 1.0 or contained(mask, node):
                 continue
+            moves = {
+                "up": mask.bottom - node.y + MASK_CLEARANCE, "down": node.bottom - mask.y + MASK_CLEARANCE,
+                "left": mask.right - node.x + MASK_CLEARANCE, "right": node.right - mask.x + MASK_CLEARANCE,
+            }
+            direction, by = min(moves.items(), key=lambda item: item[1])
+            tx = mask.x - mask.frame[0] + {"left": -by, "right": by}.get(direction, 0.0)
+            ty = mask.y - mask.frame[1] + {"up": -by, "down": by}.get(direction, 0.0)
+            label = f"the label '{mask.name}'" if mask.name else f"the label mask at {mask.x:g},{mask.y:g}"
             findings.append(
-                f"{path.name}:{mask.line}: label mask {mask} is clipped by node "
-                f"{node} declared later at line {node.line} (overlap {dx:g}x{dy:g}px)"
-                f" - move the label onto a free segment of its connector"
+                f"{path.name}:{mask.line}: {label} is covered by {node}, drawn later at line"
+                f" {node.line}, by {dx:g}x{dy:g}px - move the label and its mask {direction} {by:g}px"
+                f" (mask to {tx:g},{ty:g}), keeping it on its own arrow"
             )
             break
+    findings.extend(overlaps(path, stroked_nodes(source)))
     findings.extend(check_connectors(path, source))
     return findings
 
