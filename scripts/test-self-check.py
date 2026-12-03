@@ -55,6 +55,39 @@ def main() -> int:
     explore_template = ASSET_DIR / "template-explore.html"
     explore = explore_template.read_text(encoding="utf-8")
     check_pass("shipped exploration template", explore_template)
+    motion_spec = importlib.util.spec_from_file_location("verify_motion", ROOT / "scripts/verify-motion.py")
+    assert motion_spec is not None and motion_spec.loader is not None
+    motion = importlib.util.module_from_spec(motion_spec)
+    motion_spec.loader.exec_module(motion)
+    detail_match = re.search(r'<div data-detail="gateway">.*?</div>', explore)
+    status_match = re.search(r'<p role="status" data-status.*?</p>', explore)
+    assert detail_match is not None and status_match is not None
+    detail, status = detail_match.group(), status_match.group()
+    mutations = [
+        ("missing directory", re.sub(r'<div data-detail="[^"]+">.*?</div>', "", explore), "expected one data-detail"),
+        ("missing description", explore.replace(detail, ""), "expected one data-detail"),
+        ("duplicate description", explore.replace(detail, detail + detail), "expected one data-detail"),
+        ("unknown description", explore.replace('data-detail="gateway"', 'data-detail="unknown"'), "unknown node"),
+        ("empty description", explore.replace(detail, '<div data-detail="gateway"><dt>Gateway</dt><dd> </dd></div>'), "readable description"),
+        ("hidden description", explore.replace('<div data-detail="gateway">', '<div data-detail="gateway" hidden>'), "readable description"),
+        ("description outside root", explore.replace(detail, "").replace("</main>", "</main>" + detail), "expected one data-detail"),
+        ("status outside root", explore.replace(status, "").replace("</main>", "</main>" + status), "exactly one data-status"),
+        ("missing status", explore.replace(status, ""), "exactly one data-status"),
+        ("duplicate status", explore.replace(status, status + status), "exactly one data-status"),
+        ("status role", explore.replace('role="status"', 'role="note"'), 'needs role="status"'),
+        ("status overview", explore.replace('data-overview="All connection types enabled."', 'data-overview=" "'), "nonempty data-overview"),
+        ("status none", explore.replace('data-none="No connection types selected."', 'data-none=""'), "nonempty data-none"),
+        ("status UI", explore.replace('data-status data-explore-ui', 'data-status'), "needs data-explore-ui"),
+    ]
+    check_source_pass("description with inline markup", explore.replace(
+        "Routes incoming order requests", "<strong>Routes</strong> incoming order requests"))
+    for label, source, needle in mutations:
+        check_fail(label, source, needle)
+        with tempfile.TemporaryDirectory() as scratch:
+            candidate = Path(scratch) / "candidate.html"
+            candidate.write_text(source, encoding="utf-8")
+            if not any(needle in error for error in motion.verify(candidate)):
+                failures.append(f"verify-motion accepted {label}")
     opening = "<script data-diagram-explore>"
     check_fail(
         "modified exploration controller",

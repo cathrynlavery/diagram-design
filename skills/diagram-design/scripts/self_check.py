@@ -174,6 +174,10 @@ class DiagramParser(HTMLParser):
         self.roots: list[dict[str, str]] = []
         self.explore_roots = 0
         self.explore_svgs = 0
+        self.explore_details: list[dict[str, str]] = []
+        self.explore_statuses: list[dict[str, str]] = []
+        self._detail_captures: list[tuple[int, dict[str, str]]] = []
+        self._unreadable_depths: list[int] = []
         self.explore_nodes: list[str] = []
         self.explore_filters: list[str] = []
         self.explore_edges: list[dict[str, str]] = []
@@ -222,6 +226,14 @@ class DiagramParser(HTMLParser):
             self.explore_roots += 1
             self._explore_root_depth = len(self._element_stack)
         if self._explore_root_depth is not None:
+            if "hidden" in data or data.get("aria-hidden") == "true" or tag in {"script", "style", "dt"}:
+                self._unreadable_depths.append(len(self._element_stack))
+            if "data-detail" in data:
+                detail = {"node": data["data-detail"], "text": ""}
+                self.explore_details.append(detail)
+                self._detail_captures.append((len(self._element_stack), detail))
+            if "data-status" in data:
+                self.explore_statuses.append(data)
             if tag == "input" and data.get("type", "").lower() == "checkbox" and "data-filter" in data:
                 self.explore_filters.append(data["data-filter"])
             if tag == "svg" and self._svg_depth == 0:
@@ -290,6 +302,13 @@ class DiagramParser(HTMLParser):
             if self._element_stack[index] == tag:
                 del self._element_stack[index:]
                 break
+        self._detail_captures = [
+            (depth, detail) for depth, detail in self._detail_captures
+            if depth < len(self._element_stack)
+        ]
+        self._unreadable_depths = [
+            depth for depth in self._unreadable_depths if depth < len(self._element_stack)
+        ]
         if self._explore_root_depth is not None and len(self._element_stack) <= self._explore_root_depth:
             self._explore_root_depth = None
         if (
@@ -304,6 +323,9 @@ class DiagramParser(HTMLParser):
             self._controls_depth = None
 
     def handle_data(self, data: str) -> None:
+        if not self._unreadable_depths:
+            for _depth, detail in self._detail_captures:
+                detail["text"] += data
         if self._current_script is not None:
             body = self._current_script["body"]
             assert isinstance(body, list)
@@ -1136,6 +1158,25 @@ def check_exploration(parser: DiagramParser, errors: list[str]) -> None:
             errors.append(f"invalid data-node ID: {node!r}")
         if count > 1:
             errors.append(f"duplicate data-node ID: {node!r}")
+    details = Counter(detail["node"] for detail in parser.explore_details)
+    for node in sorted(ids.keys() | details.keys()):
+        if node not in ids:
+            errors.append(f"data-detail references unknown node: {node!r}")
+        if details[node] != 1:
+            errors.append(f"expected one data-detail description per node: {node!r}")
+    for detail in parser.explore_details:
+        if not detail["text"].strip():
+            errors.append(f"data-detail needs a readable description: {detail['node']!r}")
+    if len(parser.explore_statuses) != 1:
+        errors.append("exploration needs exactly one data-status element inside data-explore-root")
+    for status in parser.explore_statuses:
+        if status.get("role") != "status":
+            errors.append('data-status needs role="status"')
+        for attribute in ("data-overview", "data-none"):
+            if not status.get(attribute, "").strip():
+                errors.append(f"data-status needs nonempty {attribute}")
+        if "data-explore-ui" not in status:
+            errors.append("data-status needs data-explore-ui")
     if not parser.explore_edges:
         errors.append("exploration needs at least one SVG edge group with data-from, data-to and data-kind")
     kinds = {edge["data-kind"] for edge in parser.explore_edges if edge.get("data-kind")}
