@@ -588,6 +588,15 @@ Both formats are diagram-only: editorial cards and headers from `-full` variants
 For motion-enabled HTML, export the explicit final state: open `?motion=static`, wait for `document.fonts.ready`, and confirm the motion root has `data-frame="static"` before capture. Use `?motion=step&step=N` only when a named intermediate frame was requested.
 
 ---
+## What this skill accesses
+
+Diagram Design uses local scripts and files to create, check, render, and export diagrams.
+
+- **Shell:** Python scripts run locally to perform the requested diagram tasks.
+- **Files:** The skill reads diagram files provided for the task and writes generated outputs, such as SVG, PNG, or PDF files, to the documented locations.
+- **Browser:** Rendering and PNG or PDF exports use a local browser. The browser may load the Google Fonts stylesheet linked by the diagram.
+
+The optional MCP server runs locally on your computer over standard input/output (stdio). It works with files that already exist and does not automatically access or upload your diagrams to a remote service.
 
 ## MCP server
 
