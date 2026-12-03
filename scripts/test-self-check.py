@@ -531,6 +531,20 @@ def main() -> int:
         ),
     )
     check_source_pass(
+        "faint background numeral using element opacity",
+        free_svg(
+            '<text x="60" y="100" fill="#2d3142" opacity="0.06" font-size="72">2025</text>'
+            '<text x="64" y="88" fill="#2d3142" font-size="12">First post</text>'
+        ),
+    )
+    check_source_pass(
+        "stylesheet-hidden text does not trigger free-label collisions",
+        free_svg(
+            '<text x="20" y="40" font-size="10" class="hidden">HIDDEN LONG LABEL</text>'
+            '<text x="60" y="40" font-size="10">VISIBLE LABEL</text>'
+        ).replace("</style>", "\n.hidden { opacity: 0; }\n</style>", 1),
+    )
+    check_source_pass(
         "free-standing label clear above node vertical bounds",
         free_svg(node_right + '<text x="120" y="210" font-size="10">COLUMN HEADER</text>'),
     )
@@ -541,6 +555,24 @@ def main() -> int:
             'stroke="#2d3142" stroke-dasharray="4,4"/>'
             '<text x="100" y="130" font-size="9">HTTPS TRAFFIC</text>'
         ),
+    )
+    check_source_pass(
+        "free-standing label crossing dashed zone with fill-opacity",
+        free_svg(
+            '<rect x="120" y="40" width="200" height="180" fill="#2d3142" fill-opacity="0.02" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<text x="100" y="130" font-size="9">HTTPS TRAFFIC</text>'
+        ),
+    )
+    check_fail(
+        "free-standing label overlapping low-alpha outlined node card",
+        free_svg(
+            '<rect x="170" y="170" width="120" height="54" rx="6" '
+            'fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>'
+            '<text x="140" y="192" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.12em" text-anchor="middle">FRAME 0-3 S</text>'
+        ),
+        "overlaps node rect",
     )
     overflowing_assets = []
     for asset in sorted(ASSET_DIR.glob("*.html")):
