@@ -399,7 +399,7 @@ def main() -> int:
     check_mutation_pass("longer name that still fits", ">Astro Origin</text>",
                         ">Astro Origin SSR</text>")
     check_mutation_pass("connector label past its paper mask", ">HTTPS</text>",
-                        ">HTTPS · TLS 1.3 · H2</text>")
+                        ">HTTPS H2</text>")
     check_mutation_pass("free caption with no box",
                         "</svg>", '<text x="20" y="470" font-size="12">'
                         + "A caption with no box behind it runs as long as it likes</text></svg>")
@@ -572,6 +572,12 @@ def main() -> int:
             '<text x="140" y="192" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
             'letter-spacing="0.12em" text-anchor="middle">FRAME 0-3 S</text>'
         ),
+        "overlaps node rect",
+    )
+    check_mutation_fail(
+        "masked arrow label running into both neighbouring nodes",
+        ">HTTPS</text>",
+        ">HTTPS RICHIESTE IN ENTRATA</text>",
         "overlaps node rect",
     )
     overflowing_assets = []

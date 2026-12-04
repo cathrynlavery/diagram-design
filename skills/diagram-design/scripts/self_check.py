@@ -11,7 +11,7 @@ no scripts other than the one canonical motion controller), document
 completeness (a truncated or mojibake file is rejected rather than passed),
 painted content
 staying inside each SVG's viewBox, text inside a visible box staying within
-the style-guide width budget, and — when motion markup is present — the
+the style-guide width budget, free-standing and paper-masked labels staying clear of nodes and line-band siblings, and — when motion markup is present — the
 structural motion contract. This is a distilled
 subset of the repository gates (`lint-skin.py`, `verify-motion.py`), which
 remain the authority for contributions to the repository itself.
@@ -1136,7 +1136,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                 if rect[5] or (rect[4] is not None and rect[4] not in papers)
             ]
             if not visible:
-                if not behind and not line.get("faint") and size > 0:
+                if not line.get("faint") and size > 0:
                     free_labels.append((text.strip(), x, y, start, start + width, size))
                 continue
             box = min(visible, key=rect_area)
