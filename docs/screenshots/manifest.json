@@ -93,6 +93,15 @@
       "height": 1010
     },
     {
+      "slug": "git-graph",
+      "source": "skills/diagram-design/assets/example-git-graph.html",
+      "screenshot": "docs/screenshots/git-graph.png",
+      "source_sha256": "ea63cd687bd0cf1789e187469778f85ef06dbbb2daaa4c8f46849148933d8813",
+      "screenshot_sha256": "91a9d1a622c236e0940b572688db773d0eb0ee740740d533c4994346a0b6f157",
+      "width": 2560,
+      "height": 1442
+    },
+    {
       "slug": "swimlane",
       "source": "skills/diagram-design/assets/example-swimlane.html",
       "screenshot": "docs/screenshots/swimlane.png",
@@ -460,6 +469,33 @@
       "screenshot_sha256": "0aa355eabdc6ccc6d33becb8b287a3c2245fc094353d6ae247e0d654398990fb",
       "width": 2076,
       "height": 810
+    },
+    {
+      "slug": "schedule-network",
+      "source": "skills/diagram-design/assets/example-schedule-network.html",
+      "screenshot": "docs/screenshots/schedule-network.png",
+      "source_sha256": "b5694bbc7a480455d4059c7e839127d2fc3f08d7dd0ffdee225c443b4d5fe7dd",
+      "screenshot_sha256": "3cd3fbc30a9f742ae63be793ca6f175b99438da7a762555b428a35e620d79abe",
+      "width": 2400,
+      "height": 1440
+    },
+    {
+      "slug": "packet-structure",
+      "source": "skills/diagram-design/assets/example-packet-structure.html",
+      "screenshot": "docs/screenshots/packet-structure.png",
+      "source_sha256": "117deee77abecd1e2790874bca514bde01a6ebbf0f3130390573f9c6972b9715",
+      "screenshot_sha256": "efc1002e4e9a2811212333ab476ce46426846d6ae9240582058f3778380e685e",
+      "width": 2400,
+      "height": 1200
+    },
+    {
+      "slug": "procedure-chart",
+      "source": "skills/diagram-design/assets/example-procedure-chart.html",
+      "screenshot": "docs/screenshots/procedure-chart.png",
+      "source_sha256": "2b867b88459dd4bfc2578791fc1ec3bf11d8416a7d52dce86aaab1c2a9837894",
+      "screenshot_sha256": "fe866257d45c05ef8a5e42a2e269aa3095faae94b81b1a7232ddcaf9824f28d9",
+      "width": 2400,
+      "height": 1614
     }
   ]
 }
