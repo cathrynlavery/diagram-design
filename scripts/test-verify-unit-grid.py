@@ -283,15 +283,27 @@ def main() -> int:
         ])
         cases.extend((f"{path.name} {name}", mutated, expected) for name, mutated, expected in adversarial(source, ink, empty, accent))
         cases.append((f"{path.name} moved cell", source.replace('<rect data-unit-cell=', '<rect transform="translate(300 0)" data-unit-cell=', 1), "transform"))
+        cases.append((f"{path.name} circle waffle cell", source.replace('<rect data-unit-cell=', '<circle data-unit-cell=', 1), "must be <rect>"))
     for path in sorted((ROOT / "skills/diagram-design/assets").glob("example-punch-card*.html")):
         source = path.read_text(encoding="utf-8")
         accent = re.search(r"--accent:(#[0-9a-f]{6})", source).group(1)
+        panel = re.search(r"--panel:(#[0-9a-f]{6})", source).group(1)
+        scaled = re.sub(r'data-unit-max="24"', 'data-unit-max="24000000"',
+                        re.sub(r'data-unit-(?:legend-)?value="([1-9]\d*)"',
+                               lambda m: f'{m.group(0).split("=")[0]}="{int(m.group(1)) * 1000000}"', source))
         cases.extend([
             (f"{path.name} valid", source, None),
             (f"{path.name} broken area scale", source.replace('data-unit-value="14" cx="624" cy="146" r="9.93"', 'data-unit-value="14" cx="624" cy="146" r="14.00"', 1), "area-proportional"),
+            (f"{path.name} large-value broken area scale", scaled.replace('data-unit-value="1000000" cx="488" cy="110" r="2.65"', 'data-unit-value="1000000" cx="488" cy="110" r="7.95"', 1), "area-proportional"),
             (f"{path.name} uneven pitch", source.replace('cx="896"', 'cx="910"'), "uniform pitch"),
             (f"{path.name} missing row label", source.replace('data-unit-row-label="0"', 'data-other="0"', 1), "data-unit-row-label"),
             (f"{path.name} missing col label", source.replace('data-unit-col-label="0"', 'data-other="0"', 1), "data-unit-col-label"),
+            (f"{path.name} empty row label", source.replace('>Mon</text>', '></text>', 1), "readable text"),
+            (f"{path.name} panel-painted row label", source.replace('data-unit-row-label="0" x="388" y="114" fill="#2d3142"', f'data-unit-row-label="0" x="388" y="114" fill="{panel}"', 1).replace('data-unit-row-label="0" x="388" y="114" fill="#f5f5f5"', f'data-unit-row-label="0" x="388" y="114" fill="{panel}"', 1), "--ink or --muted"),
+            (f"{path.name} off-canvas col label", source.replace('data-unit-col-label="0" x="420" y="82"', 'data-unit-col-label="0" x="420" y="-20"', 1), "inside the chart viewBox"),
+            (f"{path.name} misaligned row label", source.replace('data-unit-row-label="0" x="388" y="114"', 'data-unit-row-label="0" x="388" y="150"', 1), "must align with its grid row"),
+            (f"{path.name} missing legend circle", source.replace('data-unit-legend-value="4"', 'data-other="4"', 1), "3-circle size legend"),
+            (f"{path.name} mismatched legend radius", source.replace('data-unit-legend-value="4" cx="48" cy="388" r="5.31"', 'data-unit-legend-value="4" cx="48" cy="388" r="11.00"', 1), "does not match grid scale"),
             (f"{path.name} second accent", source.replace('data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="#2d3142"', f'data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="{accent}"', 1).replace('data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="#f5f5f5"', f'data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="{accent}"', 1), "--accent"),
             (f"{path.name} oversized empty dot", source.replace('data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0" cx="420" cy="110" r="1.5"', 'data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0" cx="420" cy="110" r="6.0"', 1), "2.5px quiet dot cap"),
             (f"{path.name} zero marked filled", source.replace('data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0"', 'data-unit-cell="filled" data-unit-row="0" data-unit-col="0" data-unit-value="0"', 1), "must be empty"),

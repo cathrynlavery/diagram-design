@@ -18,6 +18,7 @@ import argparse
 import html
 import math
 import re
+import statistics
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -338,6 +339,9 @@ class Presentation(TokenizerComments, HTMLParser):
         self.label_marks: list[tuple[str, str | None, dict[str, str]]] = []
         self.row_labels: list[tuple[str, str | None, dict[str, str]]] = []
         self.col_labels: list[tuple[str, str | None, dict[str, str]]] = []
+        self.axis_texts: dict[str, dict[str, str]] = {"data-unit-row-label": {}, "data-unit-col-label": {}}
+        self.active_axis: list[tuple[str, str, str, list[str]]] = []
+        self.legend_circles: list[dict[str, str]] = []
 
     def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
         for _, label, _ in self.active_labels:
@@ -383,6 +387,9 @@ class Presentation(TokenizerComments, HTMLParser):
                                   ("data-unit-col-label", self.col_labels)):
             if axis_attr in tag_attrs:
                 self.axis_label(axis_attr, tag, tag_attrs, target)
+                self.active_axis.append((tag, axis_attr, tag_attrs[axis_attr], []))
+        if tag == "circle" and "data-unit-legend-value" in tag_attrs and self.open:
+            self.legend_circles.append(tag_attrs)
 
     def label(self, name: str, tag: str, attributes: dict[str, str]) -> None:
         """A printed value counts only as visible text inside the chart, held to the cells' rules."""
@@ -501,6 +508,10 @@ class Presentation(TokenizerComments, HTMLParser):
             if entry[0] == tag:
                 self.labels[entry[1]].append("".join(entry[2]).strip())
                 self.active_labels.remove(entry)
+        for entry in self.active_axis[:]:
+            if entry[0] == tag:
+                self.axis_texts[entry[1]][entry[2]] = "".join(entry[3]).strip()
+                self.active_axis.remove(entry)
 
     def handle_data(self, data: str) -> None:
         if self.in_style:
@@ -508,6 +519,8 @@ class Presentation(TokenizerComments, HTMLParser):
         for text in self.active_texts:
             text["text"].append(data)  # type: ignore[union-attr]
         for _, _, fragments in self.active_labels:
+            fragments.append(data)
+        for _, _, _, fragments in self.active_axis:
             fragments.append(data)
 
     def check(self, filled: int, total: int, variant: str = "waffle") -> list[str]:
@@ -625,7 +638,7 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
     seen_coords: set[tuple[int, int]] = set()
     xs_by_col: dict[int, set[float]] = {}
     ys_by_row: dict[int, set[float]] = {}
-    k_values: list[float] = []
+    filled_radii: list[tuple[float, float]] = []
     max_r = 0.0
     bounds: list[tuple[float, float, float, float]] = []
 
@@ -663,7 +676,7 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
         ys_by_row.setdefault(r_idx, set()).add(cy)
         bounds.append((cx - r, cy - r, cx + r, cy + r))
         if val > 0:
-            k_values.append(r / math.sqrt(val))
+            filled_radii.append((val, r))
             max_r = max(max_r, r)
         elif r > 2.5:
             findings.append(f"{path.name}: empty cell ({r_idx},{c_idx}) radius {r} exceeds 2.5px quiet dot cap")
@@ -671,6 +684,8 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
     if len(seen_coords) != total:
         findings.append(f"{path.name}: punch card must cover every (row, col) intersection exactly once")
 
+    xs: list[float] = []
+    ys: list[float] = []
     if len(xs_by_col) == columns and len(ys_by_row) == rows:
         if any(len(vals) != 1 for vals in xs_by_col.values()) or any(len(vals) != 1 for vals in ys_by_row.values()):
             findings.append(f"{path.name}: punch card cells in each row and column must align to one cx/cy coordinate")
@@ -687,12 +702,32 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             elif max_r > min(dxs[0], dys[0]) * 0.45:
                 findings.append(f"{path.name}: maximum circle radius {max_r:g} is too large for grid pitch ({dxs[0]:g}x{dys[0]:g}); adjacent circles must not crowd")
 
-    if k_values:
-        k_ref = max(k_values)
-        for idx, k in enumerate(k_values):
-            if not math.isclose(k, k_ref, rel_tol=0.03, abs_tol=0.05):
+    k_ref: float | None = None
+    if filled_radii:
+        k_ref = statistics.median(r / math.sqrt(val) for val, r in filled_radii)
+        for val, r in filled_radii:
+            if not math.isclose(r, k_ref * math.sqrt(val), rel_tol=0.03, abs_tol=0.05):
                 findings.append(f"{path.name}: filled circles must share one area-proportional scale r = K*sqrt(value)")
                 break
+
+    if len(presentation.legend_circles) != 3:
+        findings.append(f"{path.name}: punch card must include a 3-circle size legend with data-unit-legend-value")
+    elif k_ref is not None:
+        for lcircle in presentation.legend_circles:
+            lval = number(lcircle.get("data-unit-legend-value"))
+            lr = number(lcircle.get("r"))
+            if lval is None or lval <= 0 or lr is None or lr <= 0:
+                findings.append(f"{path.name}: size legend circle must have positive numeric value and radius")
+                break
+            if not math.isclose(lr, k_ref * math.sqrt(lval), rel_tol=0.03, abs_tol=0.05):
+                findings.append(f"{path.name}: size legend circle value {lval:g} radius {lr:g} does not match grid scale K={k_ref:g}")
+                break
+
+    css = blank_comments_outside_strings("".join(presentation.styles))
+    root_css = ";".join(re.findall(r":root\s*\{([^}]*)\}", css))
+    tokens = {name: color(value) for name, value in declarations(root_css).items()}
+    allowed_label_fills = {c for c in (tokens.get("--ink"), tokens.get("--muted")) if c is not None}
+    view = [number(v) for v in svg.get("viewbox", "").replace(",", " ").split()]
 
     row_label_ids = {lbl for lbl, _, _ in presentation.row_labels}
     col_label_ids = {lbl for lbl, _, _ in presentation.col_labels}
@@ -700,6 +735,30 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
         findings.append(f"{path.name}: punch card must have one data-unit-row-label for each row 0..{rows - 1}")
     if col_label_ids != {str(j) for j in range(columns)}:
         findings.append(f"{path.name}: punch card must have one data-unit-col-label for each column 0..{columns - 1}")
+
+    for axis_name, entries, expected_coords, coord_key in (
+        ("data-unit-row-label", presentation.row_labels, ys, "y"),
+        ("data-unit-col-label", presentation.col_labels, xs, "x"),
+    ):
+        for idx_str, fill, attrs in entries:
+            text = presentation.axis_texts[axis_name].get(idx_str, "")
+            if not text:
+                findings.append(f"{path.name}: {axis_name} {idx_str} must contain readable text")
+            if allowed_label_fills and color(fill or "#000000") not in allowed_label_fills:
+                findings.append(f"{path.name}: {axis_name} {idx_str} is painted {fill}; use --ink or --muted")
+            size = number(attrs.get("font-size"), 16.0)
+            if size is None or size < 8:
+                findings.append(f"{path.name}: {axis_name} {idx_str} font-size must be at least 8")
+            box = text_box(attrs, text)
+            if len(view) != 4 or None in view or box is None or not (
+                    view[0] <= box[0] and view[1] <= box[1] and box[2] <= view[0] + view[2] and box[3] <= view[1] + view[3]):
+                findings.append(f"{path.name}: {axis_name} {idx_str} must sit inside the chart viewBox")
+            idx_val = int(idx_str) if idx_str.isdigit() else -1
+            if 0 <= idx_val < len(expected_coords):
+                pos = number(attrs.get(coord_key))
+                tol = 10.0 if coord_key == "y" else 4.0
+                if pos is None or abs(pos - expected_coords[idx_val]) > tol:
+                    findings.append(f"{path.name}: {axis_name} {idx_str} must align with its grid {'row' if coord_key == 'y' else 'column'}")
 
     if bounds:
         grid = (min(b[0] for b in bounds), min(b[1] for b in bounds),
@@ -741,6 +800,9 @@ def check(path: Path) -> list[str]:
     geometry: list[tuple[int, float, float, float, float, str | None]] = []
     rendered_filled = 0
     for mark in marks:
+        if mark.get("_tag") != "rect":
+            findings.append(f"{path.name}: canonical waffle cells must be <rect> elements")
+            continue
         state = mark.get("data-unit-cell")
         if state not in {"filled", "empty"}:
             findings.append(f"{path.name}: data-unit-cell must be filled or empty")
