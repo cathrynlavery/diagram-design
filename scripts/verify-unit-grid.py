@@ -336,6 +336,8 @@ class Presentation(TokenizerComments, HTMLParser):
         self.later: list[dict[str, object]] = []
         self.active_texts: list[dict[str, object]] = []
         self.label_marks: list[tuple[str, str | None, dict[str, str]]] = []
+        self.row_labels: list[tuple[str, str | None, dict[str, str]]] = []
+        self.col_labels: list[tuple[str, str | None, dict[str, str]]] = []
 
     def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
         for _, label, _ in self.active_labels:
@@ -350,7 +352,7 @@ class Presentation(TokenizerComments, HTMLParser):
         if tag == "link" and "stylesheet" in (tag_attrs.get("rel") or "").lower().split() \
                 and not (tag_attrs.get("href") or "").startswith(FONTS_HREF):
             self.errors.append("only the Google Fonts stylesheet may be linked; a linked stylesheet can repaint cells")
-        is_cell = tag == "rect" and "data-unit-cell" in tag_attrs
+        is_cell = tag in {"rect", "circle"} and "data-unit-cell" in tag_attrs
         if tag in {"svg", "g"} or is_cell:
             if "transform" in tag_attrs:
                 self.errors.append(f"{tag} transform can move verified unit cells; use explicit coordinates")
@@ -361,7 +363,7 @@ class Presentation(TokenizerComments, HTMLParser):
             self.errors.append(f"<{tag}> can repaint or move verified unit cells; draw the final state")
         if self.open:
             if is_cell:
-                self.cell(tag_attrs, style)
+                self.cell(tag, tag_attrs, style)
             elif self.paints and tag in DRAWABLES:
                 self.drawable(tag, tag_attrs)
             if tag == "textpath" or (tag == "tspan" and any(name in tag_attrs for name in TSPAN_MOVES)):
@@ -377,6 +379,10 @@ class Presentation(TokenizerComments, HTMLParser):
             if name in tag_attrs:
                 self.label(name, tag, tag_attrs)
                 self.active_labels.append((tag, name, []))
+        for axis_attr, target in (("data-unit-row-label", self.row_labels),
+                                  ("data-unit-col-label", self.col_labels)):
+            if axis_attr in tag_attrs:
+                self.axis_label(axis_attr, tag, tag_attrs, target)
 
     def label(self, name: str, tag: str, attributes: dict[str, str]) -> None:
         """A printed value counts only as visible text inside the chart, held to the cells' rules."""
@@ -400,9 +406,26 @@ class Presentation(TokenizerComments, HTMLParser):
                           if attr in {"x", "y", "dx", "dy", "rotate", "textlength", "writing-mode", "direction"}})
         self.label_marks.append((name, fill, inherited))
 
-    def cell(self, attributes: dict[str, str], style: dict[str, str]) -> None:
-        index = attributes.get("data-unit-index")
-        chain = self.open + [("rect", attributes)]
+    def axis_label(self, name: str, tag: str, attributes: dict[str, str],
+                   target: list[tuple[str, str | None, dict[str, str]]]) -> None:
+        """Record a row or column axis label, checking visibility and ancestors."""
+        if tag != "text" or not self.open or self.open[-1][1] is not attributes:
+            self.errors.append(f"the {name} label must be a <text> inside the data-unit-grid svg")
+            return
+        fill = None
+        for depth, (element_tag, element) in enumerate(reversed(self.open)):
+            problems = hidden_by(element, declarations(element.get("style")))
+            problems += [attr for attr in ("style", "transform", *CONDITIONAL) if attr in element]
+            if 0 < depth < len(self.open) - 1 and element_tag not in CELL_ANCESTORS:
+                problems.append(f"<{element_tag}> ancestor")
+            for problem in dict.fromkeys(problems):
+                self.errors.append(f"the {name} label is hidden or moved by {problem}")
+            fill = fill if fill is not None else element.get("fill")
+        target.append((attributes[name], fill, attributes))
+
+    def cell(self, cell_tag: str, attributes: dict[str, str], style: dict[str, str]) -> None:
+        index = attributes.get("data-unit-index") or f"{attributes.get('data-unit-row')},{attributes.get('data-unit-col')}"
+        chain = self.open + [(cell_tag, attributes)]
         hides: list[str] = []
         fill = stroke = stroke_width = None
         for depth, (tag, element) in enumerate(reversed(chain)):
@@ -430,14 +453,15 @@ class Presentation(TokenizerComments, HTMLParser):
             width = number(stroke_width, 1.0)
             if width is None or width > MAX_CELL_STROKE:
                 self.errors.append(f"unit cell {index} stroke-width {stroke_width} can repaint the cell; keep cell strokes at or under {MAX_CELL_STROKE:g}")
-        size = min(number(attributes.get("width"), 0.0) or 0.0, number(attributes.get("height"), 0.0) or 0.0)
-        for name in ("rx", "ry"):
-            radius = number(attributes.get(name), 0.0)
-            if radius is None or radius > size / 4:
-                self.errors.append(f"unit cell {index} {name} {attributes.get(name)} rounds away its area; keep corner radii at or under a quarter of the cell")
+        if cell_tag == "rect":
+            size = min(number(attributes.get("width"), 0.0) or 0.0, number(attributes.get("height"), 0.0) or 0.0)
+            for name in ("rx", "ry"):
+                radius = number(attributes.get(name), 0.0)
+                if radius is None or radius > size / 4:
+                    self.errors.append(f"unit cell {index} {name} {attributes.get(name)} rounds away its area; keep corner radii at or under a quarter of the cell")
         if "class" in attributes:
             self.errors.append(f"unit cell {index} class can attach stylesheet rules; use presentation attributes")
-        self.cells.append(attributes)
+        self.cells.append({**attributes, "_tag": cell_tag})
         # SVG paints an element with no fill anywhere in its ancestry black.
         self.paints.append((index, attributes.get("data-unit-cell"), fill or "#000000", hides))
 
@@ -486,7 +510,7 @@ class Presentation(TokenizerComments, HTMLParser):
         for _, _, fragments in self.active_labels:
             fragments.append(data)
 
-    def check(self, filled: int, total: int) -> list[str]:
+    def check(self, filled: int, total: int, variant: str = "waffle") -> list[str]:
         for style in self.styles:
             css = blank_comments_outside_strings(style)
             movement = CSS_MOVES_MARK_RE.search(css)
@@ -501,15 +525,16 @@ class Presentation(TokenizerComments, HTMLParser):
                     continue
                 for prop in CSS_GEOMETRY:
                     if prop in declarations(body):
-                        self.errors.append(f"CSS {prop} can resize verified unit cells; set geometry on the <rect>")
+                        self.errors.append(f"CSS {prop} can resize verified unit cells; set geometry on the cell element")
             if re.search(r"@import\b", css, re.IGNORECASE):
                 self.errors.append("CSS @import can load rules that repaint cells")
         self.check_paint()
-        if self.labels["data-unit-percent"] != [f"{filled}%"]:
-            self.errors.append(f"printed percentage must state {filled}% in one data-unit-percent label")
-        wanted = f"{filled} complete · {total - filled} remaining"
-        if self.labels["data-unit-count"] != [wanted]:
-            self.errors.append(f"printed count must state {wanted!r} in one data-unit-count label")
+        if variant == "waffle":
+            if self.labels["data-unit-percent"] != [f"{filled}%"]:
+                self.errors.append(f"printed percentage must state {filled}% in one data-unit-percent label")
+            wanted = f"{filled} complete · {total - filled} remaining"
+            if self.labels["data-unit-count"] != [wanted]:
+                self.errors.append(f"printed count must state {wanted!r} in one data-unit-count label")
         return list(dict.fromkeys(self.errors))
 
     def check_paint(self) -> None:
@@ -563,6 +588,126 @@ class Presentation(TokenizerComments, HTMLParser):
                 self.errors.append(f"remaining-cell fill is too close to --ink or --accent to read as empty (RGB distance must exceed {MIN_EMPTY_DISTANCE:g})")
 
 
+def check_later_drawables(path: Path, presentation: Presentation,
+                          grid: tuple[float, float, float, float]) -> list[str]:
+    findings: list[str] = []
+    for record in presentation.later:
+        tag = str(record["tag"])
+        box = drawn_box(tag, record["attrs"], "".join(record["text"]), record["stroke"]) \
+            if record["exact"] else None  # type: ignore[arg-type]
+        if box is None:
+            findings.append(f"{path.name}: a later <{tag}> cannot be bounded exactly, so it may cover the unit grid; draw it before the cells or with plain numeric geometry")
+        elif box[0] < grid[2] and grid[0] < box[2] and box[1] < grid[3] and grid[1] < box[3]:
+            findings.append(f"{path.name}: a later <{tag}> covers the unit grid; draw annotations outside it")
+    return findings
+
+
+def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]) -> list[str]:
+    findings: list[str] = []
+    try:
+        rows = int(svg["data-unit-rows"])
+        columns = int(svg["data-unit-columns"])
+        max_val = float(svg["data-unit-max"])
+    except (KeyError, ValueError):
+        return [f"{path.name}: punch card must declare integer rows and columns and numeric data-unit-max"]
+    if not (2 <= rows <= 10 and 2 <= columns <= 16):
+        findings.append(f"{path.name}: punch card rows ({rows}) must be 2..10 and columns ({columns}) must be 2..16")
+    if not math.isfinite(max_val) or max_val <= 0:
+        findings.append(f"{path.name}: punch card data-unit-max must be finite and positive")
+
+    findings.extend(f"{path.name}: {error}" for error in presentation.check(0, rows * columns, variant="punch-card"))
+    marks = presentation.cells
+    total = rows * columns
+    if len(marks) != total:
+        findings.append(f"{path.name}: declares {rows}x{columns} ({total}) cells but has {len(marks)} data-unit-cell marks")
+        return findings
+
+    seen_coords: set[tuple[int, int]] = set()
+    xs_by_col: dict[int, set[float]] = {}
+    ys_by_row: dict[int, set[float]] = {}
+    k_values: list[float] = []
+    max_r = 0.0
+    bounds: list[tuple[float, float, float, float]] = []
+
+    for mark in marks:
+        if mark.get("_tag") != "circle":
+            findings.append(f"{path.name}: punch card cells must be <circle> elements")
+            continue
+        state = mark.get("data-unit-cell")
+        if state not in {"filled", "empty"}:
+            findings.append(f"{path.name}: data-unit-cell must be filled or empty")
+        try:
+            r_idx = int(mark["data-unit-row"])
+            c_idx = int(mark["data-unit-col"])
+            val = float(mark["data-unit-value"])
+            cx = float(mark["cx"])
+            cy = float(mark["cy"])
+            r = float(mark["r"])
+        except (KeyError, ValueError):
+            findings.append(f"{path.name}: every punch card cell needs numeric row, col, value, cx, cy, and r")
+            continue
+        if not all(math.isfinite(v) for v in (val, cx, cy, r)) or r <= 0 or val < 0:
+            findings.append(f"{path.name}: punch card cell ({r_idx},{c_idx}) needs finite positive radius and non-negative value")
+            continue
+        if not (0 <= r_idx < rows and 0 <= c_idx < columns):
+            findings.append(f"{path.name}: punch card cell ({r_idx},{c_idx}) is out of 0..{rows - 1} x 0..{columns - 1} range")
+            continue
+        if val > max_val:
+            findings.append(f"{path.name}: cell ({r_idx},{c_idx}) value {val} exceeds data-unit-max {max_val}")
+        if state == "filled" and val == 0:
+            findings.append(f"{path.name}: cell ({r_idx},{c_idx}) has value 0 so data-unit-cell must be empty")
+        elif state == "empty" and val > 0:
+            findings.append(f"{path.name}: cell ({r_idx},{c_idx}) has positive value {val} so data-unit-cell must be filled")
+        seen_coords.add((r_idx, c_idx))
+        xs_by_col.setdefault(c_idx, set()).add(cx)
+        ys_by_row.setdefault(r_idx, set()).add(cy)
+        bounds.append((cx - r, cy - r, cx + r, cy + r))
+        if val > 0:
+            k_values.append(r / math.sqrt(val))
+            max_r = max(max_r, r)
+        elif r > 2.5:
+            findings.append(f"{path.name}: empty cell ({r_idx},{c_idx}) radius {r} exceeds 2.5px quiet dot cap")
+
+    if len(seen_coords) != total:
+        findings.append(f"{path.name}: punch card must cover every (row, col) intersection exactly once")
+
+    if len(xs_by_col) == columns and len(ys_by_row) == rows:
+        if any(len(vals) != 1 for vals in xs_by_col.values()) or any(len(vals) != 1 for vals in ys_by_row.values()):
+            findings.append(f"{path.name}: punch card cells in each row and column must align to one cx/cy coordinate")
+        else:
+            xs = [next(iter(xs_by_col[c])) for c in range(columns)]
+            ys = [next(iter(ys_by_row[r])) for r in range(rows)]
+            dxs = [b - a for a, b in zip(xs, xs[1:])]
+            dys = [b - a for a, b in zip(ys, ys[1:])]
+            if any(dx <= 0 for dx in dxs) or any(dy <= 0 for dy in dys):
+                findings.append(f"{path.name}: punch card columns must increase left-to-right and rows top-to-bottom")
+            elif (any(not math.isclose(dx, dxs[0], abs_tol=1e-4) for dx in dxs)
+                  or any(not math.isclose(dy, dys[0], abs_tol=1e-4) for dy in dys)):
+                findings.append(f"{path.name}: punch card rows and columns must use uniform pitch")
+            elif max_r > min(dxs[0], dys[0]) * 0.45:
+                findings.append(f"{path.name}: maximum circle radius {max_r:g} is too large for grid pitch ({dxs[0]:g}x{dys[0]:g}); adjacent circles must not crowd")
+
+    if k_values:
+        k_ref = max(k_values)
+        for idx, k in enumerate(k_values):
+            if not math.isclose(k, k_ref, rel_tol=0.03, abs_tol=0.05):
+                findings.append(f"{path.name}: filled circles must share one area-proportional scale r = K*sqrt(value)")
+                break
+
+    row_label_ids = {lbl for lbl, _, _ in presentation.row_labels}
+    col_label_ids = {lbl for lbl, _, _ in presentation.col_labels}
+    if row_label_ids != {str(i) for i in range(rows)}:
+        findings.append(f"{path.name}: punch card must have one data-unit-row-label for each row 0..{rows - 1}")
+    if col_label_ids != {str(j) for j in range(columns)}:
+        findings.append(f"{path.name}: punch card must have one data-unit-col-label for each column 0..{columns - 1}")
+
+    if bounds:
+        grid = (min(b[0] for b in bounds), min(b[1] for b in bounds),
+                max(b[2] for b in bounds), max(b[3] for b in bounds))
+        findings.extend(check_later_drawables(path, presentation, grid))
+    return findings
+
+
 def check(path: Path) -> list[str]:
     source = path.read_text(encoding="utf-8")
     presentation = Presentation()
@@ -571,6 +716,8 @@ def check(path: Path) -> list[str]:
     svg = presentation.root
     if svg is None:
         return [f"{path.name}: missing data-unit-grid root"]
+    if svg.get("data-unit-variant") == "punch-card":
+        return check_punch_card(path, presentation, svg)
     findings: list[str] = []
     try:
         total = int(svg["data-unit-total"])
@@ -646,14 +793,7 @@ def check(path: Path) -> list[str]:
     if geometry:
         grid = (min(g[1] for g in geometry), min(g[2] for g in geometry),
                 max(g[1] + g[3] for g in geometry), max(g[2] + g[4] for g in geometry))
-        for record in presentation.later:
-            tag = str(record["tag"])
-            box = drawn_box(tag, record["attrs"], "".join(record["text"]), record["stroke"]) \
-                if record["exact"] else None  # type: ignore[arg-type]
-            if box is None:
-                findings.append(f"{path.name}: a later <{tag}> cannot be bounded exactly, so it may cover the unit grid; draw it before the cells or with plain numeric geometry")
-            elif box[0] < grid[2] and grid[0] < box[2] and box[1] < grid[3] and grid[1] < box[3]:
-                findings.append(f"{path.name}: a later <{tag}> covers the unit grid; draw annotations outside it")
+        findings.extend(check_later_drawables(path, presentation, grid))
 
     if len(geometry) == total and indices == set(range(total)):
         reading_order = [mark[0] for mark in sorted(geometry, key=lambda mark: (mark[2], mark[1]))]
@@ -666,7 +806,9 @@ def check(path: Path) -> list[str]:
 
 
 def targets(args: argparse.Namespace) -> list[Path]:
-    return sorted(ASSET_DIR.glob("example-unit-grid*.html")) if args.all else [Path(p) for p in args.paths]
+    if not args.all:
+        return [Path(p) for p in args.paths]
+    return sorted([*ASSET_DIR.glob("example-unit-grid*.html"), *ASSET_DIR.glob("example-punch-card*.html")])
 
 
 def main() -> int:

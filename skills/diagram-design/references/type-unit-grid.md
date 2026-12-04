@@ -2,7 +2,7 @@
 
 **Best for:** one bounded whole expressed as equal, discrete units: completion, capacity, survey responses, inventory, or a checklist. Use the canonical waffle form when the reader needs to see an exact count out of 100.
 
-Not for: category-by-category comparison (use a **bar chart**), a part-of-whole with unequal pieces (use a **treemap**), continuous change (use a **line chart**), or a matrix where row and column positions carry meaning (the future punch-card variant).
+Not for: category-by-category comparison (use a **bar chart**), a part-of-whole with unequal pieces (use a **treemap**), continuous change (use a **line chart**), or a matrix where row and column positions carry meaning (use the **punch card** variant below).
 
 ## Input contract
 
@@ -52,7 +52,7 @@ A unit grid claims that one mark equals one unit. Never round a 63.4% result to 
 - Partial, merged, oversized, or differently shaped cells.
 - Rainbow status fills or multiple accent cells.
 - Using the grid for a denominator other than 100 without an explicit future variant.
-- Treating rows and columns as categories. That is the later punch-card variant, not this canonical waffle form.
+- Treating rows and columns as categories in the canonical 10 × 10 waffle form. Use the **punch card** variant below when row and column positions carry category meaning.
 - Gradients, heatmap ramps, 3-D treatments, or shadows.
 - Filling in a non-reading order without explaining that order.
 
@@ -61,3 +61,41 @@ A unit grid claims that one mark equals one unit. Never round a 63.4% result to 
 - `assets/example-unit-grid.html` - minimal light.
 - `assets/example-unit-grid-dark.html` - minimal dark with the same dataset and geometry.
 - `assets/example-unit-grid-full.html` - full editorial with unchanged grid geometry.
+
+## Punch card variant
+
+**Best for:** frequency or magnitude across two discrete categorical axes (e.g., Day of week × UTC window, Service × Incident tier) where whitespace between marks preserves categorical boundaries and circle area encodes count or intensity.
+
+### Input contract
+
+```yaml
+title: "Production deployments by day and UTC window"
+rows: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+columns: ["00–03", "03–06", "06–09", "09–12", "12–15", "15–18", "18–21", "21–24"]
+max_value: 24
+focal_cell: [3, 5]   # Thu · 15–18 (24 deploys)
+unit_label: "deployment"
+source_note: "Illustrative weekly release cadence"
+```
+
+Validation rules:
+
+1. Rows (2–10) and columns (2–16) are discrete ordered categories.
+2. Every intersection `(row, col)` has a finite non-negative value; `max_value` is positive and at least the largest cell value.
+3. **Area-proportional sizing:** every non-zero cell uses `r = K * sqrt(value)` for one shared `K` across the matrix and size legend (`r_max <= min(dx, dy) * 0.42` so adjacent circles never touch).
+4. Zero-value cells render as quiet `1.5px` dots (`data-unit-cell="empty"`) well away from `--ink` and `--accent`.
+5. At most one filled cell is focal (`--accent`); all other filled cells wear `--ink`.
+
+### Layout conventions
+
+- Root `<svg>` carries `data-unit-grid="true"`, `data-unit-variant="punch-card"`, `data-unit-rows`, `data-unit-columns`, and `data-unit-max`.
+- Each cell is a `<circle>` with `data-unit-cell="filled"` (when `value > 0`) or `"empty"` (when `value == 0`), `data-unit-row`, `data-unit-col`, `data-unit-value`, and uniform grid `(cx, cy)` pitch.
+- Row headers carry `data-unit-row-label="<i>"` aligned to row `cy`; column headers carry `data-unit-col-label="<j>"` aligned to column `cx`.
+- Include a 3-circle size legend outside the grid bounding box drawn with the same `K`.
+- All presentation, no-transform, no-inline-style, and no-overlapping-annotation rules from the canonical form apply equally to punch cards.
+
+### Examples (punch card)
+
+- `assets/example-punch-card.html` - minimal light.
+- `assets/example-punch-card-dark.html` - minimal dark with the same dataset and geometry.
+- `assets/example-punch-card-full.html` - full editorial with unchanged grid geometry.

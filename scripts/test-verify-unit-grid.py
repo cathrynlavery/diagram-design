@@ -283,6 +283,21 @@ def main() -> int:
         ])
         cases.extend((f"{path.name} {name}", mutated, expected) for name, mutated, expected in adversarial(source, ink, empty, accent))
         cases.append((f"{path.name} moved cell", source.replace('<rect data-unit-cell=', '<rect transform="translate(300 0)" data-unit-cell=', 1), "transform"))
+    for path in sorted((ROOT / "skills/diagram-design/assets").glob("example-punch-card*.html")):
+        source = path.read_text(encoding="utf-8")
+        accent = re.search(r"--accent:(#[0-9a-f]{6})", source).group(1)
+        cases.extend([
+            (f"{path.name} valid", source, None),
+            (f"{path.name} broken area scale", source.replace('data-unit-value="14" cx="624" cy="146" r="9.93"', 'data-unit-value="14" cx="624" cy="146" r="14.00"', 1), "area-proportional"),
+            (f"{path.name} uneven pitch", source.replace('cx="896"', 'cx="910"'), "uniform pitch"),
+            (f"{path.name} missing row label", source.replace('data-unit-row-label="0"', 'data-other="0"', 1), "data-unit-row-label"),
+            (f"{path.name} missing col label", source.replace('data-unit-col-label="0"', 'data-other="0"', 1), "data-unit-col-label"),
+            (f"{path.name} second accent", source.replace('data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="#2d3142"', f'data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="{accent}"', 1).replace('data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="#f5f5f5"', f'data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="{accent}"', 1), "--accent"),
+            (f"{path.name} oversized empty dot", source.replace('data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0" cx="420" cy="110" r="1.5"', 'data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0" cx="420" cy="110" r="6.0"', 1), "2.5px quiet dot cap"),
+            (f"{path.name} zero marked filled", source.replace('data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0"', 'data-unit-cell="filled" data-unit-row="0" data-unit-col="0" data-unit-value="0"', 1), "must be empty"),
+            (f"{path.name} overlay rect", source.replace("</svg>", '<rect x="400" y="100" width="500" height="250" fill="#ececec"/></svg>', 1), "later <rect>"),
+            (f"{path.name} moved cell", source.replace('<circle data-unit-cell=', '<circle transform="translate(20 0)" data-unit-cell=', 1), "transform"),
+        ])
     failures: list[str] = []
     with tempfile.TemporaryDirectory() as directory:
         for name, source, expected in cases:
