@@ -222,6 +222,8 @@ class DiagramParser(HTMLParser):
                 self.references.append((tag, data.get("rel", ""), value))
             if key in CSS_REFERENCE_ATTRS:
                 self.css_attributes.append(value)
+        if tag in {"dt", "dd"}:
+            self._close_open_term()
         if "data-explore-root" in data:
             self.explore_roots += 1
             self._explore_root_depth = len(self._element_stack)
@@ -300,8 +302,19 @@ class DiagramParser(HTMLParser):
                 self._current_svg = None
         for index in range(len(self._element_stack) - 1, -1, -1):
             if self._element_stack[index] == tag:
-                del self._element_stack[index:]
+                self._truncate_stack(index)
                 break
+
+    def _close_open_term(self) -> None:
+        for index in range(len(self._element_stack) - 1, -1, -1):
+            if self._element_stack[index] == "dl":
+                return
+            if self._element_stack[index] == "dt":
+                self._truncate_stack(index)
+                return
+
+    def _truncate_stack(self, index: int) -> None:
+        del self._element_stack[index:]
         self._detail_captures = [
             (depth, detail) for depth, detail in self._detail_captures
             if depth < len(self._element_stack)
