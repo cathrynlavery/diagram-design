@@ -141,7 +141,8 @@ def slug_for(path: Path) -> str:
     """Stable ID prefix from the source basename (no extension)."""
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", path.stem).strip("-")
     if not slug:
-        raise ValueError(f"cannot derive an ID slug from {path.name!r}")
+        # Ordinary slugs have no trailing hyphen; keep fallback namespaces distinct.
+        return "u-" + path.stem.encode("utf-8").hex() + "-"
     if slug[0].isdigit():
         slug = f"d-{slug}"
     return slug
