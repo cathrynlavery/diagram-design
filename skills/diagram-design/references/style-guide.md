@@ -136,6 +136,8 @@ Both Noto faces ship in the font link above, so the web font resolves before any
 
 Counting by script is the trap. `주문 v2.1` is two full-width syllables and five narrow characters; a formula that tallies Hangul, Latin letters, and spaces silently drops `2`, `.`, and `1` and sizes the box for four of its seven characters. Every rendered character costs something — measure per character, never per script.
 
+The wide character is judged before any decomposition. A Hangul syllable is East Asian Wide as one glyph, but NFD splits it into three jamo of which only the leading consonant is Wide; measuring the pieces would bill `한` at 2.32em instead of 1em. Accented Latin is the mirror case and must still decompose: `ê` costs its base `e`'s 0.591em, not a separate glyph's.
+
 Three rules follow from Hangul metrics:
 
 - **Sublabels stay Latin.** Ports, protocols, field types, and URLs are Latin anyway — keep `Geist Mono` there and don't translate them. Hangul in a 9px mono sublabel is unreadable and has no mono face to fall back to.

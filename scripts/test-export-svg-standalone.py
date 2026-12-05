@@ -1234,6 +1234,36 @@ class ExportSvgStandaloneTests(unittest.TestCase):
         self.assertNotIn("<style", result)
         self.assertNotIn("fonts.googleapis.com", result)
 
+    def test_only_a_live_stylesheet_link_turns_webfonts_on(self) -> None:
+        # The host name alone is not evidence of a request: a commented-out link or
+        # prose about the docs must not add one, and a `rel` other than stylesheet
+        # (a preconnect) loads no CSS.
+        cases = (
+            ("<!-- fonts.googleapis.com not linked -->", False),
+            ("<p>see https://fonts.googleapis.com/css2 for docs</p>", False),
+            ('<![CDATA[ fonts.googleapis.com ]]>', False),
+            ('<link rel="preconnect" href="https://fonts.googleapis.com">', False),
+            ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist">', True),
+            ('<link href="https://fonts.googleapis.com/css2?f=x" rel="stylesheet">', True),
+            ("<link rel='stylesheet' href='https://fonts.googleapis.com/css2?f=x'>", True),
+            ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">'
+             '<link rel="preconnect" href="https://fonts.gstatic.com">', True),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self.mod.active_font_links(source), expected)
+                self.assertEqual(self.mod.wants_webfonts(source, False), expected)
+        # --system-fonts wins either way.
+        self.assertFalse(self.mod.wants_webfonts(
+            '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">', True))
+
+    def test_commented_out_font_link_exports_without_a_request(self) -> None:
+        html = ('<!-- offline: fonts.googleapis.com deliberately not linked -->'
+                '<svg viewBox="0 0 40 40"><title>T</title><desc>D</desc>'
+                '<rect width="40" height="40" fill="#eee"/></svg>')
+        result = self.mod.export_svg_document(html, Path("offline.html"))
+        self.assertNotIn("fonts.googleapis.com", result)
+
     def test_cli_carries_cdata_styles_after_root_rename(self) -> None:
         styles = (
             '<![CDATA[#original .paint { fill: red; }]]>',

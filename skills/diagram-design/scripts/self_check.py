@@ -366,10 +366,6 @@ class SvgExtent:
     def __init__(self, attrs: dict[str, str]) -> None:
         self.attrs = attrs
         self.points: list[tuple[float, float, str]] = []
-        # Text ink: the run's start and end x, so a word that starts inside the
-        # viewBox but runs off its right edge is caught. A plain anchor point
-        # cannot show that.
-        self.spans: list[tuple[float, float, float, str]] = []
 
 
 def svg_length(attrs: dict[str, str], name: str, default: float | None = None) -> float | None:
@@ -502,8 +498,6 @@ class ViewBoxParser(HTMLParser):
         self.svgs: list[SvgExtent] = []
         self._css_subjects = css_subjects
         self._frames: list[tuple[str, tuple[float, float] | None]] = []
-        # The open <text>: (x, y, inherited style, collected text) or None.
-        self._text: tuple[float, float, dict[str, str], list[str]] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.casefold()
@@ -517,10 +511,12 @@ class ViewBoxParser(HTMLParser):
         self._frames.append((tag, offset))
         if offset is None:
             return
-        x, y = svg_length(data, "x"), svg_length(data, "y")
-        if tag == "text" and x is not None and y is not None:
-            self._text = (x, y, inline_text_style(data), [])
+        # <text> ink is measured by TextFitParser, which resolves inherited style
+        # and per-line <tspan> positions. A second, simpler collector here drifted
+        # from it: it read only inline styles and joined sibling tspans into one run.
+        if tag == "text":
             return
+        x, y = svg_length(data, "x"), svg_length(data, "y")
         label = " ".join(
             [f"<{tag}"]
             + [f'{name}="{data[name]}"' for name in GEOMETRY_ATTRS.get(tag, ()) if name in data]
@@ -528,38 +524,12 @@ class ViewBoxParser(HTMLParser):
         for px, py in painted_points(tag, data):
             self.svgs[-1].points.append((px + offset[0], py + offset[1], label))
 
-    def handle_data(self, data: str) -> None:
-        if self._text is not None:
-            self._text[3].append(data)
-
     def handle_endtag(self, tag: str) -> None:
         tag = tag.casefold()
-        if tag == "text" and self._text is not None:
-            x, y, style, chunks = self._text
-            self._text = None
-            frame = next((offset for name, offset in reversed(self._frames) if name == "text"), None)
-            if frame is not None:
-                self._record_ink(x + frame[0], y + frame[1], "".join(chunks), style)
         for index in range(len(self._frames) - 1, -1, -1):
             if self._frames[index][0] == tag:
                 del self._frames[index:]
                 return
-
-    def _record_ink(self, x: float, y: float, text: str, style: dict[str, str]) -> None:
-        """Record a text line's anchor and both ink edges.
-
-        The anchor alone cannot show a word that starts inside the viewBox and
-        runs off its right edge; the start and end x can.
-        """
-        label = " ".join(text.split()[:6])
-        attrs = f'<text x="{x:g}" y="{y:g}">'
-        self.svgs[-1].points.append((x, y, attrs))
-        width = text_run_width(text, style)
-        if width is None:
-            return
-        anchor = style.get("text-anchor", "start").strip().casefold()
-        start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
-        self.svgs[-1].spans.append((start, start + width, y, f"text {label!r}"))
 
 
 def normalized_controller(body: str) -> str:
@@ -805,6 +775,10 @@ def check_viewbox(source: str, errors: list[str]) -> None:
     checkable = [
         svg for svg in parser.svgs if svg.attrs.get("aria-hidden", "").casefold() != "true"
     ]
+    # Text ink comes from TextFitParser, which resolves inherited style, stylesheet
+    # overrides and per-line <tspan> positions. Measuring it here from inline
+    # attributes alone read the wrong anchor and merged stacked lines.
+    lines_per_svg = text_lines(source)
     for number, svg in enumerate(checkable, 1):
         box = [float(value) for value in SVG_NUMBER_RE.findall(svg.attrs.get("viewbox", ""))]
         if len(box) != 4 or box[2] <= 0 or box[3] <= 0:
@@ -812,19 +786,28 @@ def check_viewbox(source: str, errors: list[str]) -> None:
         left, top, width, height = box
         numbers = (left, top, width, height)
         worst: dict[str, tuple[float, str]] = {}
-        for x, y, label in svg.points:
+        # A text line's ink edges, not just its anchor: a word that starts inside the
+        # viewBox and runs past its right edge is clipped just the same. The anchor
+        # is checked even when the width cannot be read, so a label whose size comes
+        # from a stylesheet still fails when it sits outside the canvas.
+        text_points: list[tuple[float, float, str]] = []
+        for line in lines_per_svg[number - 1] if number <= len(lines_per_svg) else []:
+            label = f"text {' '.join(''.join(str(r) for r, _s in line['runs']).split()[:6])[:40]!r}"
+            metrics = line_metrics(line)
+            if metrics is None:
+                text_points.append((line["x"], line["y"], label))
+                continue
+            _text, line_width, start, x, y, _anchor, _runs = metrics
+            text_points.append((x, y, label))
+            text_points.append((start, y, label))
+            text_points.append((start + line_width, y, label))
+        for x, y, label in svg.points + text_points:
             for side, overshoot in (
                 ("left", left - x),
                 ("top", top - y),
                 ("right", x - (left + width)),
                 ("bottom", y - (top + height)),
             ):
-                if overshoot > VIEWBOX_TOLERANCE and overshoot > worst.get(side, (0.0, ""))[0]:
-                    worst[side] = (overshoot, label)
-        # A text run's ink edges, not just its anchor: a word that starts inside the
-        # viewBox and runs past its right edge is clipped just the same.
-        for start, end, _y, label in getattr(svg, "spans", ()):
-            for side, overshoot in (("left", left - start), ("right", end - (left + width))):
                 if overshoot > VIEWBOX_TOLERANCE and overshoot > worst.get(side, (0.0, ""))[0]:
                     worst[side] = (overshoot, label)
         # One viewBox that holds every clipped side, so fixing one message cannot undo another.
@@ -928,6 +911,12 @@ def text_advance(text: str, mono: bool) -> float:
 
     advance = 0.0
     for char in text:
+        # Decide width before decomposing. NFD splits a Hangul syllable into its
+        # jamo, and only the leading consonant is East Asian Wide, so a decomposed
+        # `한` billed one wide plus two narrow pieces — 2.32em instead of 1em.
+        if unicodedata.east_asian_width(char) in {"W", "F"}:
+            advance += WIDE_ADVANCE
+            continue
         records = unicodedata.normalize("NFD", char) if not mono else char
         for glyph in records:
             if unicodedata.category(glyph) in {"Mn", "Me"}:
@@ -1127,6 +1116,42 @@ def rect_area(rect: tuple) -> float:
     return (rect[2] - rect[0]) * (rect[3] - rect[1])
 
 
+def line_metrics(line: dict) -> tuple[str, float, float, float, str, list[tuple[str, dict[str, str]]]] | None:
+    """A text line's measured width and ink edges, or None when it cannot be read.
+
+    One definition for both checks, so the fit check and the viewBox check cannot
+    disagree about how wide a line is or where it is anchored. A line is measured
+    as its own run of runs: joining sibling `<tspan>` elements that each carry
+    their own `x`/`dy` would stack two lines side by side and invent an overflow.
+    """
+    runs = [(re.sub(r"\s+", " ", run), style) for run, style in line["runs"]]
+    text = "".join(run for run, _style in runs)
+    if not text.strip():
+        return None
+    runs[0] = (runs[0][0].lstrip(), runs[0][1])
+    runs[-1] = (runs[-1][0].rstrip(), runs[-1][1])
+    widths = [text_run_width(run, style) for run, style in runs]
+    if any(width is None for width in widths):
+        return None
+    width = sum(widths)
+    x, y = line["x"], line["y"]
+    anchor = line["anchor"]
+    start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
+    return text, width, start, x, y, anchor, runs
+
+
+def text_lines(source: str) -> list[list[dict]]:
+    """Lines per checkable SVG, in document order, for the viewBox check."""
+    parser = TextFitParser(source)
+    parser.feed(source)
+    parser.close()
+    return [
+        svg["lines"] for svg in parser.svgs
+        if isinstance(svg["attrs"], dict)
+        and svg["attrs"].get("aria-hidden", "").casefold() != "true"
+    ]
+
+
 def check_text_fit(source: str, errors: list[str]) -> None:
     """Flag text whose budgeted width runs past the rect it sits in.
 
@@ -1147,18 +1172,11 @@ def check_text_fit(source: str, errors: list[str]) -> None:
         rects, lines, papers = svg["rects"], svg["lines"], svg["papers"]
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
         for line in lines:
-            runs = [(re.sub(r"\s+", " ", run), style) for run, style in line["runs"]]
-            text = "".join(run for run, _style in runs)
-            if not text.strip():
+            metrics = line_metrics(line)
+            if metrics is None:
                 continue
-            runs[0] = (runs[0][0].lstrip(), runs[0][1])
-            runs[-1] = (runs[-1][0].rstrip(), runs[-1][1])
-            widths = [text_run_width(run, style) for run, style in runs]
-            if any(width is None for width in widths):
-                continue
-            width = sum(widths)
+            text, width, start, x, y, anchor, runs = metrics
             size = max(font_size_px(style) or 0.0 for _run, style in runs)
-            x, y = line["x"], line["y"]
             behind = [
                 rect for rect in rects[: line["rects"]]
                 if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
@@ -1177,8 +1195,6 @@ def check_text_fit(source: str, errors: list[str]) -> None:
             if min(rect_area(rect) for rect in behind) < rect_area(box) or box[4] is None:
                 continue
             left, right = box[0], box[2]
-            anchor = line["anchor"]
-            start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
             overshoot = max(left - start, start + width - right)
             if overshoot > TEXT_FIT_TOLERANCE_EM * size:
                 past_left, past_right = left - start, start + width - right

@@ -529,6 +529,61 @@ def main() -> int:
     else:
         print("OK: offline mode passes a file without the font link")
 
+    # A text line's width and anchor come from one parser that resolves inherited
+    # style and per-line <tspan> positions. Reading inline attributes instead read
+    # the wrong anchor for inherited `text-anchor="end"` and merged stacked lines.
+    def wrapped(markup: str) -> str:
+        return static.replace("</svg>", markup + "</svg>", 1)
+
+    check_source_pass(
+        "inherited text-anchor=end measures from the right edge",
+        wrapped('<g text-anchor="end"><text x="960" y="200" font-size="12">Fits</text></g>'),
+    )
+    check_source_pass(
+        "two stacked tspans are two lines, not one run",
+        wrapped(
+            '<text x="500" y="60" font-size="12" text-anchor="middle">'
+            '<tspan x="500" dy="0">AAAAAAAA</tspan>'
+            '<tspan x="500" dy="20">AAAAAAAA</tspan></text>'
+        ),
+    )
+    # ...and the same shapes still fail when they genuinely overflow.
+    check_fail(
+        "inherited text-anchor=end still catches real overflow",
+        wrapped('<g text-anchor="end"><text x="1090" y="200" font-size="12">Fits</text></g>'),
+        "past the viewBox right edge",
+    )
+    check_fail(
+        "a stacked tspan line still catches real overflow",
+        wrapped(
+            '<text x="990" y="60" font-size="12">'
+            '<tspan x="990" dy="0">AAAAAAAA</tspan>'
+            '<tspan x="990" dy="20">AAAA</tspan></text>'
+        ),
+        "past the viewBox right edge",
+    )
+
+    # NFD splits a Hangul syllable into jamo, and only the leading consonant is
+    # East Asian Wide; measuring after the split billed `한` at 2.32em, not 1em.
+    check_source_pass(
+        "a Hangul label is measured at one em per syllable",
+        wrapped(
+            '<rect x="20" y="30" width="160" height="60"/>'
+            '<text x="100" y="65" font-size="12" text-anchor="middle">결제 승인</text>'
+        ),
+    )
+    for text, expected in (("한", 1.0), ("한국", 2.0), ("テスト", 3.0), ("Ａ", 1.0)):
+        got = module.text_advance(text, False)
+        if abs(got - expected) > 1e-6:
+            failures.append(f"wide text {text!r}: expected {expected}em, got {got:.3f}em")
+        else:
+            print(f"OK: wide text {text!r} is {got:g}em")
+    # Decomposition must still pay for the accent: Vietnamese is unchanged.
+    if abs(module.text_advance("Phê duyệt và cấp kinh phí", False) * 12 - 148.524) > 0.01:
+        failures.append("Vietnamese label width moved; the Hangul fix regressed NFD")
+    else:
+        print("OK: Vietnamese label width is unchanged by the Hangul fix")
+
     if failures:
         for failure in failures:
             print(f"FAIL: {failure}")
