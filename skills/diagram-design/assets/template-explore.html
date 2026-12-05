@@ -4,34 +4,36 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Order processing · Connection explorer</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     :root {
-      color-scheme: dark;
-      --paper: color-mix(in srgb, #2d3142 38%, #0a0a0a);
-      --panel: color-mix(in srgb, #2d3142 65%, #0a0a0a);
-      --card: #2d3142;
-      --ink: #f5f5f5;
-      --muted: #bfc0c0;
-      --rule: rgba(191,192,192,.25);
-      --http: #739fdf;
-      --kafka: #f08a59;
-      --sql: #9caf8f;
+      color-scheme: light;
+      --paper: white;
+      --panel: #f5f5f5;
+      --card: white;
+      --ink: #2d3142;
+      --muted: #4f5d75;
+      --rule: #949eb2;
+      --http: #2e5aa8;
+      --kafka: #bf4520;
+      --sql: #4f5d75;
       --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
       --font-mono: 'Geist Mono', ui-monospace, monospace;
     }
     @media screen {
-      :root:has(#map-theme option[value="light"]:checked) {
-        color-scheme: light;
-        --paper: white;
-        --panel: #f5f5f5;
-        --card: white;
-        --ink: #2d3142;
-        --muted: #4f5d75;
-        --rule: #949eb2;
-        --http: #2e5aa8;
-        --kafka: #bf4520;
-        --sql: #4f5d75;
+      :root:has(#map-theme option[value="dark"]:checked) {
+        color-scheme: dark;
+        --paper: color-mix(in srgb, #2d3142 38%, #0a0a0a);
+        --panel: color-mix(in srgb, #2d3142 65%, #0a0a0a);
+        --card: #2d3142;
+        --ink: #f5f5f5;
+        --muted: #bfc0c0;
+        --rule: rgba(191,192,192,.25);
+        --http: #739fdf;
+        --kafka: #f08a59;
+        --sql: #9caf8f;
       }
     }
     .page-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem 1.5rem; }
@@ -40,7 +42,7 @@
     body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.55 var(--font-sans); }
     main { max-width: 80rem; margin: auto; padding: clamp(1rem, 3.75vw, 4rem); }
     h1, h2 { margin: 0; line-height: 1.1; }
-    h1 { font-size: clamp(2rem, 5vw, 3.6rem); letter-spacing: -.045em; }
+    h1 { font-family: var(--font-serif); font-size: clamp(2rem, 5vw, 3.6rem); font-weight: 400; letter-spacing: -.02em; }
     h2 { margin: 2.5rem 0 .75rem; font-size: 1.35rem; letter-spacing: -.025em; }
     .intro { max-width: 60ch; margin: .75rem 0 2rem; color: var(--muted); }
     .map { background: var(--panel); border: 1px solid var(--rule); border-radius: 1rem; overflow: hidden; }
@@ -108,8 +110,8 @@
       <h1>Order processing</h1>
       <label class="theme-picker">Theme
         <select id="map-theme">
-          <option value="dark" selected>Dark</option>
-          <option value="light">Light</option>
+          <option value="light" selected>Light</option>
+          <option value="dark">Dark</option>
         </select>
       </label>
     </header>
