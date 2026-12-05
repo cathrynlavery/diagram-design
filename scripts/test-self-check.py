@@ -399,7 +399,7 @@ def main() -> int:
     check_mutation_pass("longer name that still fits", ">Astro Origin</text>",
                         ">Astro Origin SSR</text>")
     check_mutation_pass("connector label past its paper mask", ">HTTPS</text>",
-                        ">HTTPS · TLS 1.3 · H2</text>")
+                        ">HTTPS H2</text>")
     check_mutation_pass("free caption with no box",
                         "</svg>", '<text x="20" y="470" font-size="12">'
                         + "A caption with no box behind it runs as long as it likes</text></svg>")
@@ -471,6 +471,115 @@ def main() -> int:
     check_source_pass("stylesheet direction leaves the text alone",
                       styled("text.r { direction: rtl; }", box + '<text class="r" x="96" y="32" '
                              'font-size="10">ABCDEFGHIJ</text>'))
+    # Free-standing labels (no rect behind their anchor) must not run into
+    # neighbouring nodes or other free-standing labels on the same line band.
+    def free_svg(body: str) -> str:
+        return re.sub(
+            r'(<svg viewBox="0 0 1000 480"[^>]*>.*?<desc id="architecture-desc">.*?</desc>).*?(</svg>)',
+            lambda match: match.group(1) + body + match.group(2),
+            static,
+            count=1,
+            flags=re.DOTALL,
+        )
+
+    node_right = '<rect x="120" y="228" width="200" height="56" fill="#ffffff" stroke="#2d3142"/>'
+    node_left = '<rect x="0" y="160" width="120" height="56" fill="#ffffff" stroke="#2d3142"/>'
+    node_gap_right = '<rect x="160" y="160" width="120" height="56" fill="#ffffff" stroke="#2d3142"/>'
+    check_fail(
+        "free-standing row label running into neighbouring node",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            + node_right
+            + '<text x="40" y="262" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.18em" text-anchor="start">GRUPPI DI INSERZIONI</text>'
+        ),
+        "overlaps node rect (120, 228, 200x56)",
+    )
+    check_source_pass(
+        "short free-standing row label clear of neighbouring node",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            + node_right
+            + '<text x="40" y="262" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.18em" text-anchor="start">GROUPS</text>'
+        ),
+    )
+    check_fail(
+        "unboxed annotation label bridging between two nodes",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            + node_left
+            + node_gap_right
+            + '<text x="140" y="192" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.12em" text-anchor="middle">FRAME 0-3 S</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "free-standing labels overlapping on the same line band",
+        free_svg(
+            '<text x="20" y="40" font-size="10">FIRST LABEL</text>'
+            '<text x="60" y="40" font-size="10">SECOND LABEL</text>'
+        ),
+        "on the same line band",
+    )
+    check_source_pass(
+        "faint background numeral under foreground label",
+        free_svg(
+            '<text x="60" y="100" fill="rgba(45,49,66,0.06)" font-size="72">2025</text>'
+            '<text x="64" y="88" fill="#2d3142" font-size="12">First post</text>'
+        ),
+    )
+    check_source_pass(
+        "faint background numeral using element opacity",
+        free_svg(
+            '<text x="60" y="100" fill="#2d3142" opacity="0.06" font-size="72">2025</text>'
+            '<text x="64" y="88" fill="#2d3142" font-size="12">First post</text>'
+        ),
+    )
+    check_source_pass(
+        "stylesheet-hidden text does not trigger free-label collisions",
+        free_svg(
+            '<text x="20" y="40" font-size="10" class="hidden">HIDDEN LONG LABEL</text>'
+            '<text x="60" y="40" font-size="10">VISIBLE LABEL</text>'
+        ).replace("</style>", "\n.hidden { opacity: 0; }\n</style>", 1),
+    )
+    check_source_pass(
+        "free-standing label clear above node vertical bounds",
+        free_svg(node_right + '<text x="120" y="210" font-size="10">COLUMN HEADER</text>'),
+    )
+    check_source_pass(
+        "free-standing label crossing dashed zone border",
+        free_svg(
+            '<rect x="120" y="40" width="200" height="180" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<text x="100" y="130" font-size="9">HTTPS TRAFFIC</text>'
+        ),
+    )
+    check_source_pass(
+        "free-standing label crossing dashed zone with fill-opacity",
+        free_svg(
+            '<rect x="120" y="40" width="200" height="180" fill="#2d3142" fill-opacity="0.02" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<text x="100" y="130" font-size="9">HTTPS TRAFFIC</text>'
+        ),
+    )
+    check_fail(
+        "free-standing label overlapping low-alpha outlined node card",
+        free_svg(
+            '<rect x="170" y="170" width="120" height="54" rx="6" '
+            'fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>'
+            '<text x="140" y="192" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.12em" text-anchor="middle">FRAME 0-3 S</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_mutation_fail(
+        "masked arrow label running into both neighbouring nodes",
+        ">HTTPS</text>",
+        ">HTTPS RICHIESTE IN ENTRATA</text>",
+        "overlaps node rect",
+    )
     overflowing_assets = []
     for asset in sorted(ASSET_DIR.glob("*.html")):
         fit_errors: list[str] = []

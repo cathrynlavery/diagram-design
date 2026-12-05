@@ -11,7 +11,7 @@ no scripts other than the one canonical motion controller), document
 completeness (a truncated or mojibake file is rejected rather than passed),
 painted content
 staying inside each SVG's viewBox, text inside a visible box staying within
-the style-guide width budget, and — when motion markup is present — the
+the style-guide width budget, free-standing and paper-masked labels staying clear of nodes and line-band siblings, and — when motion markup is present — the
 structural motion contract. This is a distilled
 subset of the repository gates (`lint-skin.py`, `verify-motion.py`), which
 remain the authority for contributions to the repository itself.
@@ -73,7 +73,20 @@ WIDE_ADVANCE = 1.0
 TEXT_FIT_PROPERTIES = ("font-size", "font-family", "text-anchor", "letter-spacing")
 # Weight and style move real glyph widths, but the budget already averages over them.
 TEXT_FIT_IGNORED = {"font-weight", "font-style"}
-PAINT_PROPERTIES = frozenset({"fill", "stroke", "stroke-width", "fill-opacity", "stroke-opacity", "opacity"})
+PAINT_PROPERTIES = frozenset({
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-dasharray",
+    "fill-opacity",
+    "stroke-opacity",
+    "opacity",
+})
+# Minimum dimensions and alpha heuristics distinguishing neighbouring nodes and ghost numerals.
+FREE_NODE_MIN_WIDTH = 40.0
+FREE_NODE_MIN_HEIGHT = 20.0
+FAINT_ALPHA = 0.15
+LINE_BAND_RATIO = 0.4
 # Bidi, vertical and preserved-space text lays out in ways the left-to-right budget can't place.
 TEXT_LAYOUT_PROPERTIES = ("direction", "unicode-bidi", "writing-mode", "white-space", "xml:space")
 # Half a narrow glyph. The budget is an average that runs wide of Geist (about 0.52em
@@ -771,21 +784,29 @@ def restyles_text_width(name: str) -> bool:
     )
 
 
-def zero_alpha(value: str) -> bool | None:
-    """True for an opacity or colour that paints nothing; None when it can't be read."""
+def paint_alpha(value: str) -> float | None:
+    """Alpha in [0, 1] for an opacity or colour, or None when it can't be read."""
     value = value.strip().casefold()
     if value in {"none", "transparent"}:
-        return True
+        return 0.0
     number = re.fullmatch(rf"({SVG_NUMBER})(%?)", value)
     if number:
-        return float(number.group(1)) <= 0
+        parsed = float(number.group(1))
+        return max(0.0, min(1.0, parsed / 100.0 if number.group(2) else parsed))
     if re.fullmatch(r"#[0-9a-f]{4}|#[0-9a-f]{8}", value):
-        return int(value[4] if len(value) == 5 else value[7:], 16) == 0
+        hex_alpha = value[4] * 2 if len(value) == 5 else value[7:]
+        return int(hex_alpha, 16) / 255.0
     function = re.fullmatch(r"(?:rgba?|hsla?)\((.*)\)", value)
     if function:
         parts = [part for part in re.split(r"[\s,/]+", function.group(1).strip()) if part]
-        return zero_alpha(parts[3]) if len(parts) == 4 else False
-    return False if value.startswith("#") or value.isalpha() else None
+        return paint_alpha(parts[3]) if len(parts) == 4 else 1.0
+    return 1.0 if value.startswith("#") or value.isalpha() else None
+
+
+def zero_alpha(value: str) -> bool | None:
+    """True for an opacity or colour that paints nothing; None when it can't be read."""
+    alpha = paint_alpha(value)
+    return None if alpha is None else alpha <= 0
 
 
 def text_advance(text: str, mono: bool) -> float:
@@ -859,22 +880,29 @@ class TextFitParser(HTMLParser):
         if tag == "rect" and self._text is None:
             fill: str | None = None
             stroked = False
+            dashed = False
+            fill_alpha: float | None = None
+            stroke_alpha: float | None = None
             if paint is not None:
                 fill = paint.get("fill", "black")
                 stroke = paint.get("stroke", "none")
                 stroked = stroke not in {"none", "transparent"} and paint.get("stroke-width") != "0"
-                faded = [
-                    zero_alpha(value) for value in (
-                        paint["opacity"], fill, paint.get("fill-opacity", "1"),
-                        stroke, paint.get("stroke-opacity", "1"),
-                    )
-                ]
-                if None in faded:
+                dashed = paint.get("stroke-dasharray", "none") not in {"", "none"}
+                op_alpha = paint_alpha(paint["opacity"])
+                raw_fill_alpha = paint_alpha(fill)
+                fop_alpha = paint_alpha(paint.get("fill-opacity", "1"))
+                raw_stroke_alpha = paint_alpha(stroke)
+                sop_alpha = paint_alpha(paint.get("stroke-opacity", "1"))
+                if None in (op_alpha, raw_fill_alpha, fop_alpha, raw_stroke_alpha, sop_alpha):
                     fill, stroked = None, False
                 else:
-                    if faded[0] or faded[1] or faded[2]:
+                    assert op_alpha is not None and raw_fill_alpha is not None and fop_alpha is not None
+                    assert raw_stroke_alpha is not None and sop_alpha is not None
+                    fill_alpha = op_alpha * raw_fill_alpha * fop_alpha
+                    stroke_alpha = op_alpha * raw_stroke_alpha * sop_alpha
+                    if fill_alpha <= 0.0:
                         fill = "none"
-                    stroked = stroked and not (faded[0] or faded[3] or faded[4])
+                    stroked = stroked and stroke_alpha > 0.0
                 if data.get("width", "").strip() == "100%":
                     papers = svg["papers"]
                     assert isinstance(papers, set)
@@ -885,14 +913,24 @@ class TextFitParser(HTMLParser):
                 rects = svg["rects"]
                 assert isinstance(rects, list)
                 rects.append(
-                    (x0 + offset[0], y0 + offset[1], x1 + offset[0], y1 + offset[1], fill, stroked)
+                    (
+                        x0 + offset[0],
+                        y0 + offset[1],
+                        x1 + offset[0],
+                        y1 + offset[1],
+                        fill,
+                        stroked,
+                        dashed,
+                        fill_alpha,
+                        stroke_alpha,
+                    )
                 )
         elif tag == "text" and self._text is None:
             x, y = svg_length(data, "x"), svg_length(data, "y")
             shifted = any(name in data for name in ("dx", "dy", "rotate", "textlength"))
             self._text = {"static": x is not None and y is not None and not shifted, "lines": []}
             if x is not None and y is not None:
-                self._start_line(x + offset[0], y + offset[1], style)
+                self._start_line(x + offset[0], y + offset[1], style, paint)
         elif tag == "tspan" and self._text is not None:
             if any(name in data for name in ("dx", "rotate", "textlength")):
                 self._text["static"] = False
@@ -907,7 +945,7 @@ class TextFitParser(HTMLParser):
                 y = svg_length(data, "y")
                 previous_y = lines[-1]["y"] if lines else 0.0
                 line_y = (y + offset[1]) if y is not None else previous_y + (dy or 0.0)
-                self._start_line(x + offset[0], line_y, style)
+                self._start_line(x + offset[0], line_y, style, paint)
             elif "y" in data or "dy" in data:
                 self._text["static"] = False
 
@@ -929,20 +967,39 @@ class TextFitParser(HTMLParser):
             matches_subject(tag, data, subject) for subject in self._paint_subjects
         ):
             own = inline_paint(data)
-            hidden = parent_paint.get("opacity") == "0" or zero_alpha(own.get("opacity", "1"))
-            paint = {**parent_paint, **own, "opacity": "0" if hidden else "1"}
-            if hidden is None:
+            parent_opacity = paint_alpha(parent_paint.get("opacity", "1"))
+            own_opacity = paint_alpha(own.get("opacity", "1"))
+            if parent_opacity is None or own_opacity is None:
                 paint = None
+            else:
+                effective_opacity = parent_opacity * own_opacity
+                paint = {**parent_paint, **own, "opacity": f"{effective_opacity:.12g}"}
         return style, paint
 
-    def _start_line(self, x: float, y: float, style: dict[str, str] | None) -> None:
+    def _start_line(
+        self,
+        x: float,
+        y: float,
+        style: dict[str, str] | None,
+        paint: dict[str, str] | None = None,
+    ) -> None:
         assert self._text is not None
         lines = self._text["lines"]
         assert isinstance(lines, list)
         rects = self.svgs[-1]["rects"]
         assert isinstance(rects, list)
         anchor = (style or {}).get("text-anchor", "start").strip().casefold()
-        lines.append({"x": x, "y": y, "anchor": anchor, "runs": [], "rects": len(rects)})
+        faint = paint is None
+        if paint is not None:
+            op_alpha = paint_alpha(paint.get("opacity", "1"))
+            fill_alpha = paint_alpha(paint.get("fill", "black"))
+            fop_alpha = paint_alpha(paint.get("fill-opacity", "1"))
+            if op_alpha is None or fop_alpha is None:
+                faint = True
+            else:
+                effective_alpha = op_alpha * fop_alpha * (1.0 if fill_alpha is None else fill_alpha)
+                faint = effective_alpha < FAINT_ALPHA
+        lines.append({"x": x, "y": y, "anchor": anchor, "faint": faint, "runs": [], "rects": len(rects)})
 
     def handle_data(self, data: str) -> None:
         if self._text is None or not self._frames:
@@ -975,14 +1032,70 @@ def rect_area(rect: tuple) -> float:
     return (rect[2] - rect[0]) * (rect[3] - rect[1])
 
 
+def is_node_rect(rect: tuple, papers: set[str | None]) -> bool:
+    """True when a rect draws a node card rather than paper, mask, or faint zone."""
+    rx0, ry0, rx1, ry1, rfill, rstroked, rdashed, fill_alpha, stroke_alpha = rect
+    width, height = rx1 - rx0, ry1 - ry0
+    if width < FREE_NODE_MIN_WIDTH or height < FREE_NODE_MIN_HEIGHT:
+        return False
+    if rfill in papers:
+        return False
+    if fill_alpha is not None and fill_alpha >= FAINT_ALPHA:
+        return True
+    return bool(
+        rstroked
+        and not rdashed
+        and stroke_alpha is not None
+        and stroke_alpha >= FAINT_ALPHA
+        and width >= 60.0
+        and height >= 40.0
+    )
+
+
+def check_free_text_collisions(
+    number: int,
+    free_labels: list[tuple[str, float, float, float, float, float]],
+    rects: list[tuple],
+    papers: set[str | None],
+    errors: list[str],
+) -> None:
+    """Flag unboxed labels extending into neighbouring nodes or sibling free labels."""
+    nodes = [rect for rect in rects if is_node_rect(rect, papers)]
+    for label, x, y, start, end, size in free_labels:
+        top, bottom = y - 0.85 * size, y + 0.2 * size
+        tolerance = TEXT_FIT_TOLERANCE_EM * size
+        for rx0, ry0, rx1, ry1, _fill, _stroked, _dashed, _fa, _sa in nodes:
+            if rx0 <= x <= rx1 and ry0 <= y <= ry1:
+                continue
+            overlap = min(end, rx1) - max(start, rx0)
+            if overlap > tolerance and min(bottom, ry1) > max(top, ry0):
+                errors.append(
+                    f"svg {number}: free-standing text {label!r} at ({x:g}, {y:g}) "
+                    f"is about {end - start:.0f}px wide and overlaps node rect "
+                    f"({rx0:g}, {ry0:g}, {rx1 - rx0:g}x{ry1 - ry0:g}) by {overlap:.0f}px; "
+                    "move, wrap, or shorten the label (budget: 0.60em sans, 0.62em mono per char)"
+                )
+    for index, (label_a, ax, ay, a_start, a_end, a_size) in enumerate(free_labels):
+        for label_b, bx, by, b_start, b_end, b_size in free_labels[index + 1 :]:
+            max_size = max(a_size, b_size)
+            overlap = min(a_end, b_end) - max(a_start, b_start)
+            if abs(ay - by) <= LINE_BAND_RATIO * max_size and overlap > TEXT_FIT_TOLERANCE_EM * max_size:
+                errors.append(
+                    f"svg {number}: free-standing text {label_a!r} at ({ax:g}, {ay:g}) "
+                    f"overlaps {label_b!r} at ({bx:g}, {by:g}) on the same line band by {overlap:.0f}px; "
+                    "separate, wrap, or shorten one of the labels "
+                    "(budget: 0.60em sans, 0.62em mono per char)"
+                )
+
+
 def check_text_fit(source: str, errors: list[str]) -> None:
-    """Flag text whose budgeted width runs past the rect it sits in.
+    """Flag boxed text overflowing its rect and free-standing text hitting nodes/labels.
 
     A line's box is the smallest rect painted before it that contains the line's
     anchor point; a rect whose opacity, fill and stroke draw nothing is no box.
-    Text with no such rect (a free label, a caption), text on a paper-coloured
-    mask, bidi, vertical or space-preserving text, and text whose size, spacing,
-    layout or position CSS can change are not checked.
+    Text with no visible rect behind its anchor is checked against neighbouring
+    node rects and sibling free-standing labels on the same line band. Text whose
+    size, spacing, layout or position CSS can change is not checked.
     """
     parser = TextFitParser(source)
     parser.feed(source)
@@ -994,6 +1107,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
     for number, svg in enumerate(checkable, 1):
         rects, lines, papers = svg["rects"], svg["lines"], svg["papers"]
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
+        free_labels: list[tuple[str, float, float, float, float, float]] = []
         for line in lines:
             runs = [(re.sub(r"\s+", " ", run), style) for run, style in line["runs"]]
             text = "".join(run for run, _style in runs)
@@ -1007,6 +1121,8 @@ def check_text_fit(source: str, errors: list[str]) -> None:
             width = sum(widths)
             size = max(font_size_px(style) or 0.0 for _run, style in runs)
             x, y = line["x"], line["y"]
+            anchor = line["anchor"]
+            start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
             behind = [
                 rect for rect in rects[: line["rects"]]
                 if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
@@ -1020,13 +1136,13 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                 if rect[5] or (rect[4] is not None and rect[4] not in papers)
             ]
             if not visible:
+                if not line.get("faint") and size > 0:
+                    free_labels.append((text.strip(), x, y, start, start + width, size))
                 continue
             box = min(visible, key=rect_area)
             if min(rect_area(rect) for rect in behind) < rect_area(box) or box[4] is None:
                 continue
             left, right = box[0], box[2]
-            anchor = line["anchor"]
-            start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
             overshoot = max(left - start, start + width - right)
             if overshoot > TEXT_FIT_TOLERANCE_EM * size:
                 past_left, past_right = left - start, start + width - right
@@ -1066,6 +1182,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                     f"widen the box to {needed:g}px{keep}{shorten} "
                     "(budget: 0.60em sans, 0.62em mono per char)"
                 )
+        check_free_text_collisions(number, free_labels, rects, papers, errors)
 
 
 def check_scripts(parser: DiagramParser, errors: list[str]) -> None:
