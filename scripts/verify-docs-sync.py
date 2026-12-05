@@ -605,6 +605,52 @@ def check_packaged_support_references(
         )
 
 
+# A *runnable* instruction, not a mention: prose that says "`scripts/verify-x.py`
+# checks this" describes where the check lives and is true in the repository.
+# Asking a reader to type the path is what breaks inside an installed skill.
+#
+# Two shapes ask the reader to type: an interpreter prefix, and an inline-code
+# path followed straight by a flag. Both are pasteable out of an installed
+# skill, where scripts/ does not exist. A bare mention with no flag is not.
+README_ONLY_SCRIPT = re.compile(
+    r"python3\s+(?P<path>(?:<repo-root>/)?scripts/(?:verify|test-verify|lint|build)-[\w.-]+\.py)"
+)
+BACKTICK_FLAG_SCRIPT = re.compile(
+    r"`(?P<path>(?:<repo-root>/)?scripts/(?:verify|test-verify|lint|build)-[\w.-]+\.py)\s+--[\w-]"
+)
+REPOSITORY_ONLY_SCRIPTS = (README_ONLY_SCRIPT, BACKTICK_FLAG_SCRIPT)
+# A citation is honest when the same line says the file lives in the repository
+# checkout, or when it is written as <repo-root>/scripts/... . Without either, a
+# reader inside an installed skill runs a path that is not there.
+REPOSITORY_QUALIFIER = re.compile(
+    r"repository checkout|repo-root|repository's `scripts/`|in the repository|maintainer-checkout",
+    re.IGNORECASE,
+)
+
+
+def check_repository_only_script_citations(
+    errors: list[str], markdown: str, skill_directory: Path, name: str
+) -> None:
+    """Require every runnable repo-only command to say it is repository-only."""
+    for line in markdown.splitlines():
+        targets = {
+            match.group("path")
+            for pattern in REPOSITORY_ONLY_SCRIPTS
+            for match in pattern.finditer(line)
+        }
+        for target in sorted(targets):
+            if target.startswith("<repo-root>/"):
+                continue  # already names the checkout
+            if (skill_directory / target).is_file():
+                continue  # it ships; a bare path is correct
+            if REPOSITORY_QUALIFIER.search(line):
+                continue
+            errors.append(
+                f"{name} runs repository-only script {target!r} without saying so; "
+                "write it as <repo-root>/scripts/... or name the repository checkout"
+            )
+
+
 def check_routing_surfaces(errors: list[str], root: Path) -> None:
     for relative, reference_link in ROUTING_SURFACES.items():
         reference = root / "skills/diagram-design" / reference_link
@@ -1837,6 +1883,13 @@ def main() -> int:
         SKILL.read_text(encoding="utf-8"),
         SKILL.parent,
     )
+    check_repository_only_script_citations(
+        errors, SKILL.read_text(encoding="utf-8"), SKILL.parent, "SKILL.md"
+    )
+    for reference in sorted((SKILL.parent / "references").glob("*.md")):
+        check_repository_only_script_citations(
+            errors, reference.read_text(encoding="utf-8"), SKILL.parent, reference.name
+        )
     check_type_counts(errors, ROOT)
     check_high_level_reference(errors, HIGH_LEVEL_REFERENCE.read_text(encoding="utf-8"))
     check_onboarding_trust_boundary(

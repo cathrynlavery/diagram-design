@@ -31,6 +31,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable, Iterator
 
+GOOGLE_FONTS_HOST_RE = re.compile(r"fonts\.googleapis\.com", re.IGNORECASE)
+# A font link only counts when it is a live `<link rel="stylesheet">` in the
+# document, not a comment or body prose. `HTML_TOKEN_RE` already consumes comments
+# and CDATA before tags, and quoted attribute values before the closing `>`, so
+# the tokens it yields are live markup.
+REL_TOKENS_RE = re.compile(r"\brel\s*=\s*(?:\"(?P<a>[^\"]*)\"|'(?P<b>[^']*)'|(?P<c>[^\s>]+))", re.IGNORECASE)
+HREF_ATTR_RE = re.compile(r"\bhref\s*=\s*(?:\"(?P<a>[^\"]*)\"|'(?P<b>[^']*)'|(?P<c>[^\s>]+))", re.IGNORECASE)
 GOOGLE_FONTS_IMPORT = (
     "@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1"
     "&amp;family=Geist:wght@400;500;600"
@@ -1096,13 +1103,55 @@ def leading_accessibility_end(svg: str, pos: int) -> int:
         pos = close.end()
 
 
-def merge_style_into_defs(svg: str, style_css: str, system_fonts: bool = False) -> str:
+def active_font_links(html: str) -> bool:
+    """True when the document has a live Google Fonts stylesheet `<link>`.
+
+    Searching the raw HTML is wrong in both directions: a commented-out link or
+    prose that names the host would turn webfonts on, and a `<link>` inside a
+    CDATA section is not markup. `HTML_TOKEN_RE` yields live tags only, and a
+    `rel` that does not include `stylesheet` (a `preconnect`, say) loads no CSS,
+    so the answer follows what the browser would actually request.
+    """
+    for token in HTML_TOKEN_RE.finditer(html):
+        if token.group(0).upper().startswith("<!--") or token.group(0).upper().startswith("<![CDATA["):
+            continue
+        if token.group("tag") is None or token.group("close"):
+            continue
+        if token.group("tag").casefold() != "link":
+            continue
+        attrs = token.group(0)
+        rel = REL_TOKENS_RE.search(attrs)
+        href = HREF_ATTR_RE.search(attrs)
+        if rel is None or href is None:
+            continue
+        tokens = (rel.group("a") or rel.group("b") or rel.group("c") or "").split()
+        if "stylesheet" not in {token.casefold() for token in tokens}:
+            continue
+        if GOOGLE_FONTS_HOST_RE.search(href.group("a") or href.group("b") or href.group("c") or ""):
+            return True
+    return False
+
+
+def wants_webfonts(html: str, system_fonts: bool) -> bool:
+    """True when the exported SVG should carry the webfont @import.
+
+    The source decides: a file that never linked Google Fonts draws in whatever
+    face its stack resolves to, and the export must not add a request it did not
+    make. `--system-fonts` overrides that either way.
+    """
+    if system_fonts:
+        return False
+    return active_font_links(html)
+
+
+def merge_style_into_defs(svg: str, style_css: str, webfonts: bool = False) -> str:
     """Ensure one <defs> and place a <style> with fonts + diagram CSS first.
 
-    With system_fonts the Google Fonts @import is left out, so the SVG makes no
-    network request and its font stacks fall through to installed faces.
+    With webfonts the Google Fonts @import leads the stylesheet; without it the
+    SVG makes no network request and its font stacks fall through to installed
+    faces.
     """
-    parts = [] if system_fonts else [GOOGLE_FONTS_IMPORT]
+    parts = [GOOGLE_FONTS_IMPORT] if webfonts else []
     if style_css.strip():
         parts.append(style_css.strip())
     if not parts:
@@ -1556,7 +1605,7 @@ def export_svg_document(html: str, source_path: Path, system_fonts: bool = False
     names = _keyframe_names(rules, root_id)
     diagram_css = _diagram_css_rules(rules, root_id, names, original_root_id, system_fonts)
     svg = namespace_inline_animations(svg, names)
-    svg = merge_style_into_defs(svg, diagram_css, system_fonts)
+    svg = merge_style_into_defs(svg, diagram_css, wants_webfonts(html, system_fonts))
     svg = namespace_defs_ids(svg, slug)
     svg = xml_safe_comments(svg)
     svg = normalize_rgba_presentation_attrs(svg)

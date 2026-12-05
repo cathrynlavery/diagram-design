@@ -65,11 +65,82 @@ REFERENCE_ATTRS = {
     "formaction",
 }
 VIEWBOX_TOLERANCE = 2.0
-# Width budget from references/style-guide.md: em per character by face; wide and
-# full-width characters cost 1em.
-SANS_ADVANCE = 0.60
-MONO_ADVANCE = 0.62
+# A non-finite length (1e400 parses to inf) has no sensible repair distance; the
+# message says this instead of printing an unbounded number.
+VIEWBOX_MESSAGE_CAP = 4096.0
+# Geist's real advance widths in 1/1000 em for U+0020..U+007E, read from the
+# Google Fonts woff2's `hmtx` table and instanced at wght=600 (the heaviest style
+# style-guide.md uses, so 400 and 500 are never under-measured). Three digits per
+# character, space first. A flat per-character budget cannot replace this: the
+# face runs from 0.195em (`'`) to 0.991em (`W`), so one constant either accuses
+# labels that draw inside their box or passes labels that overflow it.
+GEIST_ASCII_ADVANCES = (
+    "2362433765526568186771953063064245662254182255086834276426376436566155386446183063065485"
+    "4854858194470969572470861560072671929061767258690274876366475768966858469970999166061357"
+    "7375485375450560268580621580621591429620601269308628297892601603621621409553427597584839"
+    "628570567401284401523"
+)
+# Letters outside ASCII whose advance the NFD base letter does not already give
+# exactly: Latin-1/Ext-A accents that keep a different width, the Vietnamese
+# ă đ ơ ư group (its own glyphs, so NFD cannot reach them), Cyrillic, and the
+# punctuation the guides use. Same unit and source as above.
+GEIST_LETTER_ADVANCES = {
+    0x00A0: 236, 0x00A1: 243, 0x00A2: 580, 0x00A3: 635,
+    0x00A4: 630, 0x00A5: 613, 0x00A6: 284, 0x00A7: 587,
+    0x00A8: 404, 0x00A9: 824, 0x00AA: 422, 0x00AB: 607,
+    0x00AC: 508, 0x00AE: 644, 0x00AF: 367, 0x00B0: 420,
+    0x00B1: 546, 0x00B2: 364, 0x00B3: 357, 0x00B4: 268,
+    0x00B5: 597, 0x00B6: 640, 0x00B7: 225, 0x00B8: 325,
+    0x00B9: 268, 0x00BA: 437, 0x00BB: 616, 0x00BC: 770,
+    0x00BD: 830, 0x00BE: 827, 0x00BF: 581, 0x00C5: 713,
+    0x00C6: 1019, 0x00D0: 708, 0x00D7: 528, 0x00D8: 763,
+    0x00DE: 634, 0x00DF: 633, 0x00E6: 945, 0x00F0: 603,
+    0x00F7: 556, 0x00F8: 603, 0x00FE: 614, 0x0102: 709,
+    0x0103: 580, 0x0110: 708, 0x0111: 621, 0x0131: 269,
+    0x0152: 1109, 0x0153: 984, 0x01A0: 763, 0x01A1: 603,
+    0x01AF: 699, 0x01B0: 605, 0x02BC: 230, 0x02C6: 394,
+    0x02DA: 277, 0x02DC: 412, 0x0400: 615, 0x0401: 615,
+    0x0402: 830, 0x0403: 551, 0x0404: 736, 0x0405: 668,
+    0x0406: 290, 0x0407: 290, 0x0408: 617, 0x0409: 1128,
+    0x040A: 1103, 0x040B: 833, 0x040C: 669, 0x040D: 745,
+    0x040E: 665, 0x040F: 719, 0x0410: 709, 0x0411: 672,
+    0x0412: 695, 0x0413: 551, 0x0414: 808, 0x0415: 615,
+    0x0416: 974, 0x0417: 643, 0x0418: 748, 0x0419: 748,
+    0x041A: 669, 0x041B: 737, 0x041C: 902, 0x041D: 719,
+    0x041E: 763, 0x041F: 719, 0x0420: 664, 0x0421: 724,
+    0x0422: 603, 0x0423: 665, 0x0424: 884, 0x0425: 660,
+    0x0426: 773, 0x0427: 706, 0x0428: 980, 0x0429: 1033,
+    0x042A: 800, 0x042B: 900, 0x042C: 674, 0x042D: 736,
+    0x042E: 988, 0x042F: 681, 0x0430: 580, 0x0431: 597,
+    0x0432: 609,
+    0x0433: 468, 0x0434: 648, 0x0435: 591, 0x0436: 947,
+    0x0437: 545, 0x0438: 596, 0x0439: 596, 0x043A: 624,
+    0x043B: 634, 0x043C: 724, 0x043D: 602, 0x043E: 603,
+    0x043F: 602, 0x0440: 621, 0x0441: 580, 0x0442: 570,
+    0x0443: 570, 0x0444: 800, 0x0445: 628, 0x0446: 634,
+    0x0447: 620, 0x0448: 854, 0x0449: 886, 0x044A: 630,
+    0x044B: 772, 0x044C: 562, 0x044D: 590, 0x044E: 835,
+    0x044F: 607, 0x0450: 591, 0x0451: 591, 0x0452: 601,
+    0x0453: 468, 0x0454: 590, 0x0455: 553, 0x0456: 269,
+    0x0457: 269, 0x0458: 308, 0x0459: 928, 0x045A: 896,
+    0x045B: 601, 0x045C: 624, 0x045D: 596, 0x045E: 570,
+    0x045F: 602, 0x0490: 551, 0x0491: 468, 0x04B0: 613,
+    0x04B1: 590, 0x2013: 594, 0x2014: 910, 0x2018: 232,
+    0x2019: 232, 0x201A: 225, 0x201C: 431, 0x201D: 431,
+    0x201E: 423, 0x2022: 345, 0x2026: 654, 0x2032: 240,
+    0x2033: 401, 0x2039: 364, 0x203A: 364, 0x2044: 166,
+    0x20AC: 752, 0x2116: 1164, 0x2122: 904, 0x2191: 708,
+    0x2193: 708, 0x2212: 536,
+}
+# Geist Mono is monospaced: every glyph advances exactly 0.6em at every weight.
+MONO_ADVANCE = 0.60
 WIDE_ADVANCE = 1.0
+# ponytail: a script the tables do not carry (Greek, Arabic, Hebrew, Thai, Indic)
+# is billed at the p95 of the Latin faces the skill ships, so an unknown glyph errs
+# wide instead of hiding an overflow. Ceiling: a label in one of those scripts is
+# measured roughly, not exactly. Upgrade by adding its block to
+# GEIST_LETTER_ADVANCES from the same woff2 `hmtx` read.
+UNKNOWN_ADVANCE = 0.66
 TEXT_FIT_PROPERTIES = ("font-size", "font-family", "text-anchor", "letter-spacing")
 # Weight and style move real glyph widths, but the budget already averages over them.
 TEXT_FIT_IGNORED = {"font-weight", "font-style"}
@@ -440,12 +511,18 @@ class ViewBoxParser(HTMLParser):
         self._frames.append((tag, offset))
         if offset is None:
             return
+        # <text> ink is measured by TextFitParser, which resolves inherited style
+        # and per-line <tspan> positions. A second, simpler collector here drifted
+        # from it: it read only inline styles and joined sibling tspans into one run.
+        if tag == "text":
+            return
+        x, y = svg_length(data, "x"), svg_length(data, "y")
         label = " ".join(
             [f"<{tag}"]
             + [f'{name}="{data[name]}"' for name in GEOMETRY_ATTRS.get(tag, ()) if name in data]
         ) + ">"
-        for x, y in painted_points(tag, data):
-            self.svgs[-1].points.append((x + offset[0], y + offset[1], label))
+        for px, py in painted_points(tag, data):
+            self.svgs[-1].points.append((px + offset[0], py + offset[1], label))
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.casefold()
@@ -646,6 +723,16 @@ def check_document_completeness(source: str, errors: list[str]) -> None:
 
 
 def check_svgs(parser: DiagramParser, errors: list[str]) -> None:
+    # A duplicate id breaks every reference to it, and <use> is how a diagram
+    # reuses a shape: the second definition silently wins and the first marker
+    # or symbol draws with the wrong geometry. Naming IDs are checked below with
+    # their own message; this catches the rest once, per document.
+    duplicated = sorted(name for name, count in parser.ids.items() if count > 1)
+    for name in duplicated:
+        errors.append(
+            f"duplicate id {name!r} appears {parser.ids[name]} times;"
+            " make each id unique, since a reference resolves only to the last one"
+        )
     checkable = [
         svg
         for svg in parser.svgs
@@ -688,6 +775,10 @@ def check_viewbox(source: str, errors: list[str]) -> None:
     checkable = [
         svg for svg in parser.svgs if svg.attrs.get("aria-hidden", "").casefold() != "true"
     ]
+    # Text ink comes from TextFitParser, which resolves inherited style, stylesheet
+    # overrides and per-line <tspan> positions. Measuring it here from inline
+    # attributes alone read the wrong anchor and merged stacked lines.
+    lines_per_svg = text_lines(source)
     for number, svg in enumerate(checkable, 1):
         box = [float(value) for value in SVG_NUMBER_RE.findall(svg.attrs.get("viewbox", ""))]
         if len(box) != 4 or box[2] <= 0 or box[3] <= 0:
@@ -695,7 +786,22 @@ def check_viewbox(source: str, errors: list[str]) -> None:
         left, top, width, height = box
         numbers = (left, top, width, height)
         worst: dict[str, tuple[float, str]] = {}
-        for x, y, label in svg.points:
+        # A text line's ink edges, not just its anchor: a word that starts inside the
+        # viewBox and runs past its right edge is clipped just the same. The anchor
+        # is checked even when the width cannot be read, so a label whose size comes
+        # from a stylesheet still fails when it sits outside the canvas.
+        text_points: list[tuple[float, float, str]] = []
+        for line in lines_per_svg[number - 1] if number <= len(lines_per_svg) else []:
+            label = f"text {' '.join(''.join(str(r) for r, _s in line['runs']).split()[:6])[:40]!r}"
+            metrics = line_metrics(line)
+            if metrics is None:
+                text_points.append((line["x"], line["y"], label))
+                continue
+            _text, line_width, start, x, y, _anchor, _runs = metrics
+            text_points.append((x, y, label))
+            text_points.append((start, y, label))
+            text_points.append((start + line_width, y, label))
+        for x, y, label in svg.points + text_points:
             for side, overshoot in (
                 ("left", left - x),
                 ("top", top - y),
@@ -723,6 +829,10 @@ def check_viewbox(source: str, errors: list[str]) -> None:
 
 def grid_up(value: float) -> float:
     """Round a length up to the 4px layout grid (references/layout-budget.md)."""
+    if not math.isfinite(value):
+        # An infinitely wide or tall element has no fix to suggest; name a cap
+        # rather than crash the whole run on one malformed attribute.
+        return VIEWBOX_MESSAGE_CAP
     return float(math.ceil(value / 4) * 4)
 
 
@@ -789,14 +899,45 @@ def zero_alpha(value: str) -> bool | None:
 
 
 def text_advance(text: str, mono: bool) -> float:
-    """Text advance in em under the style-guide width budget."""
-    narrow = MONO_ADVANCE if mono else SANS_ADVANCE
+    """Text advance in em from Geist's own metrics, not a per-character average.
+
+    Geist Mono is monospaced, so every glyph costs 0.6em. Geist sans is not: its
+    advance is read per character, and an accented Latin letter costs whatever its
+    NFD base carries (Vietnamese `ê` keeps `e`'s 0.591em, `ắ` keeps `ă`'s 0.580em),
+    while Cyrillic `Ш` costs 0.980em. Letters that are glyphs of their own (`đ ơ ư`,
+    the Cyrillic and Latin-Extended blocks) come from the table directly; only a
+    letter that is in neither falls to UNKNOWN_ADVANCE.
+    """
+
     advance = 0.0
     for char in text:
-        if unicodedata.category(char) in {"Mn", "Me"}:
+        # Decide width before decomposing. NFD splits a Hangul syllable into its
+        # jamo, and only the leading consonant is East Asian Wide, so a decomposed
+        # `한` billed one wide plus two narrow pieces — 2.32em instead of 1em.
+        if unicodedata.east_asian_width(char) in {"W", "F"}:
+            advance += WIDE_ADVANCE
             continue
-        advance += WIDE_ADVANCE if unicodedata.east_asian_width(char) in {"W", "F"} else narrow
+        records = unicodedata.normalize("NFD", char) if not mono else char
+        for glyph in records:
+            if unicodedata.category(glyph) in {"Mn", "Me"}:
+                continue
+            if unicodedata.east_asian_width(glyph) in {"W", "F"}:
+                advance += WIDE_ADVANCE
+            elif mono:
+                advance += MONO_ADVANCE
+            else:
+                advance += sans_advance(glyph)
     return advance
+
+
+def sans_advance(char: str) -> float:
+    """Advance of one Geist sans glyph in em; 0 for a mark that draws nothing."""
+    code = ord(char)
+    if 0x20 <= code <= 0x7E:
+        return int(GEIST_ASCII_ADVANCES[(code - 0x20) * 3 : (code - 0x20) * 3 + 3]) / 1000
+    if code in GEIST_LETTER_ADVANCES:
+        return GEIST_LETTER_ADVANCES[code] / 1000
+    return UNKNOWN_ADVANCE
 
 
 def font_size_px(style: dict[str, str]) -> float | None:
@@ -975,6 +1116,42 @@ def rect_area(rect: tuple) -> float:
     return (rect[2] - rect[0]) * (rect[3] - rect[1])
 
 
+def line_metrics(line: dict) -> tuple[str, float, float, float, str, list[tuple[str, dict[str, str]]]] | None:
+    """A text line's measured width and ink edges, or None when it cannot be read.
+
+    One definition for both checks, so the fit check and the viewBox check cannot
+    disagree about how wide a line is or where it is anchored. A line is measured
+    as its own run of runs: joining sibling `<tspan>` elements that each carry
+    their own `x`/`dy` would stack two lines side by side and invent an overflow.
+    """
+    runs = [(re.sub(r"\s+", " ", run), style) for run, style in line["runs"]]
+    text = "".join(run for run, _style in runs)
+    if not text.strip():
+        return None
+    runs[0] = (runs[0][0].lstrip(), runs[0][1])
+    runs[-1] = (runs[-1][0].rstrip(), runs[-1][1])
+    widths = [text_run_width(run, style) for run, style in runs]
+    if any(width is None for width in widths):
+        return None
+    width = sum(widths)
+    x, y = line["x"], line["y"]
+    anchor = line["anchor"]
+    start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
+    return text, width, start, x, y, anchor, runs
+
+
+def text_lines(source: str) -> list[list[dict]]:
+    """Lines per checkable SVG, in document order, for the viewBox check."""
+    parser = TextFitParser(source)
+    parser.feed(source)
+    parser.close()
+    return [
+        svg["lines"] for svg in parser.svgs
+        if isinstance(svg["attrs"], dict)
+        and svg["attrs"].get("aria-hidden", "").casefold() != "true"
+    ]
+
+
 def check_text_fit(source: str, errors: list[str]) -> None:
     """Flag text whose budgeted width runs past the rect it sits in.
 
@@ -995,18 +1172,11 @@ def check_text_fit(source: str, errors: list[str]) -> None:
         rects, lines, papers = svg["rects"], svg["lines"], svg["papers"]
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
         for line in lines:
-            runs = [(re.sub(r"\s+", " ", run), style) for run, style in line["runs"]]
-            text = "".join(run for run, _style in runs)
-            if not text.strip():
+            metrics = line_metrics(line)
+            if metrics is None:
                 continue
-            runs[0] = (runs[0][0].lstrip(), runs[0][1])
-            runs[-1] = (runs[-1][0].rstrip(), runs[-1][1])
-            widths = [text_run_width(run, style) for run, style in runs]
-            if any(width is None for width in widths):
-                continue
-            width = sum(widths)
+            text, width, start, x, y, anchor, runs = metrics
             size = max(font_size_px(style) or 0.0 for _run, style in runs)
-            x, y = line["x"], line["y"]
             behind = [
                 rect for rect in rects[: line["rects"]]
                 if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
@@ -1025,8 +1195,6 @@ def check_text_fit(source: str, errors: list[str]) -> None:
             if min(rect_area(rect) for rect in behind) < rect_area(box) or box[4] is None:
                 continue
             left, right = box[0], box[2]
-            anchor = line["anchor"]
-            start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
             overshoot = max(left - start, start + width - right)
             if overshoot > TEXT_FIT_TOLERANCE_EM * size:
                 past_left, past_right = left - start, start + width - right
@@ -1064,7 +1232,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                     f"svg {number}: text {label!r} at ({x:g}, {y:g}) is about {width:.0f}px wide "
                     f"and overflows its {right - left:g}px box by {overshoot:.0f}px on {side}; "
                     f"widen the box to {needed:g}px{keep}{shorten} "
-                    "(budget: 0.60em sans, 0.62em mono per char)"
+                    "(widths from Geist's own metrics)"
                 )
 
 
