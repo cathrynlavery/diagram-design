@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Production deployments · Punch card</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    :root{--paper:#f5f5f5;--panel:#ececec;--ink:#2d3142;--muted:#4f5d75;--rule:rgba(45,49,66,.14);--accent:#bf4520;--sans:'Geist',system-ui,sans-serif;--serif:'Instrument Serif',serif;--mono:'Geist Mono',ui-monospace,monospace}
+    body{min-height:100vh;padding:48px 32px;background:var(--paper);color:var(--ink);font-family:var(--sans)}
+    .frame{max-width:1080px;margin:0 auto}.eyebrow{margin-bottom:8px;color:var(--muted);font:500 10px var(--mono);letter-spacing:.18em;text-transform:uppercase}h1{font:400 clamp(32px,4vw,48px)/1 var(--serif);letter-spacing:-.02em} .subtitle{max-width:620px;margin:12px 0 28px;color:var(--muted);font-size:16px;line-height:1.5}.chart{padding:20px;border:1px solid var(--rule);border-radius:8px;background:var(--panel);overflow-x:auto}svg{display:block;width:100%;min-width:760px}
+  </style>
+</head>
+<body>
+  <main class="frame">
+    <p class="eyebrow">Unit Grid · Punch card</p>
+    <h1>Production deployments by UTC window</h1>
+    <p class="subtitle">320 deployments across 7 days and 8 three-hour UTC windows. Circle area encodes deployment count; the coral mark highlights the Thursday afternoon peak.</p>
+    <div class="chart">
+      <svg viewBox="0 0 1000 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="punch-card-title punch-card-desc" data-unit-grid="true" data-unit-variant="punch-card" data-unit-rows="7" data-unit-columns="8" data-unit-max="24">
+        <title id="punch-card-title">Production deployments by day and UTC window, 320 total</title>
+        <desc id="punch-card-desc">A seven by eight punch card matrix showing 320 deployments across weekdays and three-hour UTC windows, peaking at 24 on Thursday 15 to 18 UTC.</desc>
+        <rect width="100%" height="100%" fill="#ececec"/>
+        <text x="40" y="42" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.16em">WEEKLY CADENCE · ILLUSTRATIVE DEPLOY LOG</text>
+        <text x="40" y="84" fill="#2d3142" font-size="32" font-weight="600" font-family="'Geist', sans-serif">24 peak</text>
+        <text x="40" y="106" fill="#4f5d75" font-size="11" font-family="'Geist', sans-serif">320 total · Thu 15–18 UTC</text>
+        <line x1="404" y1="110" x2="912" y2="110" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-row-label="0" x="388" y="114" fill="#2d3142" font-size="11" font-family="'Geist', sans-serif" text-anchor="end">Mon</text>
+        <line x1="404" y1="146" x2="912" y2="146" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-row-label="1" x="388" y="150" fill="#2d3142" font-size="11" font-family="'Geist', sans-serif" text-anchor="end">Tue</text>
+        <line x1="404" y1="182" x2="912" y2="182" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-row-label="2" x="388" y="186" fill="#2d3142" font-size="11" font-family="'Geist', sans-serif" text-anchor="end">Wed</text>
+        <line x1="404" y1="218" x2="912" y2="218" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-row-label="3" x="388" y="222" fill="#2d3142" font-size="11" font-family="'Geist', sans-serif" text-anchor="end">Thu</text>
+        <line x1="404" y1="254" x2="912" y2="254" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-row-label="4" x="388" y="258" fill="#2d3142" font-size="11" font-family="'Geist', sans-serif" text-anchor="end">Fri</text>
+        <line x1="404" y1="290" x2="912" y2="290" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-row-label="5" x="388" y="294" fill="#2d3142" font-size="11" font-family="'Geist', sans-serif" text-anchor="end">Sat</text>
+        <line x1="404" y1="326" x2="912" y2="326" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-row-label="6" x="388" y="330" fill="#2d3142" font-size="11" font-family="'Geist', sans-serif" text-anchor="end">Sun</text>
+        <line x1="420" y1="94" x2="420" y2="342" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-col-label="0" x="420" y="82" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace" text-anchor="middle">00–03</text>
+        <line x1="488" y1="94" x2="488" y2="342" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-col-label="1" x="488" y="82" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace" text-anchor="middle">03–06</text>
+        <line x1="556" y1="94" x2="556" y2="342" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-col-label="2" x="556" y="82" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace" text-anchor="middle">06–09</text>
+        <line x1="624" y1="94" x2="624" y2="342" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-col-label="3" x="624" y="82" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace" text-anchor="middle">09–12</text>
+        <line x1="692" y1="94" x2="692" y2="342" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-col-label="4" x="692" y="82" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace" text-anchor="middle">12–15</text>
+        <line x1="760" y1="94" x2="760" y2="342" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-col-label="5" x="760" y="82" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace" text-anchor="middle">15–18</text>
+        <line x1="828" y1="94" x2="828" y2="342" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-col-label="6" x="828" y="82" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace" text-anchor="middle">18–21</text>
+        <line x1="896" y1="94" x2="896" y2="342" stroke="rgba(45,49,66,0.09)" stroke-width="1"/>
+        <text data-unit-col-label="7" x="896" y="82" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace" text-anchor="middle">21–24</text>
+        <circle data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0" cx="420" cy="110" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="filled" data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="0" data-unit-col="2" data-unit-value="4" cx="556" cy="110" r="5.31" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="0" data-unit-col="3" data-unit-value="11" cx="624" cy="110" r="8.80" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="0" data-unit-col="4" data-unit-value="14" cx="692" cy="110" r="9.93" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="0" data-unit-col="5" data-unit-value="12" cx="760" cy="110" r="9.19" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="0" data-unit-col="6" data-unit-value="5" cx="828" cy="110" r="5.93" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="0" data-unit-col="7" data-unit-value="1" cx="896" cy="110" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="1" data-unit-col="0" data-unit-value="1" cx="420" cy="146" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="empty" data-unit-row="1" data-unit-col="1" data-unit-value="0" cx="488" cy="146" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="filled" data-unit-row="1" data-unit-col="2" data-unit-value="5" cx="556" cy="146" r="5.93" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="1" data-unit-col="3" data-unit-value="14" cx="624" cy="146" r="9.93" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="1" data-unit-col="5" data-unit-value="16" cx="760" cy="146" r="10.61" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="1" data-unit-col="6" data-unit-value="6" cx="828" cy="146" r="6.50" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="1" data-unit-col="7" data-unit-value="2" cx="896" cy="146" r="3.75" fill="#2d3142"/>
+        <circle data-unit-cell="empty" data-unit-row="2" data-unit-col="0" data-unit-value="0" cx="420" cy="182" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="filled" data-unit-row="2" data-unit-col="1" data-unit-value="2" cx="488" cy="182" r="3.75" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="2" data-unit-col="2" data-unit-value="6" cx="556" cy="182" r="6.50" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="2" data-unit-col="3" data-unit-value="15" cx="624" cy="182" r="10.28" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="2" data-unit-col="4" data-unit-value="19" cx="692" cy="182" r="11.57" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="2" data-unit-col="5" data-unit-value="17" cx="760" cy="182" r="10.94" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="2" data-unit-col="6" data-unit-value="7" cx="828" cy="182" r="7.02" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="2" data-unit-col="7" data-unit-value="2" cx="896" cy="182" r="3.75" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="3" data-unit-col="0" data-unit-value="1" cx="420" cy="218" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="3" data-unit-col="1" data-unit-value="1" cx="488" cy="218" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="3" data-unit-col="2" data-unit-value="6" cx="556" cy="218" r="6.50" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="3" data-unit-col="3" data-unit-value="16" cx="624" cy="218" r="10.61" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="3" data-unit-col="4" data-unit-value="21" cx="692" cy="218" r="12.16" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="3" data-unit-col="5" data-unit-value="24" cx="760" cy="218" r="13.00" fill="#bf4520"/>
+        <circle data-unit-cell="filled" data-unit-row="3" data-unit-col="6" data-unit-value="8" cx="828" cy="218" r="7.51" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="3" data-unit-col="7" data-unit-value="3" cx="896" cy="218" r="4.60" fill="#2d3142"/>
+        <circle data-unit-cell="empty" data-unit-row="4" data-unit-col="0" data-unit-value="0" cx="420" cy="254" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="filled" data-unit-row="4" data-unit-col="1" data-unit-value="1" cx="488" cy="254" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="4" data-unit-col="2" data-unit-value="4" cx="556" cy="254" r="5.31" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="4" data-unit-col="3" data-unit-value="12" cx="624" cy="254" r="9.19" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="4" data-unit-col="4" data-unit-value="14" cx="692" cy="254" r="9.93" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="4" data-unit-col="5" data-unit-value="9" cx="760" cy="254" r="7.96" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="4" data-unit-col="6" data-unit-value="3" cx="828" cy="254" r="4.60" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="4" data-unit-col="7" data-unit-value="1" cx="896" cy="254" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="empty" data-unit-row="5" data-unit-col="0" data-unit-value="0" cx="420" cy="290" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="empty" data-unit-row="5" data-unit-col="1" data-unit-value="0" cx="488" cy="290" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="filled" data-unit-row="5" data-unit-col="2" data-unit-value="1" cx="556" cy="290" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="5" data-unit-col="3" data-unit-value="2" cx="624" cy="290" r="3.75" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="5" data-unit-col="4" data-unit-value="3" cx="692" cy="290" r="4.60" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="5" data-unit-col="5" data-unit-value="2" cx="760" cy="290" r="3.75" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="5" data-unit-col="6" data-unit-value="1" cx="828" cy="290" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="empty" data-unit-row="5" data-unit-col="7" data-unit-value="0" cx="896" cy="290" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="empty" data-unit-row="6" data-unit-col="0" data-unit-value="0" cx="420" cy="326" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="empty" data-unit-row="6" data-unit-col="1" data-unit-value="0" cx="488" cy="326" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="empty" data-unit-row="6" data-unit-col="2" data-unit-value="0" cx="556" cy="326" r="1.5" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-unit-cell="filled" data-unit-row="6" data-unit-col="3" data-unit-value="2" cx="624" cy="326" r="3.75" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="6" data-unit-col="4" data-unit-value="2" cx="692" cy="326" r="3.75" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="6" data-unit-col="5" data-unit-value="3" cx="760" cy="326" r="4.60" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="6" data-unit-col="6" data-unit-value="1" cx="828" cy="326" r="2.65" fill="#2d3142"/>
+        <circle data-unit-cell="filled" data-unit-row="6" data-unit-col="7" data-unit-value="1" cx="896" cy="326" r="2.65" fill="#2d3142"/>
+        <line x1="40" y1="364" x2="960" y2="364" stroke="rgba(45,49,66,.14)" stroke-width="1"/>
+        <circle data-unit-legend-value="4" cx="48" cy="388" r="5.31" fill="#2d3142"/>
+        <text x="61.3" y="392" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">4</text>
+        <circle data-unit-legend-value="12" cx="92" cy="388" r="9.19" fill="#2d3142"/>
+        <text x="109.2" y="392" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">12</text>
+        <circle data-unit-legend-value="24" cx="144" cy="388" r="13.00" fill="#2d3142"/>
+        <text x="165.0" y="392" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">24</text>
+        <circle cx="214" cy="388" r="5" fill="#bf4520"/>
+        <text x="226" y="392" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Peak window (Thu 15–18 UTC)</text>
+        <text x="960" y="392" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end">CIRCLE AREA = DEPLOYMENTS · ILLUSTRATIVE</text>
+      </svg>
+    </div>
+  </main>
+</body>
+</html>
