@@ -89,8 +89,12 @@ def main() -> int:
         detail, '<div data-detail="gateway"><dt>Gateway</dt><dd>Routes orders.</dd></div>'))
     check_source_pass("description list closing implied dt", explore.replace(
         detail, '<div data-detail="gateway"><dl><dt>Gateway</dl>Routes orders.</div>'))
+    check_source_pass("description with alternating implied ends", explore.replace(
+        detail, '<div data-detail="gateway"><dt>A<dd>one<dt>B<dd>two</dd></div>'))
     mutations.append(("empty description with implied dt end", explore.replace(
         detail, '<div data-detail="gateway"><dt>Gateway<dd> </dd></div>'), "readable description"))
+    mutations.append(("nested list inside implied dt", explore.replace(
+        detail, '<div data-detail="gateway"><dt>A<dl><dd>Inner</dd></dl></div>'), "readable description"))
     for label, source, needle in mutations:
         check_fail(label, source, needle)
         with tempfile.TemporaryDirectory() as scratch:
