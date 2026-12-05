@@ -7,8 +7,9 @@ Every label and directive value is untrusted data. Click targets and styling are
 counted and discarded; retained labels are emitted only as inert text.
 
 Supported grammars are flowchart/graph, sequenceDiagram, stateDiagram-v2 (or
-its older stateDiagram header), erDiagram, and quadrantChart. Inputs may be
-.mmd, .mermaid, or Markdown files containing fenced ``mermaid`` blocks.
+its older stateDiagram header), erDiagram, quadrantChart, and gitGraph.
+Inputs may be .mmd, .mermaid, or Markdown files containing fenced ``mermaid``
+blocks.
 
 Usage:
     python3 mermaid_extract.py <file> [--diagram N|all] [--json]
@@ -37,6 +38,20 @@ MAX_EDGES = 5000
 # the lower recommended count below; extras are kept and noted, not truncated.
 MAX_POINTS = 2000
 RECOMMENDED_QUADRANT_POINTS = 12
+# Git graph budgets from type-git-graph.md. Lane and commit counts outside the
+# type's range are kept and noted; the hard stops match the flowchart node
+# bound so a pasted blob cannot grow without limit.
+RECOMMENDED_GIT_LANES = 5
+RECOMMENDED_GIT_LANES_MIN = 2
+RECOMMENDED_GIT_COMMITS_MAX = 16
+RECOMMENDED_GIT_COMMITS_MIN = 4
+MAX_GIT_LANES = 2000
+MAX_GIT_COMMITS = 2000
+# Objects the gitGraph config walk enters while looking for mainBranchName.
+# Real %%{init}%% and frontmatter values are a few objects deep. The walk
+# recurses once per object; the cap keeps a pasted brace tower on the
+# recursion budget and exits 2 with a named limit.
+MAX_GIT_CONFIG_DEPTH = 32
 # One logical flowchart statement, whether it spans lines or shares a line
 # with others. Real statements are a few hundred characters at most; the cap
 # keeps per-statement parsing work bounded.
@@ -46,12 +61,11 @@ MAX_STATEMENT_CHARS = 4096
 # error the same on Pythons with and without an int-from-string digit limit.
 MAX_AUTONUMBER_DIGITS = 15
 SUPPORTED_KINDS = (
-    "flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, quadrantChart"
+    "flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, quadrantChart, gitGraph"
 )
 UNSUPPORTED_KINDS = {
     "pie",
     "mindmap",
-    "gitgraph",
     "timeline",
     "c4context",
     "sankey",
@@ -212,6 +226,9 @@ class Diagram:
         default_factory=lambda: {"1": "", "2": "", "3": "", "4": ""}
     )
     points: list[dict[str, Any]] = field(default_factory=list)
+    # gitGraph IR. Empty on the other grammars; JSON omits these keys then.
+    lanes: list[dict[str, Any]] = field(default_factory=list)
+    commits: list[dict[str, Any]] = field(default_factory=list)
     discarded: dict[str, int] = field(
         default_factory=lambda: {"style_directives": 0, "click_handlers": 0, "config_directives": 0}
     )
@@ -458,6 +475,36 @@ FLOWCHART_HEADER = re.compile(
     re.I,
 )
 ARROW_DIRECTIONS = {"<": "RL", ">": "LR", "^": "BT", "v": "TB"}
+# `gitGraph`, `gitGraph:`, and `gitGraph LR:` / `TB:` / `BT:`. A statement may
+# follow the header on the same line. Anything else after the keyword is not
+# this grammar (`gitGraph TD:` is not a direction Mermaid accepts).
+_GIT_HEADER = re.compile(
+    r"""
+    ^\s*gitGraph(?![\w-])
+    (?:
+        \s+(?P<dir>LR|TB|BT)\s*:
+        | \s*:
+    )?
+    \s*
+    (?P<tail>.*)$
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+_GIT_STATEMENT_START = re.compile(
+    r"(?i)(?:cherry-pick|checkout|commit|branch|merge|switch|accTitle|accDescr|title)\b"
+)
+
+
+def _split_git_header(text: str) -> tuple[str, str, int] | None:
+    """Return ``(direction, tail, header_end)`` or None when the line is not a gitGraph header."""
+    match = _GIT_HEADER.match(text)
+    if match is None:
+        return None
+    direction = (match.group("dir") or "LR").upper()
+    tail = match.group("tail").strip()
+    if tail and _GIT_STATEMENT_START.match(tail) is None:
+        return None
+    return direction, tail, match.start("tail")
 
 
 def _kind_and_direction(
@@ -480,6 +527,11 @@ def _kind_and_direction(
             return "erDiagram", "TD", position
         if re.match(r"^quadrantChart\b", text, re.I):
             return "quadrant", "TD", position
+        if re.match(r"^gitGraph(?![\w-])", text, re.I):
+            parsed = _split_git_header(text)
+            if parsed is None:
+                _fail(f"malformed gitGraph header at line {line_number}")
+            return "gitGraph", parsed[0], position
         token = text.split(maxsplit=1)[0]
         if token.casefold() in UNSUPPORTED_KINDS:
             _fail(
@@ -1610,6 +1662,923 @@ def _parse_quadrant(
         diagram.notes.append(f"{styling} discarded styling")
 
 
+def _git_text(value: str) -> str:
+    """Keep gitGraph text as inert data: entities decoded, tags intact."""
+    text = _mermaid_entity_references(value)
+    text = html.unescape(text)
+    return text.strip()
+
+
+def _unescape_git_string(value: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        return {"n": "\n", "t": "\t", "r": "\r", '"': '"', "'": "'", "\\": "\\"}.get(
+            match.group(1), match.group(1)
+        )
+
+    return re.sub(r"\\(.)", replace, value)
+
+
+def _mask_git_quotes(text: str) -> str:
+    """Blank quoted spans so option keys are read only outside quotes.
+
+    Double-quoted spans go through ``_mask_double_quotes``. A single-quoted
+    span, which may itself contain double quotes, follows the same escape rule.
+    """
+    if "'" not in text:
+        return _mask_double_quotes(text)
+    output = list(text)
+    quote: str | None = None
+    escaped = False
+    for index, character in enumerate(text):
+        if quote is None:
+            if character in "\"'":
+                quote = character
+                output[index] = " "
+            continue
+        output[index] = " "
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == quote:
+            quote = None
+    return "".join(output)
+
+
+def _read_git_string(text: str, index: int, line_number: int) -> tuple[str, int]:
+    quote = text[index]
+    if quote not in "\"'":
+        _fail(f"malformed gitGraph statement at line {line_number}")
+    index += 1
+    chars: list[str] = []
+    escaped = False
+    while index < len(text):
+        character = text[index]
+        if escaped:
+            chars.append(
+                {"n": "\n", "t": "\t", "r": "\r", '"': '"', "'": "'", "\\": "\\"}.get(
+                    character, character
+                )
+            )
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == quote:
+            return "".join(chars), index + 1
+        else:
+            chars.append(character)
+        index += 1
+    _fail(f"unterminated string at line {line_number}")
+
+
+_GIT_OPTION_KEY = re.compile(r"(?i)\b(id|msg|tag|type|parent|order)\s*:\s*")
+_GIT_NAME = re.compile(r"\w(?:[-./\w]*[-\w])?")
+_COMMIT_OPTION_KEYS = frozenset({"id", "msg", "tag", "type"})
+_MERGE_OPTION_KEYS = frozenset({"id", "tag", "type"})
+_BRANCH_OPTION_KEYS = frozenset({"order"})
+_CHERRY_OPTION_KEYS = frozenset({"id", "tag", "parent"})
+_GIT_KEYWORDS = (
+    "cherry-pick",
+    "checkout",
+    "accdescr",
+    "acctitle",
+    "commit",
+    "branch",
+    "switch",
+    "merge",
+    "title",
+)
+_GIT_TYPES = {"NORMAL", "REVERSE", "HIGHLIGHT"}
+_GIT_ACC_BLOCK = re.compile(r"(?i)^\s*accDescr\b\s*\{[^}]*$")
+_GIT_SKIP_LINE = re.compile(r"(?i)^\s*(?:accTitle|accDescr|title)\b")
+_GIT_CONFIG_FIELDS = frozenset({"mainbranchname", "mainbranchorder"})
+
+
+def _git_keyword_at(text: str, index: int) -> str | None:
+    folded = text.casefold()
+    for keyword in _GIT_KEYWORDS:
+        if not folded.startswith(keyword, index):
+            continue
+        end = index + len(keyword)
+        if end < len(text) and (text[end].isalnum() or text[end] == "_"):
+            continue
+        return keyword
+    return None
+
+
+def _git_options(
+    text: str, line_number: int, allowed: frozenset[str]
+) -> tuple[dict[str, Any], str]:
+    """Parse ``key: "value"`` options from ``text``.
+
+    ``_mask_double_quotes`` (via ``_mask_git_quotes``) hides quoted spans, so a
+    message such as ``msg: "id: x"`` cannot open another option. Repeated
+    ``tag`` values accumulate; every other key keeps its last value. Parsing
+    stops at the first token that is not an allowed option and returns that
+    tail for the next statement on the line.
+    """
+    mask = _mask_git_quotes(text)
+    options: dict[str, Any] = {}
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] in " \t":
+            index += 1
+            continue
+        if text[index] in "\"'" and mask[index] == " ":
+            if "msg" not in allowed:
+                break
+            raw, index = _read_git_string(text, index, line_number)
+            options["msg"] = _git_text(raw)
+            continue
+        match = _GIT_OPTION_KEY.match(text, index)
+        if match is None or mask[index] == " ":
+            break
+        key = match.group(1).casefold()
+        if key not in allowed:
+            break
+        index = match.end()
+        if key == "type":
+            type_match = re.match(r"(?i)(NORMAL|REVERSE|HIGHLIGHT)\b", text[index:])
+            if type_match is None:
+                _fail(f"malformed gitGraph statement at line {line_number}")
+            options["type"] = type_match.group(1).upper()
+            index += type_match.end()
+            continue
+        if key == "order":
+            order_match = re.match(r"-?\d+", text[index:])
+            if order_match is None:
+                _fail(f"malformed gitGraph statement at line {line_number}")
+            options["order"] = int(order_match.group(0))
+            index += order_match.end()
+            continue
+        if index >= length or text[index] not in "\"'":
+            _fail(f"malformed gitGraph statement at line {line_number}")
+        raw, index = _read_git_string(text, index, line_number)
+        value = _git_text(raw)
+        if key == "tag":
+            options.setdefault("tags", []).append(value)
+        else:
+            options[key] = value
+    return options, text[index:]
+
+
+def _read_git_name(text: str, line_number: int) -> tuple[str, str]:
+    body = text.lstrip()
+    if not body:
+        _fail(f"malformed gitGraph statement at line {line_number}")
+    if body[0] in "\"'":
+        raw, end = _read_git_string(body, 0, line_number)
+        name = _git_text(raw)
+    else:
+        match = _GIT_NAME.match(body)
+        if match is None:
+            _fail(f"malformed gitGraph statement at line {line_number}")
+        name = _git_text(match.group(0))
+        end = match.end()
+    if not name:
+        _fail(f"malformed gitGraph statement at line {line_number}")
+    return name, body[end:]
+
+
+@dataclass
+class _GitStatement:
+    kind: str
+    line: int
+    name: str = ""
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+def _parse_git_statements(text: str, line_number: int) -> tuple[list[_GitStatement], bool]:
+    """Parse one physical line of git statements.
+
+    The bool is true when an ``accDescr {`` block opens here and its ``}`` is
+    not on this line. A same-line ``}`` is prose; statements after it still count.
+    ``title``, ``accTitle``, and ``accDescr:`` consume the rest of the line.
+    """
+    statements: list[_GitStatement] = []
+    rest = text.strip()
+    while rest:
+        keyword = _git_keyword_at(rest, 0)
+        if keyword is None:
+            _fail(f"malformed gitGraph statement at line {line_number}")
+        rest = rest[len(keyword) :]
+        if keyword in {"title", "acctitle"}:
+            break
+        if keyword == "accdescr":
+            body = rest.lstrip()
+            if not body.startswith("{"):
+                break
+            close = body.find("}")
+            if close == -1:
+                return statements, True
+            rest = body[close + 1 :].strip()
+            continue
+        if keyword == "commit":
+            options, rest = _git_options(rest, line_number, _COMMIT_OPTION_KEYS)
+            statements.append(_GitStatement("commit", line_number, options=options))
+        elif keyword == "branch":
+            name, rest = _read_git_name(rest, line_number)
+            options, rest = _git_options(rest, line_number, _BRANCH_OPTION_KEYS)
+            statements.append(_GitStatement("branch", line_number, name=name, options=options))
+        elif keyword == "merge":
+            name, rest = _read_git_name(rest, line_number)
+            options, rest = _git_options(rest, line_number, _MERGE_OPTION_KEYS)
+            statements.append(_GitStatement("merge", line_number, name=name, options=options))
+        elif keyword in {"checkout", "switch"}:
+            name, rest = _read_git_name(rest, line_number)
+            statements.append(_GitStatement("checkout", line_number, name=name))
+        else:
+            options, rest = _git_options(rest, line_number, _CHERRY_OPTION_KEYS)
+            statements.append(_GitStatement("cherry-pick", line_number, options=options))
+        rest = rest.strip()
+    return statements, False
+
+
+def _git_preamble(text: str) -> str:
+    """Return the source that precedes the gitGraph header.
+
+    A ``gitGraph:`` key inside leading frontmatter is config, not the header,
+    so the scan starts after that block.
+    """
+    lines = text.splitlines()
+    end = _frontmatter_end(lines)
+    kept: list[str] = []
+    for index, line in enumerate(lines):
+        if index > end and re.match(r"^\s*gitGraph(?![\w-])", line, re.I):
+            break
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def _skip_git_ws(text: str, index: int, end: int) -> int:
+    while index < end and text[index] in " \t\r\n":
+        index += 1
+    return index
+
+
+def _skip_git_quoted(text: str, index: int, end: int) -> int:
+    """Return the index just after a quoted span that starts at ``index``."""
+    quote = text[index]
+    index += 1
+    escaped = False
+    while index < end:
+        character = text[index]
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == quote:
+            return index + 1
+        index += 1
+    return end
+
+
+def _skip_git_balanced(text: str, index: int, end: int, open_ch: str, close_ch: str) -> int:
+    """Skip one bracketed value. Quoted text cannot close it."""
+    index += 1
+    depth = 1
+    while index < end and depth:
+        character = text[index]
+        if character in "\"'":
+            index = _skip_git_quoted(text, index, end)
+            continue
+        if character == open_ch:
+            depth += 1
+        elif character == close_ch:
+            depth -= 1
+        index += 1
+    return index
+
+
+def _skip_git_bare(text: str, index: int, end: int) -> int:
+    while index < end and text[index] not in " \t\r\n,{}[]#":
+        index += 1
+    return index
+
+
+def _skip_git_value(text: str, index: int, end: int) -> int:
+    """Skip one JSON/flow value without reading keys inside it.
+
+    A comma or closer stays put so the caller can finish the object.
+    """
+    index = _skip_git_ws(text, index, end)
+    if index >= end or text[index] in ",}]":
+        return index
+    character = text[index]
+    if character in "\"'":
+        return _skip_git_quoted(text, index, end)
+    if character == "{":
+        return _skip_git_balanced(text, index, end, "{", "}")
+    if character == "[":
+        return _skip_git_balanced(text, index, end, "[", "]")
+    return _skip_git_bare(text, index, end)
+
+
+def _read_git_scalar(text: str, index: int, end: int) -> tuple[str, int]:
+    if index < end and text[index] in "\"'":
+        close = _skip_git_quoted(text, index, end)
+        if close > index + 1 and text[close - 1] == text[index]:
+            return text[index + 1 : close - 1], close
+        return text[index + 1 : close], close
+    match = re.match(r"[^\s,}#\]]+", text[index:end])
+    if match is None:
+        return "", index
+    return match.group(0), index + match.end()
+
+
+def _record_git_setting(
+    text: str, index: int, end: int, folded: str, events: list[tuple[int, str, str]]
+) -> int:
+    """Record one direct ``mainBranchName`` or ``mainBranchOrder`` scalar."""
+    index = _skip_git_ws(text, index, end)
+    if index >= end:
+        return index
+    if folded == "mainbranchname":
+        start = index
+        raw, index = _read_git_scalar(text, index, end)
+        cleaned = _git_text(_unescape_git_string(raw))
+        if cleaned:
+            events.append((start, "name", cleaned))
+        return index
+    match = re.match(r"-?\d+", text[index:end])
+    if match is None:
+        return _skip_git_value(text, index, end)
+    events.append((index, "order", match.group(0)))
+    return index + match.end()
+
+
+def _dispatch_git_key(
+    text: str,
+    index: int,
+    end: int,
+    key: str,
+    capture: bool,
+    events: list[tuple[int, str, str]],
+    depth: int,
+) -> int:
+    """Handle one key. ``capture`` reads only the gitGraph object's own fields.
+
+    ``depth`` is how many objects are already open. A nested object past
+    ``MAX_GIT_CONFIG_DEPTH`` is refused before another call is made.
+    """
+    index = _skip_git_ws(text, index, end)
+    folded = key.casefold()
+    if capture and folded in _GIT_CONFIG_FIELDS:
+        return _record_git_setting(text, index, end, folded, events)
+    if not capture and index < end and text[index] == "{":
+        if depth + 1 >= MAX_GIT_CONFIG_DEPTH:
+            _fail(f"gitGraph config nesting exceeds {MAX_GIT_CONFIG_DEPTH}")
+        return _read_git_flow_object(
+            text, index, end, folded == "gitgraph", events, depth + 1
+        )
+    return _skip_git_value(text, index, end)
+
+
+def _read_git_flow_object(
+    text: str,
+    index: int,
+    end: int,
+    capture: bool,
+    events: list[tuple[int, str, str]],
+    depth: int = 0,
+) -> int:
+    """Walk a ``{...}`` value starting at ``index``.
+
+    With ``capture``, only direct ``mainBranchName`` / ``mainBranchOrder``
+    scalars are kept; nested values and strings stay opaque. Otherwise every
+    nested object is walked so a ``gitGraph`` key can be found, still without
+    reading inside strings. ``depth`` counts objects already open.
+    """
+    index += 1
+    while index < end:
+        before = index
+        index = _skip_git_ws(text, index, end)
+        if index >= end:
+            return index
+        character = text[index]
+        if character == "}":
+            return index + 1
+        if character == ",":
+            index += 1
+        elif character in "\"'":
+            close = _skip_git_quoted(text, index, end)
+            if close > index + 1 and text[close - 1] == character:
+                peeked = _skip_git_ws(text, close, end)
+                if peeked < end and text[peeked] == ":":
+                    key = _unescape_git_string(text[index + 1 : close - 1])
+                    index = _dispatch_git_key(text, peeked + 1, end, key, capture, events, depth)
+                else:
+                    index = close
+            else:
+                index = close if close > index else index + 1
+        elif character.isalpha() or character == "_":
+            cursor = index + 1
+            while cursor < end and (text[cursor].isalnum() or text[cursor] in "_-"):
+                cursor += 1
+            peeked = _skip_git_ws(text, cursor, end)
+            if peeked < end and text[peeked] == ":":
+                index = _dispatch_git_key(
+                    text, peeked + 1, end, text[index:cursor], capture, events, depth
+                )
+            else:
+                index = cursor
+        else:
+            index += 1
+        if index <= before:
+            index = min(end, before + 1)
+    return index
+
+
+def _scan_git_flow(text: str, index: int, end: int, events: list[tuple[int, str, str]]) -> None:
+    while index < end:
+        before = index
+        index = _skip_git_ws(text, index, end)
+        if index >= end:
+            return
+        character = text[index]
+        if character in "\"'":
+            index = _skip_git_quoted(text, index, end)
+        elif character == "{":
+            index = _read_git_flow_object(text, index, end, False, events)
+        elif character == "[":
+            index = _skip_git_balanced(text, index, end, "[", "]")
+        else:
+            index += 1
+        if index <= before:
+            index = min(end, before + 1)
+
+
+def _git_flow_config_events(block: str) -> list[tuple[int, str, str]]:
+    events: list[tuple[int, str, str]] = []
+    _scan_git_flow(block, 0, len(block), events)
+    return events
+
+
+def _git_yaml_noise(line: str) -> bool:
+    stripped = line.strip()
+    return not stripped or stripped == "---" or stripped.startswith("#")
+
+
+def _git_yaml_indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _git_yaml_key_value(line: str) -> tuple[str, str] | None:
+    body = line.strip()
+    if not body or body.startswith(("#", "---", "{", "[")):
+        return None
+    if body[0] in "\"'":
+        close = _skip_git_quoted(body, 0, len(body))
+        if close <= 1 or body[close - 1] != body[0]:
+            return None
+        rest = body[close:].lstrip()
+        if not rest.startswith(":"):
+            return None
+        return _unescape_git_string(body[1 : close - 1]), rest[1:]
+    match = re.match(r"([A-Za-z_][\w-]*)[ \t]*:(.*)$", body)
+    if match is None:
+        return None
+    return match.group(1), match.group(2)
+
+
+def _git_yaml_blank_value(value: str) -> bool:
+    stripped = value.strip()
+    return not stripped or stripped.startswith("#")
+
+
+def _git_yaml_block_scalar(value: str) -> bool:
+    stripped = value.strip()
+    if not stripped or stripped.startswith("#"):
+        return False
+    return stripped.split(None, 1)[0][:1] in ">|"
+
+
+def _git_yaml_skip_indent(lines: list[str], index: int, parent: int) -> int:
+    while index < len(lines):
+        if not lines[index].strip():
+            index += 1
+            continue
+        if _git_yaml_indent(lines[index]) <= parent:
+            return index
+        index += 1
+    return index
+
+
+def _git_yaml_resume(offsets: list[int], position: int) -> int:
+    line = 0
+    last = len(offsets) - 1
+    while line < last and offsets[line + 1] < position:
+        line += 1
+    return line + 1
+
+
+def _git_yaml_properties(
+    block: str,
+    lines: list[str],
+    offsets: list[int],
+    index: int,
+    key_indent: int,
+    events: list[tuple[int, str, str]],
+) -> int:
+    """Read direct scalars of one indented ``gitGraph:`` mapping."""
+    child: int | None = None
+    while index < len(lines):
+        line = lines[index]
+        if _git_yaml_noise(line):
+            index += 1
+            continue
+        indent = _git_yaml_indent(line)
+        if indent <= key_indent:
+            return index
+        if child is None:
+            child = indent
+        if indent != child:
+            if indent > child:
+                index += 1
+                continue
+            return index
+        parsed = _git_yaml_key_value(line)
+        if parsed is None:
+            index += 1
+            continue
+        key, value = parsed
+        folded = key.casefold()
+        if folded in _GIT_CONFIG_FIELDS and not _git_yaml_blank_value(value):
+            line_end = offsets[index] + len(line.rstrip("\r\n"))
+            value_at = _skip_git_ws(block, offsets[index] + line.find(":") + 1, line_end)
+            _record_git_setting(block, value_at, line_end, folded, events)
+        elif _git_yaml_block_scalar(value):
+            index = _git_yaml_skip_indent(lines, index + 1, indent)
+            continue
+        index += 1
+    return index
+
+
+def _git_yaml_mapping(
+    block: str,
+    lines: list[str],
+    offsets: list[int],
+    index: int,
+    parent: int,
+    events: list[tuple[int, str, str]],
+) -> int:
+    while index < len(lines):
+        line = lines[index]
+        if _git_yaml_noise(line):
+            index += 1
+            continue
+        indent = _git_yaml_indent(line)
+        if indent <= parent:
+            return index
+        parsed = _git_yaml_key_value(line)
+        if parsed is None:
+            index += 1
+            continue
+        key, value = parsed
+        folded = key.casefold()
+        if _git_yaml_block_scalar(value):
+            index = _git_yaml_skip_indent(lines, index + 1, indent)
+            continue
+        if value.lstrip().startswith("{"):
+            brace = line.find("{")
+            end_at = _read_git_flow_object(
+                block, offsets[index] + brace, len(block), folded == "gitgraph", events
+            )
+            index = _git_yaml_resume(offsets, end_at)
+            continue
+        if _git_yaml_blank_value(value):
+            if folded == "gitgraph":
+                index = _git_yaml_properties(block, lines, offsets, index + 1, indent, events)
+            else:
+                index = _git_yaml_mapping(block, lines, offsets, index + 1, indent, events)
+            continue
+        index += 1
+    return index
+
+
+def _git_yaml_config_events(block: str) -> list[tuple[int, str, str]]:
+    lines = block.splitlines(keepends=True)
+    offsets: list[int] = []
+    cursor = 0
+    for line in lines:
+        offsets.append(cursor)
+        cursor += len(line)
+    events: list[tuple[int, str, str]] = []
+    _git_yaml_mapping(block, lines, offsets, 0, -1, events)
+    return events
+
+
+def _git_main_config(text: str, origin: int) -> tuple[str, int]:
+    """Read ``mainBranchName`` and ``mainBranchOrder`` as data, never as code.
+
+    Only a direct property of a ``gitGraph`` object in a preamble ``%%{init}%%``
+    directive or frontmatter block counts. The last such value in source order
+    wins. A later string, ``themeCSS`` blob, or unrelated field that merely
+    contains the same words does not rename the lane. Anything else in the
+    config is ignored here and counted with the other directives. ``origin``
+    is the file line of ``text``'s first line.
+    """
+    name = "main"
+    order = 0
+    preamble = _git_preamble(text)
+    lines = preamble.splitlines()
+    # (line index within the preamble, block text). Init and frontmatter are
+    # outside MAX_STATEMENT_CHARS, so a long digit string never reaches int().
+    blocks: list[tuple[int, str]] = []
+    end = _frontmatter_end(lines)
+    if end >= 0:
+        blocks.append((0, "\n".join(lines[: end + 1])))
+    # One forward pass: each `%%{` pairs with the next `}%%`, and an unclosed
+    # opener ends the scan, so a run of openers cannot rescan the preamble.
+    cursor = 0
+    while (opener := preamble.find("%%{", cursor)) >= 0:
+        closer = preamble.find("}%%", opener + 3)
+        if closer < 0:
+            break
+        blocks.append((preamble.count("\n", 0, opener), preamble[opener : closer + 3]))
+        cursor = closer + 3
+    for start, block in blocks:
+        if "gitgraph" not in block.casefold():
+            continue
+        events = (
+            _git_flow_config_events(block)
+            if block.lstrip().startswith("%%{")
+            else _git_yaml_config_events(block)
+        )
+        for offset, kind, value in events:
+            if kind == "name":
+                name = value
+                continue
+            digits = value[1:] if value.startswith("-") else value
+            if len(digits) > MAX_AUTONUMBER_DIGITS:
+                line_number = origin + start + block.count("\n", 0, offset)
+                _fail(
+                    f"mainBranchOrder exceeds {MAX_AUTONUMBER_DIGITS} digits "
+                    f"at line {line_number}"
+                )
+            order = int(value)
+    return name, order
+
+
+def _git_tag(options: dict[str, Any]) -> str | None:
+    tags = [tag for tag in options.get("tags", []) if tag]
+    if not tags:
+        return None
+    return ", ".join(tags)
+
+
+def _git_count_label(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+class _GitModel:
+    """Deterministic replay of Mermaid's gitGraph branch state."""
+
+    def __init__(self, main: str, main_order: int, reserved: set[str]) -> None:
+        self.lanes: dict[str, dict[str, Any]] = {}
+        self.created: list[str] = []
+        self.current = main
+        self.head: str | None = None
+        self.commits: dict[str, dict[str, Any]] = {}
+        self.sequence: list[dict[str, Any]] = []
+        self.column = 0
+        self._auto = 0
+        self.reserved = reserved
+        self._add_lane(main, main_order, head=None)
+
+    def _add_lane(self, name: str, order: int, head: str | None) -> None:
+        if len(self.lanes) >= MAX_GIT_LANES:
+            _fail(f"lane limit exceeded (max {MAX_GIT_LANES})")
+        self.lanes[name] = {
+            "id": name,
+            "order": order,
+            "created": len(self.created),
+            "head": head,
+        }
+        self.created.append(name)
+
+    def _auto_id(self) -> str:
+        # Reserved ids are collected before replay, so a later `id: "c1"` cannot
+        # collide with an id this counter would otherwise have issued.
+        while True:
+            self._auto += 1
+            candidate = f"c{self._auto}"
+            if candidate not in self.reserved and candidate not in self.commits:
+                return candidate
+
+    def _commit_record(
+        self,
+        line_number: int,
+        options: dict[str, Any],
+        parents: list[str],
+        merge: list[str] | None,
+        cherry_of: str | None,
+        cherry_parent: str | None,
+    ) -> dict[str, Any]:
+        if len(self.sequence) >= MAX_GIT_COMMITS:
+            _fail(f"commit limit exceeded (max {MAX_GIT_COMMITS})")
+        explicit = options.get("id") or ""
+        commit_id = explicit or self._auto_id()
+        if commit_id in self.commits:
+            _fail(f"duplicate commit id '{commit_id}' at line {line_number}")
+        commit_type = options.get("type") or "NORMAL"
+        if commit_type not in _GIT_TYPES:
+            _fail(f"malformed gitGraph statement at line {line_number}")
+        record = {
+            "id": commit_id,
+            "lane": self.current,
+            "column": self.column,
+            "parents": list(parents),
+            "merge": list(merge) if merge is not None else None,
+            "tag": _git_tag(options),
+            "type": commit_type,
+            "msg": options.get("msg") or "",
+            "cherry_of": cherry_of,
+            "cherry_parent": cherry_parent,
+            "focal": commit_type == "HIGHLIGHT",
+        }
+        self.commits[commit_id] = record
+        self.sequence.append(record)
+        self.column += 1
+        self.head = commit_id
+        self.lanes[self.current]["head"] = commit_id
+        return record
+
+    def commit(self, statement: _GitStatement) -> None:
+        parents = [self.head] if self.head is not None else []
+        self._commit_record(statement.line, statement.options, parents, None, None, None)
+
+    def branch(self, statement: _GitStatement) -> None:
+        name = statement.name
+        if name in self.lanes:
+            _fail(f"duplicate branch '{name}' at line {statement.line}")
+        # Mermaid's parser stores a missing `order` as 0, then sorts stably.
+        order = statement.options.get("order", 0)
+        self._add_lane(name, order, self.head)
+        self.current = name
+
+    def checkout(self, statement: _GitStatement) -> None:
+        name = statement.name
+        if name not in self.lanes:
+            _fail(f"checkout of unknown branch '{name}' at line {statement.line}")
+        self.current = name
+        self.head = self.lanes[name]["head"]
+
+    def merge(self, statement: _GitStatement) -> None:
+        other = statement.name
+        current_head = self.head
+        other_lane = self.lanes.get(other)
+        other_head = other_lane["head"] if other_lane is not None else None
+        # Compare branch identities, not the lane the current tip was created on:
+        # `checkout feature` before feature has its own commit leaves a main
+        # commit as the tip, and merging a newer main there is a real merge.
+        if self.current == other:
+            _fail(f"cannot merge branch '{other}' into itself at line {statement.line}")
+        if current_head is None:
+            _fail(f"branch '{self.current}' has no commits at line {statement.line}")
+        if other_lane is None:
+            _fail(f"merge of unknown branch '{other}' at line {statement.line}")
+        if other_head is None:
+            _fail(f"branch '{other}' has no commits at line {statement.line}")
+        if current_head == other_head:
+            _fail(f"cannot merge branch '{other}' with the same head at line {statement.line}")
+        parents = [current_head, other_head]
+        self._commit_record(statement.line, statement.options, parents, parents, None, None)
+
+    def cherry_pick(self, statement: _GitStatement) -> None:
+        source_id = statement.options.get("id") or ""
+        if not source_id:
+            _fail(f"cherry-pick requires id at line {statement.line}")
+        source = self.commits.get(source_id)
+        if source is None:
+            _fail(f"cherry-pick of unknown commit '{source_id}' at line {statement.line}")
+        parent = statement.options.get("parent") or ""
+        if parent and parent not in source["parents"]:
+            _fail(
+                f"cherry-pick parent '{parent}' is not an immediate parent "
+                f"at line {statement.line}"
+            )
+        if source["merge"] is not None and not parent:
+            _fail(
+                f"cherry-pick of a merge commit requires parent at line {statement.line}"
+            )
+        if source["lane"] == self.current:
+            _fail(f"cherry-pick of a commit on the current branch at line {statement.line}")
+        if self.head is None:
+            _fail(f"branch '{self.current}' has no commits at line {statement.line}")
+        # `id` and `parent` name the source commit, not the commit being created.
+        created = {
+            key: value
+            for key, value in statement.options.items()
+            if key not in {"id", "parent"}
+        }
+        self._commit_record(
+            statement.line,
+            created,
+            [self.head],
+            None,
+            source_id,
+            parent or None,
+        )
+
+    def finish(self, diagram: Diagram) -> None:
+        ordered = sorted(self.lanes.values(), key=lambda lane: (lane["order"], lane["created"]))
+        diagram.lanes = [{"id": lane["id"], "order": lane["order"]} for lane in ordered]
+        diagram.commits = [dict(commit) for commit in self.sequence]
+        lane_count = len(diagram.lanes)
+        commit_count = len(diagram.commits)
+        if lane_count > RECOMMENDED_GIT_LANES:
+            diagram.notes.append(
+                f"{_git_count_label(lane_count, 'lane')}; the Git graph type allows at most "
+                f"{RECOMMENDED_GIT_LANES}, consider splitting"
+            )
+        if lane_count < RECOMMENDED_GIT_LANES_MIN:
+            diagram.notes.append(
+                f"{_git_count_label(lane_count, 'lane')}; the Git graph type needs at least "
+                f"{RECOMMENDED_GIT_LANES_MIN}, one lane is a timeline"
+            )
+        if commit_count > RECOMMENDED_GIT_COMMITS_MAX:
+            diagram.notes.append(
+                f"{_git_count_label(commit_count, 'commit')}; the Git graph type allows at most "
+                f"{RECOMMENDED_GIT_COMMITS_MAX}, consider splitting"
+            )
+        if commit_count < RECOMMENDED_GIT_COMMITS_MIN:
+            diagram.notes.append(
+                f"{_git_count_label(commit_count, 'commit')}; the Git graph type needs at least "
+                f"{RECOMMENDED_GIT_COMMITS_MIN}"
+            )
+        lane_of = {commit["id"]: commit["lane"] for commit in diagram.commits}
+        for commit in diagram.commits:
+            merge = commit["merge"]
+            if merge and len({lane_of[parent] for parent in merge}) < 2:
+                diagram.notes.append(
+                    f"merge {commit['id']} has both parents on lane {lane_of[merge[0]]}; "
+                    "the Git graph type needs merge parents on different lanes"
+                )
+        highlights = sum(1 for commit in diagram.commits if commit["focal"])
+        if highlights:
+            diagram.notes.append(
+                f"{_git_count_label(highlights, 'HIGHLIGHT commit')}; at most two may be focal"
+            )
+
+
+def _parse_gitgraph(
+    diagram: Diagram,
+    lines: list[tuple[int, str]],
+    header_position: int,
+    source: str,
+) -> None:
+    main_name, main_order = _git_main_config(source, diagram.source_line)
+    # `accDescr {` ... `}` may span lines. Body lines are prose; the first `}`
+    # closes the block and any text after it is a normal statement.
+    in_acc_descr = False
+    statements: list[_GitStatement] = []
+    for line_number, raw in lines[header_position + 1 :]:
+        if in_acc_descr:
+            if "}" not in raw:
+                continue
+            in_acc_descr = False
+            raw = raw[raw.find("}") + 1 :]
+        text = raw.strip()
+        if not text:
+            continue
+        if len(text) > MAX_STATEMENT_CHARS:
+            _statement_too_long(line_number)
+        if _GIT_ACC_BLOCK.match(text):
+            in_acc_descr = True
+            continue
+        if re.match(r"(?i)^\s*accDescr\b\s*\{", text):
+            close = text.find("}")
+            text = text[close + 1 :].strip() if close != -1 else ""
+            if not text:
+                continue
+        elif _GIT_SKIP_LINE.match(text):
+            continue
+        parsed, opened_block = _parse_git_statements(text, line_number)
+        statements.extend(parsed)
+        if opened_block:
+            in_acc_descr = True
+    reserved = {
+        statement.options["id"]
+        for statement in statements
+        if statement.kind in {"commit", "merge"} and statement.options.get("id")
+    }
+    model = _GitModel(main_name, main_order, reserved)
+    for statement in statements:
+        if statement.kind == "commit":
+            model.commit(statement)
+        elif statement.kind == "branch":
+            model.branch(statement)
+        elif statement.kind == "merge":
+            model.merge(statement)
+        elif statement.kind == "checkout":
+            model.checkout(statement)
+        else:
+            model.cherry_pick(statement)
+    model.finish(diagram)
+
+
 def parse_block(block: SourceBlock) -> Diagram:
     lines, config_directives = _prepared_lines(block)
     kind, direction, header_position = _kind_and_direction(lines)
@@ -1631,6 +2600,15 @@ def parse_block(block: SourceBlock) -> Diagram:
         if tail:
             lines[header_position] = (line_number, header[: rest.end()] if rest else header)
             lines.insert(header_position + 1, (line_number, tail))
+    if kind == "gitGraph":
+        line_number, header = lines[header_position]
+        parsed = _split_git_header(header)
+        if parsed is None:
+            _fail(f"malformed gitGraph header at line {line_number}")
+        _direction, tail, header_end = parsed
+        if tail:
+            lines[header_position] = (line_number, header[:header_end].rstrip())
+            lines.insert(header_position + 1, (line_number, tail))
     diagram = Diagram(block.index, kind, block.source_line, direction=direction)
     diagram.discarded["config_directives"] = config_directives
     if kind == "flowchart":
@@ -1641,6 +2619,8 @@ def parse_block(block: SourceBlock) -> Diagram:
         _parse_state(diagram, lines, header_position)
     elif kind == "quadrant":
         _parse_quadrant(diagram, lines, header_position)
+    elif kind == "gitGraph":
+        _parse_gitgraph(diagram, lines, header_position, block.text)
     else:
         _parse_er(diagram, lines, header_position)
     _finalize_degrees(diagram)
@@ -1696,6 +2676,30 @@ def shape_family(shape: str) -> str:
 
 
 def analyze(diagram: Diagram) -> dict[str, Any]:
+    if diagram.kind == "gitGraph":
+        count = len(diagram.commits)
+        lane_count = len(diagram.lanes)
+        over = lane_count > RECOMMENDED_GIT_LANES or count > RECOMMENDED_GIT_COMMITS_MAX
+        return {
+            "nodes_total": count,
+            "nodes_drawable": count,
+            "containers": lane_count,
+            "leaves": count,
+            "edges_total": sum(len(commit["parents"]) for commit in diagram.commits),
+            "edges_labeled": 0,
+            "edges_dangling": 0,
+            "max_depth": 0,
+            "shapes": {"commit": count} if count else {},
+            "has_cycle": False,
+            "hubs": [],
+            "entry_points": [],
+            "terminals": [],
+            "orphans": [],
+            "type_candidates": ["git graph"],
+            "collapsible_groups": [],
+            "over_node_budget": over,
+            "over_edge_budget": False,
+        }
     if diagram.kind == "quadrant":
         count = len(diagram.points)
         return {
@@ -1790,8 +2794,14 @@ def _escape_markdown(text: str) -> str:
     return re.sub(r"([\\`*{}\[\]()#+\-.!_|>])", r"\\\1", encoded)
 
 
+# Every terminator str.splitlines() honours, CRLF first so it stays one break.
+# Labels and gitGraph ids are entity-decoded before they reach the digest, so
+# ``&#13;`` or ``&#8232;`` in the source arrive here as the raw character.
+_TABLE_LINE_BREAK = re.compile("\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
 def _escape_table(text: str) -> str:
-    return _escape_markdown(text.replace("\n", " ⏎ "))
+    return _escape_markdown(_TABLE_LINE_BREAK.sub(" ⏎ ", text))
 
 
 def _block_summary(
@@ -1807,6 +2817,11 @@ def _block_summary(
         return f"[{block.index}] unparsed: {_escape_markdown(str(error))}"
     if diagram.kind == "quadrant":
         return f"[{diagram.index}] {diagram.kind} ({len(diagram.points)}p)"
+    if diagram.kind == "gitGraph":
+        return (
+            f"[{diagram.index}] {diagram.kind} "
+            f"({len(diagram.lanes)}l/{len(diagram.commits)}c)"
+        )
     return f"[{diagram.index}] {diagram.kind} ({len(diagram.nodes)}n/{len(diagram.edges)}e)"
 
 
@@ -1824,6 +2839,37 @@ def _axis_digest(axis: dict[str, str]) -> str:
     low = _escape_markdown(axis.get("low") or "") or "—"
     high = _escape_markdown(axis.get("high") or "") or "—"
     return f"{low} → {high}"
+
+
+def _git_join(values: list[str] | None) -> str:
+    if not values:
+        return "—"
+    # Same cell escaping as id, tag, and msg: a decoded newline must not
+    # become a new digest row.
+    return ", ".join(_escape_table(value) for value in values)
+
+
+def _gitgraph_digest_header(diagram: Diagram, info: dict[str, Any]) -> list[str]:
+    lane_ids = ", ".join(_escape_table(lane["id"]) for lane in diagram.lanes) or "—"
+    focal = [
+        _escape_table(commit["id"]) for commit in diagram.commits if commit.get("focal")
+    ]
+    lane_count = len(diagram.lanes)
+    commit_count = len(diagram.commits)
+    lane_budget = "OVER" if lane_count > RECOMMENDED_GIT_LANES else "ok"
+    commit_budget = "OVER" if commit_count > RECOMMENDED_GIT_COMMITS_MAX else "ok"
+    floor = "under" if commit_count < RECOMMENDED_GIT_COMMITS_MIN else "ok"
+    return [
+        "- source layout: none (Mermaid is layout-free); "
+        f"kind: gitGraph; direction: {diagram.direction}",
+        f"- lanes ({lane_count}): {lane_ids}",
+        f"- commits: {commit_count}",
+        f"- focal candidates: {', '.join(focal) or '—'}",
+        f"- type candidates: {', '.join(info['type_candidates'])}",
+        f"- budget: lanes {lane_budget} (max {RECOMMENDED_GIT_LANES}), "
+        f"commits {commit_budget} (max {RECOMMENDED_GIT_COMMITS_MAX}), "
+        f"commits {floor} (min {RECOMMENDED_GIT_COMMITS_MIN})",
+    ]
 
 
 def _quadrant_digest_header(diagram: Diagram, info: dict[str, Any]) -> list[str]:
@@ -1861,6 +2907,8 @@ def digest(
         output.extend(["", f"## Diagram {diagram.index} — {diagram.kind}", ""])
         if diagram.kind == "quadrant":
             output.extend(_quadrant_digest_header(diagram, info))
+        elif diagram.kind == "gitGraph":
+            output.extend(_gitgraph_digest_header(diagram, info))
         else:
             output.extend(
                 [
@@ -1944,6 +2992,30 @@ def digest(
                 )
             continue
 
+        if diagram.kind == "gitGraph":
+            output.extend(
+                [
+                    "",
+                    "### Commits",
+                    "",
+                    "| id | lane | column | parents | merge | tag | type | msg | cherry_of |",
+                    "|---|---|---|---|---|---|---|---|---|",
+                ]
+            )
+            for commit in diagram.commits[:max_rows]:
+                output.append(
+                    f"| {_escape_table(commit['id'])} | {_escape_table(commit['lane'])} | "
+                    f"{commit['column']} | {_git_join(commit['parents'])} | "
+                    f"{_git_join(commit['merge'])} | {_escape_table(commit['tag'] or '') or '—'} | "
+                    f"{commit['type']} | {_escape_table(commit['msg']) or '—'} | "
+                    f"{_escape_table(commit['cherry_of'] or '') or '—'} |"
+                )
+            if len(diagram.commits) > max_rows:
+                output.append(
+                    f"| … | +{len(diagram.commits) - max_rows} more (use --json) | | | | | | | |"
+                )
+            continue
+
         output.extend(
             [
                 "",
@@ -2013,6 +3085,9 @@ def _diagram_json(diagram: Diagram) -> dict[str, Any]:
         payload["y_axis"] = dict(diagram.y_axis)
         payload["quadrants"] = dict(diagram.quadrants)
         payload["points"] = [dict(point) for point in diagram.points]
+    if diagram.kind == "gitGraph":
+        payload["lanes"] = [dict(lane) for lane in diagram.lanes]
+        payload["commits"] = [dict(commit) for commit in diagram.commits]
     return payload
 
 
