@@ -21,6 +21,8 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 ### Changed
 
 - Check messages say what to fix. `verify_geometry.py` names boxes and arrows by their own labels (`the arrow from 'Web' to 'DB' runs through 'API'`) and gives the move that clears each finding in px. `self_check.py` gives the box width or label length that fits, and the viewBox that holds clipped content. SKILL.md now has the agent run both checks and fix from the messages before it renders a preview.
+- `export_svg.py` adds the Google Fonts `@import` only when the source links Google Fonts, so a diagram built for system fonts does not export a network request it never made.
+- The MCP server's `export` action runs the self-check and the geometry check first and refuses to write a file that fails either.
 - The Mermaid and Excalidraw import examples' zones are 40px taller, so the database box sits inside its zone instead of across its bottom edge.
 - The default light skin's accent is darker, `#bf4520`, so accent text reaches 4.71:1 on paper. The soft and link tokens were adjusted on both skins to match (#161).
 - Type references use the skin's role tokens instead of the default skin's hex values, so they follow whichever skin is active (#65, based on #66).
@@ -28,7 +30,14 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 
 ### Fixed
 
+- `self_check.py` measures label width from Geist's own advance widths instead of one flat budget per character, so a valid label no longer fails for being narrower than the estimate. A 25-character Vietnamese label in a 160px box now passes; the old check called it 180px wide when it draws at 148.5px. The same table reports a label that genuinely overflows.
+- `self_check.py` checks a `<text>` run's ink against the viewBox, so a word anchored inside the canvas that paints past its right edge is caught instead of passing silently.
+- `self_check.py` reports any duplicate `id`, not only the accessible naming ids, because a duplicated `id` makes every reference to it resolve to the last one.
+- `self_check.py` names a cap instead of crashing when a length is not finite, so `width="1e400"` produces a finding rather than an `OverflowError`.
+- `verify_geometry.py` reports a connector under a `transform` it cannot resolve instead of dropping it, so a rotated arrow is no longer silently unverified.
+- `verify_geometry.py` applies the orthogonal-connector rule to markerless strokes that join two nodes, closing the gap where a hand-drawn flow line escaped every connector check.
 - The packaged self-check rejects a document that stopped early — a truncated file, a mojibake byte, or unbalanced container markup — instead of passing the part that survived.
+- Documentation cites a repository-only script with the checkout it lives in. Eleven runnable commands on ten lines across seven reference files named a `scripts/` path that is absent from the installed skill, so an agent that followed one got `No such file`. `verify-docs-sync.py` now also judges an inline-code path followed by a flag, not only a `python3` prefix, so the three that escaped the old rule stay caught.
 - Gallery numbering uses one number per diagram type, 44 in total.
 - Hermes Agent installs the skill again. One example's HTML comment matched its install scanner's `html_comment_injection` rule, which blocked every install; a CI gate now runs that rule over the whole skill (#482).
 

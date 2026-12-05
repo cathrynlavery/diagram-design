@@ -122,8 +122,19 @@ def main() -> int:
     )
     check_source_pass("distinct heading ID", static.replace("<body>",
         '<body><h2 id="monthly-summary">Monthly traffic summary</h2>', 1))
-    check_source_pass("unreferenced duplicate IDs", static.replace("<body>",
-        '<body><span id="unused">One</span><span id="unused">Two</span>', 1))
+    # Any duplicate id breaks the reference namespace, referenced or not: the
+    # checker cannot know whether a future <use> will pick the first or the last.
+    check_fail("duplicate IDs", static.replace("<body>",
+        '<body><span id="unused">One</span><span id="unused">Two</span>', 1),
+        "duplicate id 'unused' appears 2 times")
+    # A duplicate id breaks a reference: <use> resolves to the last one, so the
+    # first shape is never the one that draws.
+    check_fail(
+        "duplicate element id",
+        static.replace("</svg>", '<rect id="node" x="10" y="10" width="80" height="40"/>'
+                                  '<rect id="node" x="120" y="10" width="80" height="40"/></svg>', 1),
+        "duplicate id 'node' appears 2 times",
+    )
 
     check_fail(
         "executable attribute",
@@ -332,6 +343,18 @@ def main() -> int:
         ("square-cornered rect past the right edge",
          '<rect x="1100" y="20" width="10" height="10" rx="0" ry="0"/>',
          "past the viewBox right edge"),
+        # A text run's ink runs wider than its anchor: a word anchored inside the
+        # viewBox can still paint past its edge, and only the run width shows it.
+        ("text running past the right edge",
+         '<text x="960" y="100" font-size="12">Overflowing label</text>',
+         "paints"),
+        ("end-anchored text running past the left edge",
+         '<text x="10" y="100" font-size="12" text-anchor="end">Overflowing label</text>',
+         "paints"),
+        # A non-finite length must not crash the run; it names a cap instead.
+        ("infinite width does not crash the check",
+         '<rect x="10" y="10" width="1e400" height="40"/>',
+         "past the viewBox right edge"),
     ):
         check_fail(label, static.replace("</svg>", markup + "</svg>", 1), needle)
     for label, markup in (
@@ -382,15 +405,20 @@ def main() -> int:
     else:
         print("OK: every shipped asset stays inside its viewBox")
 
-    # Text fit: a label budgeted wider than the visible box it sits in (0.60em sans,
-    # 0.62em mono per character, style-guide.md) overflows its border.
+    # Text fit: a label whose measured width runs past the visible box it sits in
+    # overflows its border. Widths come from Geist's own advance table
+    # (self_check.GEIST_ASCII_ADVANCES), not a flat em-per-character budget.
+    #
+    # `Astro Origin Server Cluster` measured 158.3px in its 160px box, so it fits;
+    # the old flat 0.60em budget called it 194px and rejected a correct label. Each
+    # case below is a real overflow by the font's own metrics.
     check_mutation_fail("sans node name overflows its box", ">Astro Origin</text>",
-                        ">Astro Origin Server Cluster</text>", "overflows its 160px box")
+                        ">Astro Origin Server Cluster Zone</text>", "overflows its 160px box")
     # The message says how wide the box must be, or how short the label.
     check_mutation_fail("text fit gives the box width and the label length", ">Astro Origin</text>",
-                        ">Astro Origin Server Cluster</text>",
-                        "is about 194px wide and overflows its 160px box by 17px on both sides; "
-                        "widen the box to 212px, or cut the label to 20 characters")
+                        ">Astro Origin Server Cluster Zone</text>",
+                        "is about 190px wide and overflows its 160px box by 15px on both sides; "
+                        "widen the box to 208px, or cut the label to 24 characters")
     check_mutation_fail("mono sublabel overflows its box", ">src/content/*.mdx</text>",
                         ">src/content/blog/posts/*.mdx</text>", "overflows its 144px box")
     check_mutation_fail("end-anchored ghost number flipped to start",
@@ -420,19 +448,19 @@ def main() -> int:
     # A start-anchored label keeps its own inset, here 8px, on both sides of the wider box.
     check_fail("start-anchored overflow keeps its inset",
                fit_svg(box + '<text x="8" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),
-               "overflows its 100px box by 28px on the right; widen the box to 136px, keeping its left edge,"
-               " or cut the label to 14 characters")
-    # CJK glyphs cost 1em and Latin 0.6em: the cut is counted with each glyph's own width,
-    # so applying it fits (7 CJK + 2 Latin = 82px of the 84px room).
+               "overflows its 100px box by 42px on the right; widen the box to 152px, keeping its left edge,"
+               " or cut the label to 12 characters")
+    # CJK glyphs cost 1em and Latin costs its advance: the cut is counted with each
+    # glyph's own width, so applying it fits (8 CJK + 1 Latin = 83px of the 84px room).
     check_fail("mixed CJK and Latin cut is measured per glyph",
                fit_svg(box + '<text x="8" y="32" font-size="10">日本語漢字仮名ABCDEFGH</text>'),
-               "or cut the label to 9 characters")
+               "or cut the label to 8 characters")
     check_source_pass("the suggested cut fits",
                       fit_svg(box + '<text x="8" y="32" font-size="10">日本語漢字仮名AB</text>'))
     # An off-centre middle anchor: only the room on its nearer side counts, twice.
     check_fail("off-centre middle-anchored overflow",
                fit_svg(box + '<text x="10" y="32" font-size="10" text-anchor="middle">ABCDEFGHIJKLMNOPQRST</text>'),
-               "overflows its 100px box by 50px on the left; widen the box to 136px centered on x=10")
+               "overflows its 100px box by 57px on the left; widen the box to 152px centered on x=10")
     check_fail("box painted through inline style",
                fit_svg('<rect x="0" y="12" width="100" height="40" style="fill:#ececec;stroke:#2d3142"/>'
                        '<text x="4" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),

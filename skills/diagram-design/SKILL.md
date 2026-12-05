@@ -12,6 +12,8 @@ Create diagrams as self-contained HTML files with inline SVG and an editorial de
 
 Fifty-four visual types. Semantic patterns describe behavior; type references describe layout.
 
+**Two script locations.** Eleven helpers ship *inside* this skill, and the commands that use them say "from the installed skill directory": `self_check.py`, `verify_geometry.py`, `export_svg.py`, `export_png.py`, `export_pdf.py`, `report_issue.py`, `drawio_extract.py`, `mermaid_extract.py`, `excalidraw_extract.py`, `plantuml_extract.py`, and `mcp_server.py`, all under `scripts/`. Every other helper a reference names — the per-type `verify-*` checkers, their `test-verify-*` suites, and the `lint-*` and `build-*` helpers — lives only in the **repository checkout**, not in an installed skill. A reference that cites one says so; never type a bare one of those paths from a skill directory, because the file is not there.
+
 ---
 
 ## 0. First-time setup — style guide gate

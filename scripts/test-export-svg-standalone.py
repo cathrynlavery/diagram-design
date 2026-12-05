@@ -1214,12 +1214,25 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             root = ET.fromstring(self.mod.export_svg_document(source.read_text(encoding="utf-8"), source))
             self.assertEqual(root[0].tag, "{http://www.w3.org/2000/svg}title")
             self.assertEqual(root[1].tag, "{http://www.w3.org/2000/svg}desc")
-        html = '<svg viewBox="0 0 40 40"><!-- before title --><title><![CDATA[Literal </title> text]]></title>'
-        html += '<desc>Keep description</desc><rect width="40" height="40"/></svg>'
+        # A stylesheet supplies the reason to create <defs>; without one the export
+        # carries no <style> at all (see test_no_stylesheet_creates_no_defs).
+        html = '<style>.paint {fill: #ff0000;}</style>'
+        html += '<svg viewBox="0 0 40 40"><!-- before title --><title><![CDATA[Literal </title> text]]></title>'
+        html += '<desc>Keep description</desc><rect class="paint" width="40" height="40"/></svg>'
         root = ET.fromstring(self.mod.export_svg_document(html, Path("title.html")))
         self.assertEqual(root[0].text, "Literal </title> text")
         self.assertEqual(root[1].text, "Keep description")
         self.assertEqual(root[2].tag, "{http://www.w3.org/2000/svg}defs")
+
+    def test_no_stylesheet_creates_no_defs(self) -> None:
+        # Nothing to carry: no CSS rules and no Google Fonts link in the source, so
+        # the export adds no empty <defs> and no webfont request.
+        html = '<svg viewBox="0 0 40 40"><title>T</title><desc>D</desc>'
+        html += '<rect width="40" height="40" fill="#eee"/></svg>'
+        result = self.mod.export_svg_document(html, Path("bare.html"))
+        self.assertNotIn("<defs", result)
+        self.assertNotIn("<style", result)
+        self.assertNotIn("fonts.googleapis.com", result)
 
     def test_cli_carries_cdata_styles_after_root_rename(self) -> None:
         styles = (
@@ -1511,7 +1524,9 @@ class ExportSvgStandaloneTests(unittest.TestCase):
         self.assertIn('@media (min-width: 10px) {', css)
         self.assertIn('#media-root .paint { fill: #0000ff; }', css)
         self.assertNotIn('padding', css)
-        blocks = list(self.mod._css_blocks(css[css.index("');") + 3:]))
+        # The source links no webfont, so the carried CSS starts at its first rule.
+        self.assertNotIn("@import", css)
+        blocks = list(self.mod._css_blocks(css))
         self.assertEqual(blocks[0][0], '#media-root .paint')
         self.assertEqual(blocks[1][0], '@media print')
         self.assertIn('#media-root .paint', blocks[1][1])

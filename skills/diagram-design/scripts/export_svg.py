@@ -31,6 +31,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable, Iterator
 
+GOOGLE_FONTS_LINK_RE = re.compile(r"fonts\.googleapis\.com", re.IGNORECASE)
 GOOGLE_FONTS_IMPORT = (
     "@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1"
     "&amp;family=Geist:wght@400;500;600"
@@ -1096,13 +1097,26 @@ def leading_accessibility_end(svg: str, pos: int) -> int:
         pos = close.end()
 
 
-def merge_style_into_defs(svg: str, style_css: str, system_fonts: bool = False) -> str:
+def wants_webfonts(html: str, system_fonts: bool) -> bool:
+    """True when the exported SVG should carry the webfont @import.
+
+    The source decides: a file that never linked Google Fonts draws in whatever
+    face its stack resolves to, and the export must not add a request it did not
+    make. `--system-fonts` overrides that either way.
+    """
+    if system_fonts:
+        return False
+    return GOOGLE_FONTS_LINK_RE.search(html) is not None
+
+
+def merge_style_into_defs(svg: str, style_css: str, webfonts: bool = False) -> str:
     """Ensure one <defs> and place a <style> with fonts + diagram CSS first.
 
-    With system_fonts the Google Fonts @import is left out, so the SVG makes no
-    network request and its font stacks fall through to installed faces.
+    With webfonts the Google Fonts @import leads the stylesheet; without it the
+    SVG makes no network request and its font stacks fall through to installed
+    faces.
     """
-    parts = [] if system_fonts else [GOOGLE_FONTS_IMPORT]
+    parts = [GOOGLE_FONTS_IMPORT] if webfonts else []
     if style_css.strip():
         parts.append(style_css.strip())
     if not parts:
@@ -1556,7 +1570,7 @@ def export_svg_document(html: str, source_path: Path, system_fonts: bool = False
     names = _keyframe_names(rules, root_id)
     diagram_css = _diagram_css_rules(rules, root_id, names, original_root_id, system_fonts)
     svg = namespace_inline_animations(svg, names)
-    svg = merge_style_into_defs(svg, diagram_css, system_fonts)
+    svg = merge_style_into_defs(svg, diagram_css, wants_webfonts(html, system_fonts))
     svg = namespace_defs_ids(svg, slug)
     svg = xml_safe_comments(svg)
     svg = normalize_rgba_presentation_attrs(svg)
