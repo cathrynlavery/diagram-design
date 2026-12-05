@@ -396,6 +396,61 @@ def run_cases(h: Harness) -> int:
         1, "at most one focal",
     )
 
+    # #487: the accent is the same colour whatever notation spells it, so each
+    # of these is the second focal series and must be counted as one.
+    for notation in (
+        "hwb(14 12.5% 25.1%)",
+        "lab(46.9 48.61 47.51)",
+        "lch(46.9 67.97 44.3)",
+        "oklab(0.5544 0.1317 0.0982)",
+        "oklch(0.5544 0.1643 36.7)",
+        "oklch(55.44% 0.1643 36.7)",
+        "oklch(0.5544 0.1643 3.67e1)",
+        "lab(46.9 38.888% 38.008%)",
+        "oklab(0.5544 32.925% 24.55%)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, notation)
+                   .replace(ACCENT_STROKE, notation))
+        h.expect_findings(
+            "a second accent in %s is one finding" % notation,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+            1, "at most one focal",
+        )
+
+    # A colour that is near in notation but not the accent stays unfocal.
+    painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+               .replace(ACCENT_FILL, "oklch(0.6 0.12 200)")
+               .replace(ACCENT_STROKE, "oklch(0.6 0.12 200)"))
+    h.expect_clean(
+        "a series painted outside the accent in oklch is not a focal series",
+        document(
+            series("A", 20, 30, 40, 10, 50, 80, focal=True),
+            painted,
+            series("C", 15, 22, 28, 8, 40, 240),
+            TICKS,
+        ),
+    )
+
+    # A hue this parser cannot read is not the accent, and must not raise.
+    malformed = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                 .replace(ACCENT_FILL, "oklch(0.5544 0.1643 1.2.3)")
+                 .replace(ACCENT_STROKE, "oklch(0.5544 0.1643 1.2.3)"))
+    h.expect_clean(
+        "a malformed hue is not the accent and does not stop the checker",
+        document(
+            series("A", 20, 30, 40, 10, 50, 80, focal=True),
+            malformed,
+            series("C", 15, 22, 28, 8, 40, 240),
+            TICKS,
+        ),
+    )
+
     h.expect_findings(
         "q2 greater than q3 is one finding",
         document(
