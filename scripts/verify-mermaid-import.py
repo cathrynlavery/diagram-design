@@ -2018,6 +2018,15 @@ def check_class_diagram(tmp: Path) -> None:
         [str(_write_mmd(tmp, "mixed-head.mmd", "classDiagram\nA *--|> B\n")), "--json"],
         "unsupported relationship arrow `*--|>` at line 2",
     )
+    for name, line, arrow in (
+        ("double-head.mmd", "A -->>B", "-->>"),
+        ("long-line.mmd", "C --->D", "--->"),
+        ("double-left.mmd", "E<<--F", "<<--"),
+    ):
+        expect_error(
+            [str(_write_mmd(tmp, name, f"classDiagram\n{line}\n")), "--json"],
+            f"unsupported relationship arrow `{arrow}` at line 2",
+        )
     expect_error(
         [str(_write_mmd(tmp, "dangling.mmd", "classDiagram\nA -->\n")), "--json"],
         "malformed edge at line 2",

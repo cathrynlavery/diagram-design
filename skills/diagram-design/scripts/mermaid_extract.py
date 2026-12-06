@@ -1641,6 +1641,10 @@ def _parse_quadrant(
 # `Foo o-- Bar` and `Duck*--Wing` keep the aggregation or composition head.
 _CLASS_LEFT_HEADS = ("<|", "()", "*", "o", "<")
 _CLASS_RIGHT_HEADS = ("|>", "()", "*", "o", ">")
+# Arrow characters that may not touch a recognized arrow. `-->>B`,
+# `--->D`, and `E<<--F` widen into one head so the relationship check
+# rejects the whole arrow instead of reading `>B` or `E<` as a class.
+_CLASS_ARROW_CHARS = frozenset("<>|*-.")
 _CLASS_DIRECTION = re.compile(r"^direction\s+(TB|BT|RL|LR|TD)\s*$", re.I)
 _CLASS_ACC_DIRECTIVE = re.compile(r"^(?:accTitle|accDescr)\b", re.I)
 _CLASS_NAMESPACE = re.compile(
@@ -1777,6 +1781,12 @@ def _class_arrow_at(text: str, mask: str, index: int) -> tuple[int, int, str, st
         right = head
         right_end = end
         break
+    while left_start > 0 and mask[left_start - 1] in _CLASS_ARROW_CHARS:
+        left_start -= 1
+    while right_end < len(mask) and mask[right_end] in _CLASS_ARROW_CHARS:
+        right_end += 1
+    left = mask[left_start:index]
+    right = mask[index + 2 : right_end]
     return left_start, right_end, left, line, right
 
 
