@@ -4,6 +4,8 @@
 
 For task durations, critical paths and total float, use [Schedule network](type-schedule-network.md). Its fixed ES/EF/LS/LF grid and acyclic finish-to-start contract are separate from this view.
 
+For an agreed but unresolved problem that must become connected investigation questions and one integration decision, load [Problem-investigation decomposition](semantic-patterns.md#10-problem-investigation-decomposition) before drawing. That pattern requires shared or converging information dependencies and forbids cycles. A strict one-parent decomposition remains [Tree](type-tree.md).
+
 ## Layout conventions
 
 - **Ranked layers.** Nodes sit in horizontal rank rows by dependency depth: rank 0 (entry points nothing depends on) at the top, deeper ranks below. Forward edges point downward across ranks, or run horizontal within a single rank row when a dependency compresses to the same depth as its dependent (e.g. a shallow sibling dependency) — never upward outside the one marked cycle. Rank rows are 120px apart.
