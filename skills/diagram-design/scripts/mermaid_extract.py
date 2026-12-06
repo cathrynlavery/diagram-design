@@ -2556,6 +2556,27 @@ def _declared_namespace_classes(
     return declared
 
 
+def _strip_class_comment(text: str) -> str:
+    """Drop an inline `%%` comment from a top-level class statement.
+
+    Mermaid's class lexer skips `%%` to the end of the line in its initial
+    state, but a `: label` runs to the end of the line and keeps `%%` as text,
+    as do quoted, backtick and `~generic~` spans.
+    """
+    closer = ""
+    for index, char in enumerate(text):
+        if closer:
+            if char == closer:
+                closer = ""
+        elif char in "\"`~":
+            closer = char
+        elif char == ":" and text[index - 1 : index] != ":" and text[index + 1 : index + 2] != ":":
+            return text
+        elif text.startswith("%%", index) and not text.startswith("%%{", index):
+            return text[:index].rstrip()
+    return text
+
+
 def _parse_class(
     diagram: Diagram, lines: list[tuple[int, str]], header_position: int
 ) -> None:
@@ -2595,6 +2616,12 @@ def _parse_class(
             if text[close + 1 :].strip():
                 _fail(f"malformed statement at line {line_number}")
             continue
+        if not stack and not re.match(r"class(?!Def)", text):
+            # Mermaid lexes `class` lines and namespace bodies without its
+            # comment rule, so only other top-level statements drop `%%`.
+            text = _strip_class_comment(text)
+            if not text:
+                continue
         if text == "}":
             if stack and stack[-1][0] == "namespace":
                 stack.pop()

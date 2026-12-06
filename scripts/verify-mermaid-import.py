@@ -2027,6 +2027,27 @@ def check_class_diagram(tmp: Path) -> None:
             [str(_write_mmd(tmp, name, f"classDiagram\n{line}\n")), "--json"],
             f"unsupported relationship arrow `{arrow}` at line 2",
         )
+    commented = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "trailing-comment.mmd",
+                        "classDiagram\nA --> B %% why\nC --> D : uses %% kept\n"
+                        "%% whole line\nnote for A \"n\" %% why\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    if [node["id"] for node in commented["nodes"]] != ["A", "B", "C", "D"]:
+        fail(f"trailing class comment changed the classes: {commented['nodes']!r}")
+    if [edge["label"] for edge in commented["edges"]] != ["", "uses %% kept"]:
+        fail(f"trailing class comment changed the labels: {commented['edges']!r}")
+    if commented["notes"] != ["n"]:
+        fail(f"trailing class comment changed the note: {commented['notes']!r}")
     expect_error(
         [str(_write_mmd(tmp, "dangling.mmd", "classDiagram\nA -->\n")), "--json"],
         "malformed edge at line 2",
