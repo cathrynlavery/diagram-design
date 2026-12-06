@@ -43,9 +43,12 @@ class ParsedPage:
 
     statement_seen: bool = False
     statement_text: str = ""
+    annotations_seen: bool = False
+    annotations_text: str = ""
     nodes: list[ProblemNode] = field(default_factory=list)
     dependencies: list[Dependency] = field(default_factory=list)
     _statement_depth: int = 0
+    _annotations_depth: int = 0
 
 
 class _Parser(HTMLParser):
@@ -57,9 +60,14 @@ class _Parser(HTMLParser):
         data = {name.casefold(): value or "" for name, value in attrs}
         if self.page._statement_depth:
             self.page._statement_depth += 1
+        if self.page._annotations_depth:
+            self.page._annotations_depth += 1
         if "data-problem-statement" in data:
             self.page.statement_seen = True
             self.page._statement_depth = 1
+        if "data-problem-annotations" in data:
+            self.page.annotations_seen = True
+            self.page._annotations_depth = 1
         if "data-problem-question" in data:
             self.page.nodes.append(
                 ProblemNode(
@@ -88,10 +96,14 @@ class _Parser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if self.page._statement_depth:
             self.page._statement_depth -= 1
+        if self.page._annotations_depth:
+            self.page._annotations_depth -= 1
 
     def handle_data(self, data: str) -> None:
         if self.page._statement_depth and data.strip():
             self.page.statement_text += " " + data.strip()
+        if self.page._annotations_depth and data.strip():
+            self.page.annotations_text += " " + data.strip()
 
 
 def _has_cycle(nodes: set[str], dependencies: list[Dependency]) -> bool:
@@ -133,6 +145,11 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
         errors.append(
             f"{source_name}: missing normalized problem statement "
             "(data-problem-statement with visible text)"
+        )
+    if not page.annotations_seen or not page.annotations_text.strip():
+        errors.append(
+            f"{source_name}: missing visible known/unknown annotations "
+            "(data-problem-annotations with visible text)"
         )
 
     identifiers = [node.identifier for node in page.nodes]

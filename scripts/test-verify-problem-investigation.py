@@ -116,6 +116,10 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
         )
         self.assert_error(source, "known information")
 
+    def test_rejects_missing_visible_annotation_strip(self):
+        source = self.source.replace(" data-problem-annotations", "", 1)
+        self.assert_error(source, "visible known/unknown annotations")
+
     def test_rejects_solution_node(self):
         source = self.source.replace(
             'data-problem-kind="question"',
