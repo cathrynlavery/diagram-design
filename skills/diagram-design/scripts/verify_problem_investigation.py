@@ -91,7 +91,11 @@ class _Parser(HTMLParser):
     def handle_startendtag(
         self, tag: str, attrs: list[tuple[str, str | None]]
     ) -> None:
+        statement_depth = self.page._statement_depth
+        annotations_depth = self.page._annotations_depth
         self.handle_starttag(tag, attrs)
+        self.page._statement_depth = statement_depth
+        self.page._annotations_depth = annotations_depth
 
     def handle_endtag(self, tag: str) -> None:
         if self.page._statement_depth:

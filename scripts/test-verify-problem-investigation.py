@@ -56,6 +56,14 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
     def test_accepts_the_shipped_example(self):
         self.assertEqual(self.module.verify(self.source, source_name="example"), [])
 
+    def test_self_closing_annotation_child_does_not_capture_later_text(self):
+        parser = self.module._Parser()
+        parser.feed(
+            '<svg><g data-problem-annotations><line/></g>'
+            "<text>outside annotation</text></svg>"
+        )
+        self.assertNotIn("outside annotation", parser.page.annotations_text)
+
     def test_rejects_missing_normalized_statement(self):
         source = self.source.replace(" data-problem-statement", "", 1)
         self.assert_error(source, "normalized problem statement")
