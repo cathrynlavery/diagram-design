@@ -20,6 +20,7 @@ remain the authority for contributions to the repository itself.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import math
 import re
 import sys
@@ -1194,6 +1195,18 @@ def verify(path: Path, offline: bool = False) -> list[str]:
     check_text_fit(source, errors)
     check_scripts(parser, errors)
     check_motion(parser, source, errors)
+    if "data-problem-" in source:
+        verifier_path = Path(__file__).with_name("verify_problem_investigation.py")
+        spec = importlib.util.spec_from_file_location(
+            "diagram_design_verify_problem_investigation", verifier_path
+        )
+        if spec is None or spec.loader is None:
+            errors.append("problem-investigation verifier could not be loaded")
+        else:
+            verifier = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = verifier
+            spec.loader.exec_module(verifier)
+            errors.extend(verifier.verify(source, source_name=str(path)))
     return errors
 
 

@@ -161,7 +161,7 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 
 **Nearest visual type:** **Dependency graph**. It already owns ranked acyclic layers, directed edges and fan-in. This pattern specializes the semantics: findings travel from prerequisite questions to dependent questions, and investigation ends at one focal integration question. Use Tree directly for strict one-parent decomposition.
 
-The pattern can be produced by the calling agent from supplied problem material without an external APASES service. Bind each question and dependency with the `data-problem-*` contract documented by the pattern checker, and mark illustrative input explicitly.
+The pattern can be produced by the calling agent from supplied problem material without an external APASES service. Bind each question and dependency with the `data-problem-*` contract checked by the installed `scripts/verify_problem_investigation.py`, and mark illustrative input explicitly.
 
 ## Composition rules
 

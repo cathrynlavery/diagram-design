@@ -15,6 +15,7 @@ ASSET_DIR = ROOT / "skills/diagram-design/assets"
 TEMPLATE = ASSET_DIR / "template-motion.html"
 EXAMPLE = ASSET_DIR / "example-policy-trace-animated.html"
 STATIC_EXAMPLE = ASSET_DIR / "example-architecture.html"
+PROBLEM_EXAMPLE = ASSET_DIR / "example-problem-investigation.html"
 
 
 def load_self_check():
@@ -55,9 +56,16 @@ def main() -> int:
     check_pass("shipped template", TEMPLATE)
     check_pass("shipped animated example", EXAMPLE)
     check_pass("shipped static example", STATIC_EXAMPLE)
+    check_pass("shipped problem-investigation example", PROBLEM_EXAMPLE)
 
     static = STATIC_EXAMPLE.read_text(encoding="utf-8")
     animated = EXAMPLE.read_text(encoding="utf-8")
+    problem = PROBLEM_EXAMPLE.read_text(encoding="utf-8")
+    check_fail(
+        "problem-investigation topology",
+        problem.replace(' data-problem-focal="true"', "", 1),
+        "exactly one focal integration",
+    )
 
     # Document completeness: truncation, mojibake and unbalanced markup must all fail.
     # The negative controls below are valid HTML that the balance count must not flag.
