@@ -31,6 +31,7 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 - The packaged self-check rejects a document that stopped early — a truncated file, a mojibake byte, or unbalanced container markup — instead of passing the part that survived.
 - Gallery numbering uses one number per diagram type, 44 in total.
 - Hermes Agent installs the skill again. One example's HTML comment matched its install scanner's `html_comment_injection` rule, which blocked every install; a CI gate now runs that rule over the whole skill (#482).
+- Hermes Agent installs the skill again. The SKILL.md sentence that points to the private security advisory form matched its install scanner's `send_to_url` rule, which blocked every install; the install-scan gate now runs that rule too (#585).
 
 ## [2.6] - 2026-08-20
 

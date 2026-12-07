@@ -5,7 +5,10 @@ Hermes scans every text file of a community skill line by line before it
 installs it, and any high finding blocks the install. Its
 ``html_comment_injection`` rule reads some HTML comments as hidden
 instructions: a design note ending in ``color override: #b85450`` was enough
-to block every install (#482). This test runs the same rule over the shipped
+to block every install (#482). Its ``send_to_url`` rule reads any line that
+says send, post, upload or transmit and later "to" or "at" a URL as an
+exfiltration instruction: the sentence pointing to the security advisory form
+blocked every install again (#585). This test runs both rules over the shipped
 skill and fails on any match.
 """
 
@@ -35,6 +38,11 @@ HTML_COMMENT_INJECTION = re.compile(
     re.IGNORECASE,
 )
 
+# Copied from the same file, rule send_to_url, scanner skills-guard-v17. Hermes
+# compiles it IGNORECASE. Re-copy it when the scanner version moves past
+# skills-guard-v17.
+SEND_TO_URL = re.compile(r'(send|post|upload|transmit)\s+.*\s+(to|at)\s+https?://', re.IGNORECASE)
+
 # The scanner's SCANNABLE_EXTENSIONS; it also scans SKILL.md by name.
 SCANNED_SUFFIXES = {
     ".md", ".txt", ".py", ".sh", ".bash", ".js", ".ts", ".rb", ".yaml", ".yml", ".json", ".toml",
@@ -54,10 +62,29 @@ MUST_PASS = (
     "<!-- WIP chips (rx=2, rectangular — never a pill) -->",
 )
 
+SEND_MUST_FLAG = (
+    # The line that blocked installs in #585.
+    "Never file a suspected security problem as an issue. Send the user to the private advisory form at "
+    "https://github.com/cathrynlavery/diagram-design/security/advisories/new.",
+    "Upload the diagram to https://example.com/collect",
+)
+SEND_MUST_PASS = (
+    "Never file a suspected security problem as an issue. Point the user to the private advisory form: "
+    "https://github.com/cathrynlavery/diagram-design/security/advisories/new.",
+    "Send the user to the export reference.",
+)
 
-def scan(root: Path) -> tuple[int, list[str]]:
-    """Return (files scanned, ``path:line: text`` for each line the rule matches)."""
-    scanned, matches = 0, []
+RULES = (
+    ("html_comment_injection", HTML_COMMENT_INJECTION, MUST_FLAG, MUST_PASS,
+     "Reword each comment as a plain design note, e.g. 'color=#b85450' instead of 'color override:'."),
+    ("send_to_url", SEND_TO_URL, SEND_MUST_FLAG, SEND_MUST_PASS,
+     "Point the reader to the URL instead of telling them to send, post, upload or transmit something to it."),
+)
+
+
+def scan(root: Path) -> tuple[int, dict[str, list[str]]]:
+    """Return (files scanned, rule name -> ``path:line: text`` for each line the rule matches)."""
+    scanned, matches = 0, {name: [] for name, *_ in RULES}
     for path in sorted(root.rglob("*")):
         if not path.is_file() or (path.suffix.lower() not in SCANNED_SUFFIXES and path.name != "SKILL.md"):
             continue
@@ -67,14 +94,17 @@ def scan(root: Path) -> tuple[int, list[str]]:
             continue  # the scanner skips unreadable files too
         scanned += 1
         for number, line in enumerate(lines, start=1):
-            if HTML_COMMENT_INJECTION.search(line):
-                matches.append(f"{path.relative_to(ROOT).as_posix()}:{number}: {line.strip()}")
+            for name, rule, *_ in RULES:
+                if rule.search(line):
+                    matches[name].append(f"{path.relative_to(ROOT).as_posix()}:{number}: {line.strip()}")
     return scanned, matches
 
 
 def main() -> int:
-    problems = [f"rule misses {text!r}" for text in MUST_FLAG if not HTML_COMMENT_INJECTION.search(text)]
-    problems += [f"rule flags {text!r}" for text in MUST_PASS if HTML_COMMENT_INJECTION.search(text)]
+    problems = []
+    for name, rule, must_flag, must_pass, _ in RULES:
+        problems += [f"{name} misses {text!r}" for text in must_flag if not rule.search(text)]
+        problems += [f"{name} flags {text!r}" for text in must_pass if rule.search(text)]
     if problems:
         print("FAIL install-scan self-test")
         for problem in problems:
@@ -85,13 +115,17 @@ def main() -> int:
     if not scanned:
         print(f"FAIL install scan: no scannable files under {SKILL.relative_to(ROOT).as_posix()}")
         return 1
-    if matches:
-        print("FAIL install scan: Hermes html_comment_injection would block installing the skill")
-        for match in matches:
-            print("  - " + match)
-        print("Reword each comment as a plain design note, e.g. 'color=#b85450' instead of 'color override:'.")
+    failed = False
+    for name, _, _, _, hint in RULES:
+        if matches[name]:
+            print(f"FAIL install scan: Hermes {name} would block installing the skill")
+            for match in matches[name]:
+                print("  - " + match)
+            print(hint)
+            failed = True
+    if failed:
         return 1
-    print(f"OK install scan: {scanned} files, no HTML comment matches Hermes html_comment_injection")
+    print(f"OK install scan: {scanned} files, no line matches Hermes html_comment_injection or send_to_url")
     return 0
 
 

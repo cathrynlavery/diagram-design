@@ -68,6 +68,19 @@ class ExportSvgStandaloneTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.mod = load_helper()
 
+    def test_non_latin_filenames_keep_distinct_svg_namespaces(self) -> None:
+        html = (ASSETS / "example-loop.html").read_text(encoding="utf-8")
+        roots = set()
+        for name in ("流程.html", "架構.html"):
+            svg = self.mod.export_svg_document(html, Path(name), system_fonts=True)
+            root_id = ET.fromstring(svg).attrib["id"]
+            prefix = root_id.removesuffix("-root")
+            self.assertIn(f"#{root_id} .ring", embedded_css(svg))
+            self.assertIn(f'id="{prefix}-arrow"', svg)
+            self.assertIn(f'marker-end="url(#{prefix}-arrow)"', svg)
+            roots.add(root_id)
+        self.assertEqual(len(roots), 2)
+
     def test_nested_rule_groups_preserve_paint_and_animation_bindings(self) -> None:
         for group in ("@layer base", "@container (min-width: 1px)", "@future-group paint"):
             with self.subTest(group=group):
