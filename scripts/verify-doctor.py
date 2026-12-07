@@ -683,24 +683,85 @@ def parse_git_config_value(raw: str) -> str:
     return "".join(out)
 
 
+def git_dirs(root: Path) -> tuple[Path, Path] | None:
+    """Return (git dir, common dir) for the checkout at root.
+
+    A plain checkout keeps both in root/.git. A linked worktree (git worktree
+    add) or a submodule has a .git file whose `gitdir:` line points at its own
+    git dir, which holds HEAD; a `commondir` file there points at the shared
+    directory that holds config. Returns None when .git is missing, or is a
+    file that cannot be read or does not name an existing git dir.
+    """
+    dotgit = root / ".git"
+    if dotgit.is_dir():
+        return (dotgit, dotgit)
+    if not dotgit.is_file():
+        return None
+    source = read_text_or_none(dotgit)
+    if source is None:
+        return None
+    pointer = source.strip()
+    if not pointer.startswith("gitdir:"):
+        return None
+    git_dir = Path(pointer.removeprefix("gitdir:").strip())
+    if not git_dir.is_absolute():
+        git_dir = root / git_dir
+    if not git_dir.is_dir():
+        return None
+    common_dir = git_dir
+    commondir_file = git_dir / "commondir"
+    if commondir_file.is_file():
+        common = read_text_or_none(commondir_file)
+        if common is None or not common.strip():
+            return None
+        common_dir = Path(common.strip())
+        if not common_dir.is_absolute():
+            common_dir = git_dir / common_dir
+        if not common_dir.is_dir():
+            return None
+    return (git_dir, common_dir)
+
+
 def git_install_remote_url(root: Path) -> tuple[str, str | None] | None:
     """Return (remote name, URL) for the remote the install updates from.
 
     That is the current branch's configured remote (branch.<name>.remote),
     falling back to origin for a detached HEAD or a branch with no upstream.
     Other remotes, such as a public upstream kept beside a private mirror,
-    are ignored. URL is None when there is no .git/config or no such remote;
-    returns None when .git/config or .git/HEAD is unreadable.
+    are ignored. Linked worktrees are followed to their shared config, plus
+    config.worktree when extensions.worktreeConfig is on. URL is
+    None when there is no .git or no such remote; returns None when the git
+    config or HEAD is unreadable, or a .git file cannot be followed.
     """
-    config = root / ".git" / "config"
-    if not config.is_file():
+    dotgit = root / ".git"
+    if not dotgit.exists():
         return ("origin", None)
+    dirs = git_dirs(root)
+    if dirs is None:
+        return None
+    git_dir, common_dir = dirs
+    config = common_dir / "config"
+    if not config.is_file():
+        if dotgit.is_dir():
+            return ("origin", None)
+        return None
     source = read_text_or_none(config)
     if source is None:
         return None
     sections = parse_git_config(source)
+    worktree_config = git_dir / "config.worktree"
+    if (
+        sections.get(("extensions", None), {}).get("worktreeconfig", "").lower()
+        in ("true", "yes", "on", "1")
+        and worktree_config.is_file()
+    ):
+        worktree_source = read_text_or_none(worktree_config)
+        if worktree_source is None:
+            return None
+        for key, values in parse_git_config(worktree_source).items():
+            sections.setdefault(key, {}).update(values)
     remote_name = "origin"
-    if (root / ".git" / "HEAD").is_file():
+    if (git_dir / "HEAD").is_file():
         head = git_head_ref(root)
         if head is None:
             return None
@@ -719,7 +780,10 @@ def redact_remote_url(url: str) -> str:
 
 
 def git_head_ref(root: Path) -> str | None:
-    head = root / ".git" / "HEAD"
+    dirs = git_dirs(root)
+    if dirs is None:
+        return None
+    head = dirs[0] / "HEAD"
     if not head.is_file():
         return None
     source = read_text_or_none(head)
@@ -823,7 +887,8 @@ def check_cowork_mirror(root: Path, host: str | None, channel: str) -> CheckResu
             name=name,
             status=WARN,
             message=(
-                "Could not read .git/config or .git/HEAD to determine whether this "
+                "Could not read .git/config or .git/HEAD (or follow a worktree .git file) "
+                "to determine whether this "
                 "Cowork install points directly at the public repository."
             ),
             fix=mirror_fix,

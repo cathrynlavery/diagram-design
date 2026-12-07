@@ -526,9 +526,43 @@ def main() -> int:
         touch(git_root / ".git" / "config", config_text)
         check = verify.check_cowork_mirror(marketplace_root, "cowork", verify.CHANNEL_MARKETPLACE)
         expect_status(check, verify.PASS, "resolves under Cowork")
+        # A linked worktree (git worktree add) has a .git file; the check must
+        # follow it to the worktree HEAD and the shared config.
+        main_repo = root / "cowork-main"
+        touch(main_repo / ".git" / "HEAD", "ref: refs/heads/main\n")
+        touch(main_repo / ".git" / "config", mirror_config.replace("\tremote = origin", "\tremote = upstream"))
+        wt_git_dir = main_repo / ".git" / "worktrees" / "cowork-wt"
+        touch(wt_git_dir / "HEAD", "ref: refs/heads/main\n")
+        touch(wt_git_dir / "commondir", "../..\n")
+        worktree_root = root / "cowork-wt"
+        touch(worktree_root / "SKILL.md", "# Installed skill\n")
+        touch(worktree_root / ".git", f"gitdir: {wt_git_dir}\n")
+        check = verify.check_cowork_mirror(worktree_root, "cowork", verify.CHANNEL_GIT)
+        expect_status(check, verify.WARN, "'upstream' remote")
+        touch(wt_git_dir / "HEAD", "0123456789abcdef0123456789abcdef01234567\n")
+        check = verify.check_cowork_mirror(worktree_root, "cowork", verify.CHANNEL_GIT)
+        expect_status(check, verify.PASS, "does not point directly")
+        touch(worktree_root / ".git", "gitdir: ../cowork-main/.git/worktrees/cowork-wt\n")
+        check = verify.check_cowork_mirror(worktree_root, "cowork", verify.CHANNEL_GIT)
+        expect_status(check, verify.PASS, "does not point directly")
+        touch(
+            wt_git_dir / "config.worktree",
+            "[remote \"origin\"]\n\turl = https://github.com/cathrynlavery/diagram-design.git\n",
+        )
+        check = verify.check_cowork_mirror(worktree_root, "cowork", verify.CHANNEL_GIT)
+        expect_status(check, verify.PASS, "does not point directly")
+        main_config = (main_repo / ".git" / "config").read_text(encoding="utf-8")
+        touch(main_repo / ".git" / "config", main_config + "[extensions]\n\tworktreeConfig = true\n")
+        check = verify.check_cowork_mirror(worktree_root, "cowork", verify.CHANNEL_GIT)
+        expect_status(check, verify.WARN, "'origin' remote")
+        touch(worktree_root / ".git", "gitdir: ../missing/.git/worktrees/cowork-wt\n")
+        check = verify.check_cowork_mirror(worktree_root, "cowork", verify.CHANNEL_GIT)
+        expect_status(check, verify.WARN, "worktree .git file")
+        check = verify.check_pi_install_pinning(worktree_root, "pi", verify.CHANNEL_GIT)
+        expect_status(check, verify.WARN, "Could not read .git/HEAD")
         check = verify.check_cowork_mirror(missing_skill_root, None, verify.CHANNEL_COPIED)
         expect_status(check, verify.PASS, "not cowork")
-        print("OK: Cowork mirror check fails without skill resolution, warns when the install remote is public or unreadable, passes a private origin beside a public upstream, and redacts remote credentials")
+        print("OK: Cowork mirror check fails without skill resolution, warns when the install remote is public or unreadable, passes a private origin beside a public upstream, follows linked worktrees, and redacts remote credentials")
 
         check = verify.check_common_path_mistakes(
             missing_skill_root, unrelated_project, "claude-code", verify.CHANNEL_MARKETPLACE
