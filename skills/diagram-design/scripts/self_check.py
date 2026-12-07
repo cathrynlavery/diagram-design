@@ -989,17 +989,7 @@ class TextFitParser(HTMLParser):
         rects = self.svgs[-1]["rects"]
         assert isinstance(rects, list)
         anchor = (style or {}).get("text-anchor", "start").strip().casefold()
-        faint = paint is None
-        if paint is not None:
-            op_alpha = paint_alpha(paint.get("opacity", "1"))
-            fill_alpha = paint_alpha(paint.get("fill", "black"))
-            fop_alpha = paint_alpha(paint.get("fill-opacity", "1"))
-            if op_alpha is None or fop_alpha is None:
-                faint = True
-            else:
-                effective_alpha = op_alpha * fop_alpha * (1.0 if fill_alpha is None else fill_alpha)
-                faint = effective_alpha < FAINT_ALPHA
-        lines.append({"x": x, "y": y, "anchor": anchor, "faint": faint, "runs": [], "rects": len(rects)})
+        lines.append({"x": x, "y": y, "anchor": anchor, "runs": [], "rects": len(rects)})
 
     def handle_data(self, data: str) -> None:
         if self._text is None or not self._frames:
@@ -1008,11 +998,11 @@ class TextFitParser(HTMLParser):
         assert isinstance(lines, list)
         if not lines:
             return
-        style = self._frames[-1][2]
+        style, paint = self._frames[-1][2], self._frames[-1][3]
         if style is None:
             self._text["static"] = False
             return
-        lines[-1]["runs"].append((data, style))
+        lines[-1]["runs"].append((data, style, is_faint_paint(paint)))
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.casefold()
@@ -1028,6 +1018,65 @@ class TextFitParser(HTMLParser):
             self._text = None
 
 
+def is_faint_paint(paint: dict[str, str] | None) -> bool:
+    """True when text paint is unknown, transparent, or too faint to read as foreground."""
+    if paint is None:
+        return True
+    op_alpha = paint_alpha(paint.get("opacity", "1"))
+    fill_alpha = paint_alpha(paint.get("fill", "black"))
+    fop_alpha = paint_alpha(paint.get("fill-opacity", "1"))
+    if op_alpha is None or fop_alpha is None:
+        return True
+    effective_alpha = op_alpha * fop_alpha * (1.0 if fill_alpha is None else fill_alpha)
+    return effective_alpha < FAINT_ALPHA
+
+
+def visible_label_spans(
+    runs: list[tuple[str, dict[str, str], bool]],
+    widths: list[float],
+    x: float,
+    y: float,
+    start: float,
+) -> list[tuple[str, float, float, float, float, float]]:
+    """Return collision spans for visible contiguous text run groups."""
+    spans: list[tuple[str, float, float, float, float, float]] = []
+    group: list[tuple[str, dict[str, str], float, float]] = []
+
+    def flush() -> None:
+        if not group:
+            return
+        raw_text = "".join(r for r, _s, _rs, _re in group)
+        if not raw_text.strip():
+            group.clear()
+            return
+        g_start = group[0][2]
+        g_end = group[-1][3]
+        first_run, first_style, _, _ = group[0]
+        last_run, last_style, _, _ = group[-1]
+        lead = len(first_run) - len(first_run.lstrip())
+        trail = len(last_run) - len(last_run.rstrip())
+        if lead:
+            g_start += text_run_width(first_run[:lead], first_style) or 0.0
+        if trail:
+            g_end -= text_run_width(last_run[len(last_run) - trail :], last_style) or 0.0
+        g_size = max(font_size_px(s) or 0.0 for _r, s, _rs, _re in group)
+        if g_size > 0 and g_end > g_start:
+            spans.append((raw_text.strip(), x, y, g_start, g_end, g_size))
+        group.clear()
+
+    cursor = start
+    for (run, run_style, faint), run_width in zip(runs, widths):
+        run_end = cursor + run_width
+        if faint:
+            if run.strip():
+                flush()
+        elif run:
+            group.append((run, run_style, cursor, run_end))
+        cursor = run_end
+    flush()
+    return spans
+
+
 def rect_area(rect: tuple) -> float:
     return (rect[2] - rect[0]) * (rect[3] - rect[1])
 
@@ -1038,9 +1087,7 @@ def is_node_rect(rect: tuple, papers: set[str | None]) -> bool:
     width, height = rx1 - rx0, ry1 - ry0
     if width < FREE_NODE_MIN_WIDTH or height < FREE_NODE_MIN_HEIGHT:
         return False
-    if rfill in papers:
-        return False
-    if fill_alpha is not None and fill_alpha >= FAINT_ALPHA:
+    if rfill not in papers and fill_alpha is not None and fill_alpha >= FAINT_ALPHA:
         return True
     return bool(
         rstroked
@@ -1068,7 +1115,8 @@ def check_free_text_collisions(
             if rx0 <= x <= rx1 and ry0 <= y <= ry1:
                 continue
             overlap = min(end, rx1) - max(start, rx0)
-            if overlap > tolerance and min(bottom, ry1) > max(top, ry0):
+            overlap_y = min(bottom, ry1) - max(top, ry0)
+            if overlap > tolerance and overlap_y > tolerance:
                 errors.append(
                     f"svg {number}: free-standing text {label!r} at ({x:g}, {y:g}) "
                     f"is about {end - start:.0f}px wide and overlaps node rect "
@@ -1109,17 +1157,18 @@ def check_text_fit(source: str, errors: list[str]) -> None:
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
         free_labels: list[tuple[str, float, float, float, float, float]] = []
         for line in lines:
-            runs = [(re.sub(r"\s+", " ", run), style) for run, style in line["runs"]]
-            text = "".join(run for run, _style in runs)
+            raw_runs = [(re.sub(r"\s+", " ", run), style, faint) for run, style, faint in line["runs"]]
+            text = "".join(run for run, _style, _faint in raw_runs)
             if not text.strip():
                 continue
-            runs[0] = (runs[0][0].lstrip(), runs[0][1])
-            runs[-1] = (runs[-1][0].rstrip(), runs[-1][1])
-            widths = [text_run_width(run, style) for run, style in runs]
+            raw_runs[0] = (raw_runs[0][0].lstrip(), raw_runs[0][1], raw_runs[0][2])
+            raw_runs[-1] = (raw_runs[-1][0].rstrip(), raw_runs[-1][1], raw_runs[-1][2])
+            widths = [text_run_width(run, style) for run, style, _faint in raw_runs]
             if any(width is None for width in widths):
                 continue
             width = sum(widths)
-            size = max(font_size_px(style) or 0.0 for _run, style in runs)
+            size = max(font_size_px(style) or 0.0 for _run, style, _faint in raw_runs)
+            runs = [(run, style) for run, style, _faint in raw_runs]
             x, y = line["x"], line["y"]
             anchor = line["anchor"]
             start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
@@ -1136,11 +1185,13 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                 if rect[5] or (rect[4] is not None and rect[4] not in papers)
             ]
             if not visible:
-                if not line.get("faint") and size > 0:
-                    free_labels.append((text.strip(), x, y, start, start + width, size))
+                free_labels.extend(visible_label_spans(raw_runs, widths, x, y, start))
                 continue
             box = min(visible, key=rect_area)
-            if min(rect_area(rect) for rect in behind) < rect_area(box) or box[4] is None:
+            if min(rect_area(rect) for rect in behind) < rect_area(box):
+                free_labels.extend(visible_label_spans(raw_runs, widths, x, y, start))
+                continue
+            if box[4] is None:
                 continue
             left, right = box[0], box[2]
             overshoot = max(left - start, start + width - right)

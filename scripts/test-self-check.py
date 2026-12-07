@@ -580,6 +580,54 @@ def main() -> int:
         ">HTTPS RICHIESTE IN ENTRATA</text>",
         "overlaps node rect",
     )
+    check_fail(
+        "free-standing label overlapping paper-filled outlined node card",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            '<rect x="170" y="128" width="200" height="104" rx="8" fill="#f5f5f5" stroke="#2d3142"/>'
+            '<text x="140" y="170" font-size="10">PAPER CARD OVERLAP LABEL</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "masked arrow label inside dashed zone running into neighbouring node",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            '<rect x="40" y="40" width="420" height="220" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<rect x="220" y="100" width="140" height="60" fill="#ffffff" stroke="#2d3142"/>'
+            '<rect x="145" y="118" width="60" height="20" fill="#f5f5f5"/>'
+            '<text x="175" y="132" font-size="10" text-anchor="middle">HTTPS VERY LONG ARROW LABEL</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_source_pass(
+        "short masked arrow label inside dashed zone passes",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            '<rect x="40" y="40" width="420" height="220" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<rect x="220" y="100" width="140" height="60" fill="#ffffff" stroke="#2d3142"/>'
+            '<rect x="145" y="118" width="60" height="20" fill="#f5f5f5"/>'
+            '<text x="175" y="132" font-size="10" text-anchor="middle">HTTPS</text>'
+        ),
+    )
+    tspan_node = '<rect x="140" y="40" width="140" height="56" fill="#ffffff" stroke="#2d3142"/>'
+    check_source_pass(
+        "visible short prefix followed by invisible tspan fill=none passes",
+        free_svg(
+            tspan_node
+            + '<text x="40" y="68" font-size="10">A<tspan fill="none">VERY LONG INVISIBLE TEXT EXTENDING INTO NODE</tspan></text>'
+        ),
+    )
+    check_fail(
+        "visible tspan after invisible text colliding with node rejected",
+        free_svg(
+            tspan_node
+            + '<text x="90" y="68" font-size="10"><tspan fill="none">INVIS</tspan>COLLIDING TEXT</text>'
+        ),
+        "overlaps node rect",
+    )
     overflowing_assets = []
     for asset in sorted(ASSET_DIR.glob("*.html")):
         fit_errors: list[str] = []
