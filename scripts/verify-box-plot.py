@@ -811,9 +811,25 @@ def literal_accent(value: str) -> bool:
     return False
 
 
-def css_sources(source: str) -> list:
+def style_body(match, document) -> str:
+    """CSS text a browser parses from one <style> block.
+
+    In HTML5, <style> inside SVG foreign content parses character references
+    before handing the text to CSS, whereas an HTML <style> is raw text and
+    keeps them literal.
+    """
+    body = match.group("body")
+    if document is not None and match.start() in document.svg_scope:
+        return html.unescape(body)
+    return body
+
+
+def css_sources(source: str, document=None) -> list:
     """Cleaned CSS from every <style> block and every element's inline style."""
-    chunks = [clean_css_value(match.group("body")) for match in STYLE_RE.finditer(source)]
+    if document is None and STYLE_RE.search(source):
+        document = SelectorDocument(source)
+    chunks = [clean_css_value(style_body(match, document))
+              for match in STYLE_RE.finditer(source)]
     for match in OPEN_TAG_RE.finditer(source):
         style = attrs_of(match.group("attrs")).get("style", "")
         if style:
@@ -821,7 +837,7 @@ def css_sources(source: str) -> list:
     return chunks
 
 
-def matching_properties(source: str, matcher) -> set:
+def matching_properties(source: str, matcher, document=None) -> set:
     """Custom properties whose value matches, or refers on to a match.
 
     Declarations are read from every <style> block and inline style in the
@@ -830,7 +846,7 @@ def matching_properties(source: str, matcher) -> set:
     var() fallback is part of the value, so it is read too.
     """
     matched, used_by = set(), {}
-    for chunk in css_sources(source):
+    for chunk in css_sources(source, document):
         for found in CUSTOM_PROP_RE.finditer(chunk):
             name, value = found.group(1), found.group(2)
             if matcher(value):
@@ -846,14 +862,15 @@ def matching_properties(source: str, matcher) -> set:
     return matched
 
 
-def accent_properties(source: str) -> set:
+def accent_properties(source: str, document=None) -> set:
     """Custom properties whose value is, or refers on to, the accent."""
-    return matching_properties(source, literal_accent)
+    return matching_properties(source, literal_accent, document)
 
 
-def currentcolor_properties(source: str) -> set:
+def currentcolor_properties(source: str, document=None) -> set:
     """Custom properties whose value is, or refers on to, currentColor."""
-    return matching_properties(source, lambda value: bool(CURRENTCOLOR_RE.search(value)))
+    return matching_properties(
+        source, lambda value: bool(CURRENTCOLOR_RE.search(value)), document)
 
 
 def is_accent(value: str, accent_vars: set) -> bool:
@@ -925,8 +942,10 @@ def selector_paints(source: str, document=None) -> list:
     ((property, value), ...)) entry per accepted rule alternative.
     """
     rules = []
+    if document is None and STYLE_RE.search(source):
+        document = SelectorDocument(source)
     for match in STYLE_RE.finditer(source):
-        css = blank_css_comments(match.group("body"))
+        css = blank_css_comments(style_body(match, document))
         for rule in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
             declared = [(property.lower(), value.strip().lower())
                         for property, value in PAINT_PAIR_RE.findall(rule.group(2))]
@@ -1306,8 +1325,10 @@ def selector_rules(source: str, wanted, document=None) -> list:
     HTML where implicit end tags can change the parsed structure.
     """
     rules = []
+    if document is None and STYLE_RE.search(source):
+        document = SelectorDocument(source)
     for match in STYLE_RE.finditer(source):
-        body = match.group("body")
+        body = style_body(match, document)
         variants = [blank_css_comments(body)]
         if "\\" in body or html.unescape(body) != body:
             variants.append(blank_comments_outside_strings(body))
@@ -1419,14 +1440,14 @@ def view_x_span(source: str) -> tuple:
 
 
 def parse_series(source: str, findings: list, name: str) -> list:
-    accent_vars = accent_properties(source)
-    cc_vars = currentcolor_properties(source)
+    document = SelectorDocument(source)
+    accent_vars = accent_properties(source, document)
+    cc_vars = currentcolor_properties(source, document)
     paper = figure_paper(source)
     hidden = nonrendering_spans(source)
     series = []
     groups = groups_of(source)
     containers = svg_containers_of(source)
-    document = SelectorDocument(source)
     paint_rules = selector_paints(source, document)
     # fail closed: no cascade, so a later rule that restores visibility does not clear a hide
     hide_rules = selector_rules(source, lambda css: declares_hidden(css, ("opacity",)), document)

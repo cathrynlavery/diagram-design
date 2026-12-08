@@ -1256,6 +1256,12 @@ def run_cases(h: Harness) -> int:
          [(AUTH_G, '<g class="x"></g>' + AUTH_G),
           styled('.x + [data-name="Auth"]{color:#bf4520}'),
           (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an SVG <style> character reference stroke:&#99;urrentColor paired with color:#bf4520",
+         [(AUTH_G, '<style>[data-name="Auth"]{color:#bf4520}'
+           '[data-name="Auth"] rect{stroke:&#99;urrentColor}</style>' + AUTH_G)]),
+        ("an SVG <style> character reference in custom property and color:&#35;bf4520",
+         [(AUTH_G, '<style>:root{--cc:&#x63;urrentColor}[data-name="Auth"]{color:&#35;bf4520}'
+           '[data-name="Auth"] rect{stroke:var(--cc)}</style>' + AUTH_G)]),
     ):
         h.expect_findings(
             "%s on a muted series is one finding" % title,
@@ -1505,6 +1511,8 @@ def run_cases(h: Harness) -> int:
         ("an impossible sibling combinator color:#bf4520 does not reach currentColor",
          [styled('.missing + [data-name="Auth"]{color:#bf4520}'),
           (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an HTML <style> character reference stroke:&#99;urrentColor stays literal outside <svg>",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:&#99;urrentColor}')]),
     ):
         h.expect_clean("%s passes" % title, shipped_with(*swaps))
 
