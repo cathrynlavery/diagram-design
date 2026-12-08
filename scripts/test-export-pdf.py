@@ -450,6 +450,59 @@ def require_diagram_exports(tmp: Path) -> None:
         raise AssertionError(f"expected single-page dark PDF, got {len(dark_boxes)}")
     print(f"OK: dark exact-bounds PDF verified ({dark_out.stat().st_size} bytes)")
 
+    # Ancestor-scoped CSS rules, body <style>, sibling <svg><defs>, and wrapper
+    # pseudo-elements / aspect-ratio / individual transforms must behave cleanly
+    # in both diagram-only exact-bounds and --page-size modes.
+    scoped_src = tmp / "ancestor-scoped-color.html"
+    scoped_src.write_text(
+        "<!doctype html><html><head><style>"
+        "body::before { content: ''; display: block; height: 60px; }"
+        ".diagram-container::before { content: ''; display: block; height: 60px; }"
+        ".diagram-container { aspect-ratio: 1 / 3; scale: 0.3; translate: 40px 40px; }"
+        "</style></head>"
+        "<body>"
+        "<style>.diagram-container rect.body-styled { fill: #ff0000; }</style>"
+        "<div class='diagram-container'>"
+        "<svg viewBox='0 0 100 100'>"
+        "<rect class='body-styled' width='50' height='100'/>"
+        "<rect x='50' width='50' height='100' fill='url(#shared-grad)'/>"
+        "</svg>"
+        "</div>"
+        "<svg width='0' height='0'><defs>"
+        "<linearGradient id='shared-grad'><stop offset='0%' stop-color='#00ff00'/></linearGradient>"
+        "</defs></svg>"
+        "</body></html>\n",
+        encoding="utf-8",
+    )
+    for label, extra_args in (("exact-bounds", []), ("a4", ["--page-size", "a4"])):
+        scoped_out = tmp / f"ancestor-scoped-{label}.pdf"
+        r = run_cli(*extra_args, str(scoped_src), str(scoped_out))
+        if r.returncode != 0:
+            raise AssertionError(f"ancestor-scoped {label} export failed ({r.returncode}): {r.stderr}")
+        pdf_bytes = scoped_out.read_bytes()
+        scoped_boxes = parse_pdf_mediaboxes(pdf_bytes)
+        if len(scoped_boxes) != 1:
+            raise AssertionError(
+                f"wrapper pseudo-element or aspect-ratio caused {len(scoped_boxes)} pages in {label} PDF"
+            )
+        streams = []
+        for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.DOTALL):
+            raw = match.group(1)
+            try:
+                streams.append(zlib.decompress(raw))
+            except zlib.error:
+                streams.append(raw)
+        joined = b"\n".join(streams)
+        if b"1 0 0 rg" not in joined:
+            raise AssertionError(
+                f"ancestor-scoped red fill lost in {label} diagram-only PDF (expected '1 0 0 rg')"
+            )
+        if b"0 1 0" not in pdf_bytes and b"0 1 0" not in joined:
+            raise AssertionError(
+                f"sibling SVG <defs> gradient fill lost in {label} diagram-only PDF"
+            )
+    print("OK: ancestor-scoped colors, body styles, sibling defs, and wrapper resets verified")
+
     # Animated diagram (?motion=static enforcement). The final frame has to carry
     # the last step's labels; a header-only check would accept a blank page.
     anim_src = ASSETS / "example-policy-trace-animated.html"
