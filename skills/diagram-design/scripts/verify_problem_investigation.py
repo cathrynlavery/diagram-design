@@ -112,6 +112,19 @@ def _transparent(value: str) -> bool:
     return False
 
 
+def _invisible_stroke(properties: dict[str, str]) -> bool:
+    if _transparent(properties.get("stroke", "black")):
+        return True
+    if "stroke-width" not in properties:
+        return False
+    value = re.sub(r"\s*!\s*important\s*$", "", properties["stroke-width"]).strip().casefold()
+    try:
+        width = float(value.removesuffix("px"))
+        return not math.isfinite(width) or width <= 0
+    except ValueError:
+        return True  # Static width cannot be established.
+
+
 def _drawable(tag: str, data: dict[str, str]) -> bool:
     if tag not in {"path", "line"} or not data.get("stroke") or _transparent(data["stroke"]):
         return False
@@ -155,7 +168,7 @@ class _Parser(HTMLParser):
         self.stack: list[dict] = []
         sheet = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style\s*>", source, re.I | re.S))
         self.hidden_text_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _transparent(_declarations(body).get("fill", "black")) for selector in selectors.split(",")]
-        self.hidden_edge_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _transparent(_declarations(body).get("stroke", "black")) for selector in selectors.split(",")]
+        self.hidden_edge_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _invisible_stroke(_declarations(body)) for selector in selectors.split(",")]
         self.hidden_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _hides(_declarations(body)) for selector in selectors.split(",")]
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:

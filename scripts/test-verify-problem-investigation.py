@@ -223,5 +223,10 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
         self.assert_error(source, 'drawable connector')
 
 
+    def test_rejects_stylesheet_zero_width_dependency(self):
+        source = self.source.replace('</style>', '[data-problem-from]{stroke-width:0;marker-end:none}</style>', 1)
+        self.assert_error(source, 'drawable connector')
+
+
 if __name__ == "__main__":
     unittest.main()
