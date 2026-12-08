@@ -1186,11 +1186,115 @@ def run_cases(h: Harness) -> int:
          [styled('g[data-name="Auth"] [data-role="box"]{fill:#bf4520}')]),
         ("a prefix attribute selector painting var(--color-accent)",
          [styled('[data-name^="Au"] rect{stroke:var(--color-accent)}')]),
+        # currentColor resolves to the element's inherited CSS `color` (#487 item 5).
+        ("a stylesheet color:#bf4520 paired with stroke:currentColor",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:currentColor}')]),
+        ("an inline style color:var(--color-accent) on the series group with stroke=\"currentColor\"",
+         [(AUTH_G, '<g style="color:var(--color-accent)" data-name="Auth"'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("a color=\"#bf4520\" presentation attribute with inline style fill:currentColor",
+         [(AUTH_BOX, AUTH_BOX.replace("/>", ' color="#bf4520" style="fill:currentColor"/>'))]),
+        ("an accent color inherited from <svg> paired with stroke=\"currentColor\"",
+         [('<svg viewBox="0 0 1000 500"', '<svg style="color:#bf4520" viewBox="0 0 1000 500"'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an inherited stroke=\"currentColor\" on the series group paired with stylesheet color:#bf4520",
+         [(AUTH_G, '<g stroke="currentColor" data-name="Auth"'),
+          styled('[data-name="Auth"]{color:#bf4520}')]),
+        ("a custom property resolving to currentColor paired with accent color",
+         [auth_fill('fill="var(--color-cc)"'),
+          ("--color-accent: #bf4520;",
+           "--color-accent: #bf4520;\n      --color-cc: currentColor;"),
+          styled('[data-name="Auth"]{color:var(--color-accent)}')]),
+        ("a case-insensitive CURRENTCOLOR stroke paired with an hsl() accent color",
+         [styled('[data-name="Auth"]{color:hsl(14,71%,44%)}[data-name="Auth"] rect{stroke:CURRENTCOLOR}')]),
+        ("an <a> wrapper carrying color:#bf4520 around a stroke=\"currentColor\" box",
+         [(AUTH_BOX, '<a style="color:#bf4520">'
+           + AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"') + '</a>')]),
+        ("a <switch> wrapper carrying color:#bf4520 around a stroke=\"currentColor\" box",
+         [(AUTH_BOX, '<switch style="color:#bf4520">'
+           + AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"') + '</switch>')]),
+        ("an <a> wrapper carrying fill=\"currentColor\" around a box with color:#bf4520",
+         [(AUTH_BOX, '<a fill="currentColor">'
+           + AUTH_BOX.replace("/>", ' style="color:#bf4520"/>') + '</a>')]),
+        ("a nested <g style=\"color:#bf4520\"> around a stroke=\"currentColor\" box",
+         [(AUTH_BOX, '<g style="color:#bf4520">'
+           + AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"') + '</g>')]),
+        ("a page ancestor .frame{color:#bf4520} paired with stroke=\"currentColor\"",
+         [styled(".frame{color:#bf4520}"),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("a CSS backslash escape stroke:currentC\\olor paired with color:#bf4520",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:currentC\\olor}')]),
+        ("a hex CSS escape stroke:cur\\72 entColor paired with color:#bf4520",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:cur\\72 entColor}')]),
+        ("an escaped var() call stroke:v\\61 r(--color-cc) resolving to currentColor",
+         [styled(':root{--color-cc:currentColor}[data-name="Auth"]{color:#bf4520}'
+                 '[data-name="Auth"] rect{stroke:v\\61 r(--color-cc)}')]),
+        ("a CSS comment inside a custom property --cc/* */:currentColor",
+         [styled(':root{--cc/* */:currentColor}[data-name="Auth"]{color:#bf4520}'
+                 '[data-name="Auth"] rect{stroke:var(--cc)}')]),
+        ("a CSS comment inside var(/* */--c1) chaining to currentColor",
+         [styled(':root{--c1:currentColor;--c2:var(/* */--c1)}[data-name="Auth"]{color:#bf4520}'
+                 '[data-name="Auth"] rect{stroke:var(--c2)}')]),
+        ("a CSS comment with a quote before currentColor in a custom property",
+         [styled(':root{--cc: /* " */ currentColor;}[data-name="Auth"]{color:#bf4520}'
+                 '[data-name="Auth"] rect{stroke:var(--cc)}')]),
+        ("an inline HTML entity &#x63;urrentColor in a custom property",
+         [(AUTH_G, '<g style="--cc: &#x63;urrentColor; color: #bf4520" data-name="Auth"'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="var(--cc)"'))]),
+        ("a presentation attribute stroke=\"var(/* */--cc)\" resolving to currentColor",
+         [styled(':root{--cc:currentColor}[data-name="Auth"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="var(/* */--cc)"'))]),
+        ("a color/* x */:#bf4520 rule in the same <style> as an escaped currentC\\olor",
+         [styled('[data-name="Auth"]{color/* x */:#bf4520}[data-name="Auth"] rect{stroke:currentC\\olor}')]),
+        ("a var(--missing, currentColor) fallback paired with accent color",
+         [styled('[data-name="Auth"]{color:#bf4520 !important}'
+                 '[data-name="Auth"] rect{stroke:var(--missing, currentColor) !important}')]),
+        ("a <path> with inline color:#bf4520 and escaped fill:currentC\\olor",
+         [(AUTH_BOX, AUTH_BOX
+           + '<path d="M196 64 h20 v32 h-20 z" style="color:#bf4520;fill:currentC\\olor"/>')]),
+        ("a sibling combinator rule setting color:#bf4520 with stroke=\"currentColor\"",
+         [(AUTH_G, '<g class="x"></g>' + AUTH_G),
+          styled('.x + [data-name="Auth"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an SVG <style> character reference stroke:&#99;urrentColor paired with color:#bf4520",
+         [(AUTH_G, '<style>[data-name="Auth"]{color:#bf4520}'
+           '[data-name="Auth"] rect{stroke:&#99;urrentColor}</style>' + AUTH_G)]),
+        ("an SVG <style> character reference in custom property and color:&#35;bf4520",
+         [(AUTH_G, '<style>:root{--cc:&#x63;urrentColor}[data-name="Auth"]{color:&#35;bf4520}'
+           '[data-name="Auth"] rect{stroke:var(--cc)}</style>' + AUTH_G)]),
+        ("an SVG <style> CDATA section painting color:#bf4520 with stroke:currentColor",
+         [(AUTH_G, '<style><![CDATA[[data-name="Auth"]{color:#bf4520}'
+           '[data-name="Auth"] rect{stroke:currentColor}]]></style>' + AUTH_G)]),
     ):
         h.expect_findings(
             "%s on a muted series is one finding" % title,
             shipped_with(*swaps), 1, "at most one focal",
         )
+    h.expect_findings(
+        "an <a> wrapper around a series carrying color:#bf4520 with stroke=\"currentColor\" is one finding",
+        shipped_with(
+            (AUTH_G, '<a style="color:#bf4520">' + AUTH_G),
+            (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"')),
+            ('      </g>\n      <g data-name="Catalog"',
+             '      </g></a>\n      <g data-name="Catalog"'),
+        ),
+        1, "at most one focal",
+    )
+    h.expect_findings(
+        "an implied <body> rule body{color:#bf4520} paired with stroke=\"currentColor\" is one finding",
+        shipped_with(
+            styled('body{color:#bf4520}[data-name="Auth"] rect{stroke:currentColor}'),
+            ("<body>", ""), ("</body>", ""),
+        ),
+        1, "at most one focal",
+    )
+    h.expect_findings(
+        "dark accent #f08a59 via color + currentColor on a muted series is one finding",
+        shipped_with(
+            styled('[data-name="Auth"]{color:#f08a59}[data-name="Auth"] rect{stroke:currentColor}'),
+            index=1),
+        1, "at most one focal",
+    )
     h.expect_findings(
         "an hsl() spelling of the dark accent on a muted series is one finding",
         shipped_with(
@@ -1383,6 +1487,38 @@ def run_cases(h: Harness) -> int:
         ("a type selector painting a muted stroke", [styled("line{stroke:#4f5d75}")]),
         ("a series group that states visibility and a nonzero opacity",
          [(AUTH_G, '<g visibility="visible" opacity="0.9" data-name="Auth"')]),
+        ("stroke=\"currentColor\" on a muted box when inherited color is house ink",
+         [(AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an accent color on a muted series that never uses currentColor",
+         [styled('[data-name="Auth"]{color:#bf4520}')]),
+        ("accent color on the focal series while a muted sibling uses stroke=\"currentColor\"",
+         [styled('[data-name="Checkout"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("background-color:#bf4520 does not count as CSS color for currentColor",
+         [styled('[data-name="Auth"]{background-color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("fill:url(#currentColor) under accent color is not the currentColor keyword",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{fill:url(#currentColor)}')]),
+        ("a commented-out /* --muted: currentColor; */ does not taint --muted",
+         [styled(':root{--muted:#4f5d75;/* --muted:currentColor; */}'
+                 '[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:var(--muted)}')]),
+        ("disjoint sibling <g>s with accent color and currentColor do not combine",
+         [(AUTH_BOX, '<g style="color:#bf4520"><line x1="0" y1="0" x2="0" y2="0"/></g>'
+           '<g stroke="currentColor">' + AUTH_BOX + '</g>')]),
+        ("an unrelated page element .eyebrow{color:#bf4520} does not reach currentColor",
+         [styled(".eyebrow{color:#bf4520}"),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("<text fill=\"currentColor\"> under accent color is excluded from mark accent",
+         [styled('[data-name="Auth"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX + '<text x="0" y="0" fill="currentColor">note</text>')]),
+        ("an impossible sibling combinator color:#bf4520 does not reach currentColor",
+         [styled('.missing + [data-name="Auth"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an HTML <style> character reference stroke:&#99;urrentColor stays literal outside <svg>",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:&#99;urrentColor}')]),
+        ("an SVG <style> CDATA character reference --cc:&#99;urrentColor stays literal",
+         [(AUTH_G, '<style><![CDATA[:root{--cc:&#99;urrentColor}]]></style>' + AUTH_G),
+          styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:var(--cc)}')]),
     ):
         h.expect_clean("%s passes" % title, shipped_with(*swaps))
 
