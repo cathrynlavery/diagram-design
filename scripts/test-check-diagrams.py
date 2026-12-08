@@ -26,14 +26,22 @@ BROKEN = """<!DOCTYPE html><html><body>
 """
 
 
-def run(cwd: Path, *patterns: str, github: bool = False) -> tuple[int, str, str]:
+def run(
+    cwd: Path,
+    *patterns: str,
+    github: bool = False,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[int, str, str]:
     """Run the runner in cwd; return (exit code, stdout, job summary)."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
     summary = cwd / "summary.md"
     if github:
         env.update(GITHUB_ACTIONS="true", GITHUB_STEP_SUMMARY=str(summary))
+    if extra_env:
+        env.update(extra_env)
     result = subprocess.run([sys.executable, str(RUNNER), *patterns], cwd=cwd, env=env,
-                            capture_output=True, text=True, check=False)
+                            capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            check=False)
     text = summary.read_text(encoding="utf-8") if summary.exists() else ""
     if summary.exists():
         summary.unlink()
@@ -102,6 +110,30 @@ def main() -> int:
         code, out, _ = run(repo)
         expect("no patterns is a usage error", code == 2 and "usage:" in out, out)
 
+        unicode_path = repo / "流程图.html"
+        shutil.copy(EXAMPLE, unicode_path)
+        code, out, _ = run(
+            repo,
+            "*.html",
+            extra_env={"PYTHONUTF8": "1", "PYTHONIOENCODING": "cp1252"},
+        )
+        expect(
+            "non-ASCII file names emit lossless UTF-8 under legacy Windows cp1252 stdout",
+            code == 0 and "OK 流程图.html" in out and "\ufffd" not in out,
+            out,
+        )
+        code, out, _ = run(
+            repo,
+            "*.html",
+            extra_env={"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"},
+        )
+        expect(
+            "non-ASCII file names do not crash under LC_ALL=C without UTF-8 mode",
+            code == 0 and "1 file(s) checked, 0 with problems" in out,
+            out,
+        )
+        unicode_path.unlink()
+
         # The real run step from action.yml, under bash with the inputs the workflow passes.
         step = ACTION.read_text(encoding="utf-8").split("      run: |\n", 1)[1]
         script = "\n".join(line[8:] for line in step.splitlines())
@@ -110,13 +142,13 @@ def main() -> int:
             env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
             env.update(FILES="docs/**/clean.html\n  docs/diagrams/*.html", RUNNER=str(RUNNER))
             result = subprocess.run([bash, "-c", script], cwd=repo, env=env, capture_output=True,
-                                    text=True, check=False)
+                                    text=True, encoding="utf-8", errors="replace", check=False)
             out = result.stdout + result.stderr
             expect("the action step passes new-line separated globs through unexpanded",
                    result.returncode == 0 and "1 file(s) checked, 0 with problems" in out, out)
             env["FILES"] = "docs/**/*.html"
             result = subprocess.run([bash, "-c", script], cwd=repo, env=env, capture_output=True,
-                                    text=True, check=False)
+                                    text=True, encoding="utf-8", errors="replace", check=False)
             expect("the action step fails on a problem", result.returncode == 1, result.stdout)
         else:
             print("SKIP: no POSIX bash to run the action step")
