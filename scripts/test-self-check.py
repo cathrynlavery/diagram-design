@@ -636,6 +636,20 @@ def main() -> int:
         ),
         "overlaps node rect",
     )
+    check_source_pass(
+        "outlined tspan with fill=none and stroke-width=0px ignored as invisible",
+        free_svg(
+            tspan_node
+            + '<text x="40" y="68" font-size="10">A<tspan fill="none" stroke="#2d3142" stroke-width="0px">VERY LONG INVISIBLE TEXT EXTENDING INTO NODE</tspan></text>'
+        ),
+    )
+    check_source_pass(
+        "outlined tspan with fill=none and stroke-width=0.0 ignored as invisible",
+        free_svg(
+            tspan_node
+            + '<text x="40" y="68" font-size="10">A<tspan fill="none" stroke="#2d3142" stroke-width="0.0">VERY LONG INVISIBLE TEXT EXTENDING INTO NODE</tspan></text>'
+        ),
+    )
     overflowing_assets = []
     for asset in sorted(ASSET_DIR.glob("*.html")):
         fit_errors: list[str] = []

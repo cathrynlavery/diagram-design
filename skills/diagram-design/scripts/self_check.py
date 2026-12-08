@@ -87,6 +87,10 @@ FREE_NODE_MIN_WIDTH = 40.0
 FREE_NODE_MIN_HEIGHT = 20.0
 FAINT_ALPHA = 0.15
 LINE_BAND_RATIO = 0.4
+STROKE_WIDTH_RE = re.compile(
+    r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[a-z%]+)?\s*$",
+    re.IGNORECASE,
+)
 # Bidi, vertical and preserved-space text lays out in ways the left-to-right budget can't place.
 TEXT_LAYOUT_PROPERTIES = ("direction", "unicode-bidi", "writing-mode", "white-space", "xml:space")
 # Half a narrow glyph. The budget is an average that runs wide of Geist (about 0.52em
@@ -886,7 +890,7 @@ class TextFitParser(HTMLParser):
             if paint is not None:
                 fill = paint.get("fill", "black")
                 stroke = paint.get("stroke", "none")
-                stroked = stroke not in {"none", "transparent"} and paint.get("stroke-width") != "0"
+                stroked = has_visible_stroke(paint)
                 dashed = paint.get("stroke-dasharray", "none") not in {"", "none"}
                 op_alpha = paint_alpha(paint["opacity"])
                 raw_fill_alpha = paint_alpha(fill)
@@ -1018,6 +1022,18 @@ class TextFitParser(HTMLParser):
             self._text = None
 
 
+def has_visible_stroke(paint: dict[str, str]) -> bool:
+    """True when stroke paint and stroke-width can draw a non-zero stroke."""
+    stroke = paint.get("stroke", "none").strip().casefold()
+    if stroke in {"", "none", "transparent"}:
+        return False
+    raw_width = paint.get("stroke-width")
+    if raw_width is None:
+        return True
+    match = STROKE_WIDTH_RE.match(raw_width)
+    return True if match is None else float(match.group(1)) > 0.0
+
+
 def is_faint_paint(paint: dict[str, str] | None) -> bool:
     """True when text paint is unknown, transparent, or too faint to read as foreground."""
     if paint is None:
@@ -1031,7 +1047,7 @@ def is_faint_paint(paint: dict[str, str] | None) -> bool:
     if op_alpha is None or fop_alpha is None or sop_alpha is None:
         return True
     effective_fill = op_alpha * fop_alpha * (1.0 if fill_alpha is None else fill_alpha)
-    stroked = stroke not in {"none", "transparent"} and paint.get("stroke-width") != "0"
+    stroked = has_visible_stroke(paint)
     effective_stroke = (
         op_alpha * sop_alpha * (1.0 if raw_stroke_alpha is None else raw_stroke_alpha)
         if stroked
