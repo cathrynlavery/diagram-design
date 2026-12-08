@@ -592,6 +592,15 @@ def main() -> int:
         ),
         "overlaps node rect",
     )
+    check_fail(
+        "tall faint dashed optional card with overflowing name rejected",
+        free_svg(
+            '<rect x="80" y="60" width="160" height="120" rx="6" '
+            'fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>'
+            '<text x="160" y="120" font-size="11" text-anchor="middle">EXTREMELY LONG OPTIONAL CARD HEADING TEXT</text>'
+        ),
+        "overflows its 160px box",
+    )
     check_mutation_fail(
         "masked arrow label running into both neighbouring nodes",
         ">HTTPS</text>",
