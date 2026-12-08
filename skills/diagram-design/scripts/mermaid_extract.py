@@ -3058,13 +3058,13 @@ def digest(
                 output.append(
                     f"| {_escape_table(node.id)} | {_escape_table(node.label)} | {node.shape} | "
                     f"{_escape_table(node.stereotype) or '-'} | "
-                    f"{node.depth} | {node.parent or '-'} | {node.in_degree}/{node.out_degree} | "
+                    f"{node.depth} | {_escape_table(node.parent or '') or '-'} | {node.in_degree}/{node.out_degree} | "
                     f"{_escape_table('; '.join(node.fields)) or '-'} |"
                 )
             else:
                 output.append(
                     f"| {_escape_table(node.id)} | {_escape_table(node.label)} | {node.shape} | "
-                    f"{node.depth} | {node.parent or '-'} | {node.in_degree}/{node.out_degree} | "
+                    f"{node.depth} | {_escape_table(node.parent or '') or '-'} | {node.in_degree}/{node.out_degree} | "
                     f"{_escape_table('; '.join(node.fields)) or '-'} |"
                 )
         if len(diagram.nodes) > max_rows:

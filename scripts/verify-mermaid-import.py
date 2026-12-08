@@ -2048,6 +2048,26 @@ def check_class_diagram(tmp: Path) -> None:
         fail(f"trailing class comment changed the labels: {commented['edges']!r}")
     if commented["notes"] != ["n"]:
         fail(f"trailing class comment changed the note: {commented['notes']!r}")
+    namespaced_markdown = run_extract(
+        [
+            str(
+                _write_mmd(
+                    tmp,
+                    "namespace-markup.mmd",
+                    "classDiagram\nnamespace `p|q <b>x</b>` {\n    class A\n}\n",
+                )
+            )
+        ]
+    )
+    namespaced_rows = [
+        line
+        for line in namespaced_markdown.splitlines()
+        if " | class | " in line and line.endswith("| 0/0 | - |")
+    ]
+    if len(namespaced_rows) != 1 or namespaced_rows[0].count(" | ") != 7:
+        fail(f"namespace text changed the class table shape: {namespaced_rows!r}")
+    if "| p\\|q &lt;b&gt;x&lt;/b&gt; |" not in namespaced_rows[0]:
+        fail(f"namespace parent was not escaped in Markdown: {namespaced_rows!r}")
     expect_error(
         [str(_write_mmd(tmp, "dangling.mmd", "classDiagram\nA -->\n")), "--json"],
         "malformed edge at line 2",
