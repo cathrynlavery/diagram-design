@@ -258,6 +258,49 @@ def check_review_regressions(tmp: Path) -> None:
     if set(nodes) != {"A", "B"} or nodes["A"]["fields"] != ["+id: int"]:
         fail(f"inline class body became an id or lost its member: {diagram['nodes']}")
     expect_error([str(write_puml(tmp, "tail-junk.puml", "participant A extra\nA -> A : x"))], "malformed statement at line 2")
+
+    # Relationship direction drives entry_points, terminals, and cycle detection.
+    seq_oneway = extract_json(write_puml(tmp, "dir-seq-oneway.puml", "participant A\nparticipant B\nA -> B : go"))
+    if (
+        seq_oneway["analysis"]["entry_points"] != ["A"]
+        or seq_oneway["analysis"]["terminals"] != ["B"]
+        or seq_oneway["analysis"]["has_cycle"] is not False
+    ):
+        fail(f"one-way sequence direction analysis drifted: {seq_oneway['analysis']}")
+
+    seq_bidir = extract_json(write_puml(tmp, "dir-seq-bidir.puml", "participant A\nparticipant B\nA <-> B : sync"))
+    if (
+        seq_bidir["analysis"]["entry_points"] != []
+        or seq_bidir["analysis"]["terminals"] != []
+        or seq_bidir["analysis"]["has_cycle"] is not True
+    ):
+        fail(f"bidirectional sequence direction analysis drifted: {seq_bidir['analysis']}")
+
+    cls_bidir = extract_json(write_puml(tmp, "dir-cls-bidir.puml", "class A\nclass B\nA <--> B"))
+    if (
+        cls_bidir["analysis"]["entry_points"] != []
+        or cls_bidir["analysis"]["terminals"] != []
+        or cls_bidir["analysis"]["has_cycle"] is not True
+    ):
+        fail(f"bidirectional class direction analysis drifted: {cls_bidir['analysis']}")
+
+    cls_undir = extract_json(write_puml(tmp, "dir-cls-undir.puml", "class A\nclass B\nA -- B"))
+    if (
+        cls_undir["analysis"]["entry_points"] != []
+        or cls_undir["analysis"]["terminals"] != []
+        or cls_undir["analysis"]["has_cycle"] is not False
+    ):
+        fail(f"undirected class direction analysis drifted: {cls_undir['analysis']}")
+
+    for name, body in (
+        ("dir-tri-ca.puml", "class A\nclass B\nclass C\nA -- B\nB -- C\nC -- A"),
+        ("dir-tri-ac.puml", "class A\nclass B\nclass C\nA -- B\nB -- C\nA -- C"),
+        ("dir-mixed-cycle.puml", "class A\nclass B\nclass C\nA --> B\nB -- C\nC --> A"),
+    ):
+        tri = extract_json(write_puml(tmp, name, body))
+        if tri["analysis"]["has_cycle"] is not True:
+            fail(f"expected cycle in {name}: {tri['analysis']}")
+    ok("relationship direction analysis honors one-way, bidirectional, undirected, and mixed cycles")
     expect_error([str(write_puml(tmp, "class-junk.puml", "class A extends B\nA --> C"))], "malformed statement at line 2")
 
     # Exact ids are case-sensitive.
