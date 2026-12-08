@@ -268,11 +268,48 @@ def keywords(title: str) -> list:
     return words[:6]
 
 
+class _CliStdin:
+    """Decode CLI stdin as strict UTF-8, falling back to the original codepage."""
+
+    def __init__(self, stream) -> None:
+        self._stream = stream
+
+    def read(self) -> str:
+        raw = self._stream.buffer.read()
+        try:
+            text = raw.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            text = raw.decode(getattr(self._stream, "encoding", None) or "utf-8", errors="replace")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+
+    def __getattr__(self, name: str):
+        return getattr(self._stream, name)
+
+
+def _configure_stdio_utf8() -> None:
+    """Use UTF-8 for CLI stdio even when Windows selects a legacy codepage."""
+    for stream, errors in (
+        (sys.stdout, "strict"),
+        (sys.stderr, "replace"),
+    ):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors=errors)
+    if getattr(sys.stdin, "buffer", None) is not None:
+        sys.stdin = _CliStdin(sys.stdin)
+
+
 def gh_ready() -> str | None:
     """None when gh is installed and logged in, else the reason it can't be used."""
     if not shutil.which("gh"):
         return "gh is not installed"
-    result = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
+    result = subprocess.run(
+        ["gh", "auth", "status"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if result.returncode != 0:
         return "gh is not logged in"
     return None
@@ -291,6 +328,8 @@ def find_duplicates(title: str) -> list | None:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if result.returncode != 0:
         return None
@@ -335,7 +374,13 @@ def submit(draft: dict) -> int:
     argv = ["gh", "issue", "create", "--repo", REPO, "--title", draft["title"], "--body", draft["body"]]
     for label in draft["labels"]:
         argv += ["--label", label]
-    result = subprocess.run(argv, capture_output=True, text=True)
+    result = subprocess.run(
+        argv,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if result.returncode != 0:
         print(f"Not filed: gh issue create failed: {scrub(result.stderr.strip())[0]}")
         print("Open this prefilled link to file it:")
@@ -411,4 +456,5 @@ def main(argv: list | None = None) -> int:
 
 
 if __name__ == "__main__":
+    _configure_stdio_utf8()
     sys.exit(main())
