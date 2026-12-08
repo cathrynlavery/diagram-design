@@ -429,12 +429,39 @@ def stylesheet_regressions() -> None:
          r'.a\" {} [data-proc-symbol] { opacity: 0 } .b" {}', "opacity"),
         ("escaped brace in custom property cannot swallow opacity rule",
          r'.a { --x:\{ } [data-proc-symbol] { opacity: 0 } .b {} }', "opacity"),
+        ("unclosed rule at EOF hides symbol",
+         "[data-proc-symbol] { opacity: 0", "opacity"),
+        ("broken string terminated by newline cannot hide opacity rule",
+         '.a { --note: "bad\n; } [data-proc-symbol] { opacity: 0 }', "opacity"),
+        ("unquoted URL with brace cannot swallow opacity rule",
+         "[data-proc-symbol] { --a: url(foo{bar); opacity: 0; }", "opacity"),
     ):
         mutated = once(source, "</style>", f"\n{rule}\n</style>")
         expect(label, mutated, needle)
+    svg_entity = once(
+        source,
+        "</svg>",
+        "<style>[data-proc-symbol] { display: n&#111;ne; }</style></svg>",
+    )
+    expect("SVG style decodes HTML character references", svg_entity, "display:")
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "svg-entity.html"
+        p.write_text(svg_entity, encoding="utf-8")
+        try:
+            verify.registry(p)
+        except ValueError as exc:
+            if "display:" not in str(exc):
+                failures.append(f"registry() missed SVG style entity: {exc}")
+        else:
+            failures.append("registry() accepted hidden symbol via SVG style entity")
     expect(
         "unused custom property block with opacity stays opaque",
         once(source, "</style>", "\n:root { --unused: { color: red; opacity: 0; }; }\n</style>"),
+        None,
+    )
+    expect(
+        "custom property with quoted semicolon before brace block stays opaque",
+        once(source, "</style>", '\n.x { --note: ";" { opacity: 0 }; }\n</style>'),
         None,
     )
 
