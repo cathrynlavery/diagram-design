@@ -411,11 +411,67 @@ def fictional_packet_regressions() -> None:
     case("optional flow artifact omitted", lambda b, m, f: f.attrib.pop("data-proc-artifact"))
 
 
+def stylesheet_regressions() -> None:
+    source = EXAMPLE.read_text(encoding="utf-8")
+    for label, rule, needle in (
+        ("stylesheet display none hides symbol", "[data-proc-symbol] { display: none; }", "display:"),
+        ("stylesheet display var hides symbol", "[data-proc-symbol] { display: var(--hide); }", "display:"),
+        ("stylesheet transform moves symbol", "[data-proc-symbol] { transform: translate(60px, 0); }", "transform"),
+        ("stylesheet opacity zero hides symbol", "[data-proc-symbol] { opacity: 0; }", "opacity"),
+        ("escaped stylesheet opacity hides symbol", r"[data-proc-symbol] { op\61city: 0; }", "escaped CSS property"),
+        ("quoted comment markers cannot hide opacity rule",
+         '.a::before { content: "/*" } [data-proc-symbol] { opacity: 0 } .b::after { content: "*/" }', "opacity"),
+        ("nested CSS parent declaration before child rule",
+         "[data-proc-symbol] { opacity: 0; & rect { color: red; } }", "opacity"),
+        ("nested CSS parent declaration after child rule",
+         "[data-proc-symbol] { & rect { color: red; } opacity: 0; }", "opacity"),
+        ("escaped quote in selector cannot swallow opacity rule",
+         r'.a\" {} [data-proc-symbol] { opacity: 0 } .b" {}', "opacity"),
+        ("escaped brace in custom property cannot swallow opacity rule",
+         r'.a { --x:\{ } [data-proc-symbol] { opacity: 0 } .b {} }', "opacity"),
+        ("unclosed rule at EOF hides symbol",
+         "[data-proc-symbol] { opacity: 0", "opacity"),
+        ("broken string terminated by newline cannot hide opacity rule",
+         '.a { --note: "bad\n; } [data-proc-symbol] { opacity: 0 }', "opacity"),
+        ("unquoted URL with brace cannot swallow opacity rule",
+         "[data-proc-symbol] { --a: url(foo{bar); opacity: 0; }", "opacity"),
+    ):
+        mutated = once(source, "</style>", f"\n{rule}\n</style>")
+        expect(label, mutated, needle)
+    svg_entity = once(
+        source,
+        "</svg>",
+        "<style>[data-proc-symbol] { display: n&#111;ne; }</style></svg>",
+    )
+    expect("SVG style decodes HTML character references", svg_entity, "display:")
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "svg-entity.html"
+        p.write_text(svg_entity, encoding="utf-8")
+        try:
+            verify.registry(p)
+        except ValueError as exc:
+            if "display:" not in str(exc):
+                failures.append(f"registry() missed SVG style entity: {exc}")
+        else:
+            failures.append("registry() accepted hidden symbol via SVG style entity")
+    expect(
+        "unused custom property block with opacity stays opaque",
+        once(source, "</style>", "\n:root { --unused: { color: red; opacity: 0; }; }\n</style>"),
+        None,
+    )
+    expect(
+        "custom property with quoted semicolon before brace block stays opaque",
+        once(source, "</style>", '\n.x { --note: ";" { opacity: 0 }; }\n</style>'),
+        None,
+    )
+
+
 def main() -> int:
     symbols()
     mutations()
     review_regressions()
     fictional_packet_regressions()
+    stylesheet_regressions()
     for failure in failures:
         print(f"FAIL {failure}")
     if failures:

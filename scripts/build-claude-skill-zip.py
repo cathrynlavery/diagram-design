@@ -368,10 +368,14 @@ def main() -> int:
     if skill_md not in files:
         errors.append(f"{skill_md} is excluded by the include rule")
 
-    markdown_sources = {
-        path: read_blobs(root, [tracked[path]])[0].decode("utf-8")
+    markdown_paths = [
+        path
         for path in tracked
         if path == skill_md or (path.startswith(SKILL_PREFIX + "references/") and path.endswith(".md"))
+    ]
+    markdown_sources = {
+        path: blob.decode("utf-8")
+        for path, blob in zip(markdown_paths, read_blobs(root, [tracked[path] for path in markdown_paths]))
     }
     fields = parse_frontmatter(markdown_sources.get(skill_md, ""))
     folder = check_frontmatter(fields, errors)

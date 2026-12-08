@@ -412,6 +412,61 @@ def require_cli_errors(tmp: Path) -> None:
     print("OK: CLI fail-closed error cases verified")
 
 
+def _red_rect_pdf_box(joined_stream: bytes) -> tuple[float, float, float, float] | None:
+    """Track PDF q/Q and cm matrices to return the painted red rect's (x0, y0, x1, y1) in pt."""
+    def mat_mul(m1: tuple[float, ...], m2: tuple[float, ...]) -> tuple[float, ...]:
+        a1, b1, c1, d1, e1, f1 = m1
+        a2, b2, c2, d2, e2, f2 = m2
+        return (
+            a2 * a1 + b2 * c1,
+            a2 * b1 + b2 * d1,
+            c2 * a1 + d2 * c1,
+            c2 * b1 + d2 * d1,
+            e2 * a1 + f2 * c1 + e1,
+            e2 * b1 + f2 * d1 + f1,
+        )
+
+    def apply(m: tuple[float, ...], x: float, y: float) -> tuple[float, float]:
+        a, b, c, d, e, f = m
+        return (a * x + c * y + e, b * x + d * y + f)
+
+    ctm: tuple[float, ...] = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    stack: list[tuple[tuple[float, ...], bool]] = []
+    red_fill = False
+    nums: list[float] = []
+    for token in re.findall(rb"[+-]?(?:\d+\.?\d*|\.\d+)|[A-Za-z*']+|\S", joined_stream):
+        if token == b"q":
+            stack.append((ctm, red_fill))
+            nums.clear()
+        elif token == b"Q" and stack:
+            ctm, red_fill = stack.pop()
+            nums.clear()
+        elif token == b"cm" and len(nums) >= 6:
+            ctm = mat_mul(ctm, tuple(nums[-6:]))
+            nums.clear()
+        elif token == b"rg" and len(nums) >= 3:
+            r, g, b = nums[-3:]
+            red_fill = r > 0.9 and g < 0.1 and b < 0.1
+            nums.clear()
+        elif token == b"re" and len(nums) >= 4:
+            x, y, w, h = nums[-4:]
+            nums.clear()
+            if red_fill:
+                pts = [apply(ctm, px, py) for px, py in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))]
+                return (
+                    min(p[0] for p in pts),
+                    min(p[1] for p in pts),
+                    max(p[0] for p in pts),
+                    max(p[1] for p in pts),
+                )
+        else:
+            try:
+                nums.append(float(token))
+            except ValueError:
+                nums.clear()
+    return None
+
+
 def require_diagram_exports(tmp: Path) -> None:
     # Light diagram (default output path next to copy)
     light_src = ASSETS / "example-architecture.html"
@@ -449,6 +504,90 @@ def require_diagram_exports(tmp: Path) -> None:
     if len(dark_boxes) != 1:
         raise AssertionError(f"expected single-page dark PDF, got {len(dark_boxes)}")
     print(f"OK: dark exact-bounds PDF verified ({dark_out.stat().st_size} bytes)")
+
+    # Ancestor-scoped CSS rules, body <style>, sibling <svg><defs>, and wrapper
+    # pseudo-elements / aspect-ratio / individual transforms must behave cleanly
+    # in both diagram-only exact-bounds and --page-size modes.
+    scoped_src = tmp / "ancestor-scoped-color.html"
+    scoped_src.write_text(
+        "<!doctype html><html><head><style>"
+        "body::before { content: ''; display: block; height: 60px; }"
+        ".diagram-container::before { content: ''; display: block; height: 60px; }"
+        ".diagram-container { aspect-ratio: 1 / 3; scale: 0.3; translate: 40px 40px; }"
+        "</style></head>"
+        "<body>"
+        "<style>.diagram-container rect.body-styled { fill: #ff0000; }</style>"
+        "<div class='diagram-container'>"
+        "<svg viewBox='0 0 100 100'>"
+        "<rect class='body-styled' width='50' height='100'/>"
+        "<rect x='50' width='50' height='100' fill='url(#shared-grad)'/>"
+        "</svg>"
+        "</div>"
+        "<svg width='0' height='0'><defs>"
+        "<linearGradient id='shared-grad'><stop offset='0%' stop-color='#00ff00'/></linearGradient>"
+        "</defs></svg>"
+        "</body></html>\n",
+        encoding="utf-8",
+    )
+    for label, extra_args in (("exact-bounds", []), ("a4", ["--page-size", "a4"])):
+        scoped_out = tmp / f"ancestor-scoped-{label}.pdf"
+        r = run_cli(*extra_args, str(scoped_src), str(scoped_out))
+        if r.returncode != 0:
+            raise AssertionError(f"ancestor-scoped {label} export failed ({r.returncode}): {r.stderr}")
+        pdf_bytes = scoped_out.read_bytes()
+        scoped_boxes = parse_pdf_mediaboxes(pdf_bytes)
+        if len(scoped_boxes) != 1:
+            raise AssertionError(
+                f"wrapper pseudo-element or aspect-ratio caused {len(scoped_boxes)} pages in {label} PDF"
+            )
+        streams = []
+        for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.DOTALL):
+            raw = match.group(1)
+            try:
+                streams.append(zlib.decompress(raw))
+            except zlib.error:
+                streams.append(raw)
+        joined = b"\n".join(streams)
+        if b"1 0 0 rg" not in joined:
+            raise AssertionError(
+                f"ancestor-scoped red fill lost in {label} diagram-only PDF (expected '1 0 0 rg')"
+            )
+        if b"0 1 0" not in pdf_bytes and b"0 1 0" not in joined:
+            raise AssertionError(
+                f"sibling SVG <defs> gradient fill lost in {label} diagram-only PDF"
+            )
+        red_box = _red_rect_pdf_box(joined)
+        if red_box is None:
+            raise AssertionError(f"could not locate painted red rect bounds in {label} PDF")
+        rx0, ry0, rx1, ry1 = red_box
+        rw, rh = rx1 - rx0, ry1 - ry0
+        page_w = scoped_boxes[0][2] - scoped_boxes[0][0]
+        page_h = scoped_boxes[0][3] - scoped_boxes[0][1]
+        if label == "exact-bounds":
+            if not (
+                rx0 <= 2.0
+                and ry0 <= 2.0
+                and abs(rw - page_w / 2.0) <= 3.0
+                and abs(rh - page_h) <= 3.0
+            ):
+                raise AssertionError(
+                    f"exact-bounds red rect displaced or scaled unexpectedly: box={red_box} page=({page_w:.1f},{page_h:.1f})"
+                )
+        else:
+            # A4 landscape (842x596pt, 12mm margin -> ~528pt square, centered on sheet).
+            # The red rect is the left half of the 100x100 square (width = height / 2).
+            svg_center_x = rx0 + rw
+            svg_center_y = (ry0 + ry1) / 2.0
+            if not (
+                500.0 <= rh <= 550.0
+                and abs(rw - rh / 2.0) <= 3.0
+                and abs(svg_center_x - page_w / 2.0) <= 10.0
+                and abs(svg_center_y - page_h / 2.0) <= 15.0
+            ):
+                raise AssertionError(
+                    f"a4 red rect displaced or scaled unexpectedly: box={red_box} page=({page_w:.1f},{page_h:.1f})"
+                )
+    print("OK: ancestor-scoped colors, body styles, sibling defs, and wrapper resets verified")
 
     # Animated diagram (?motion=static enforcement). The final frame has to carry
     # the last step's labels; a header-only check would accept a blank page.
