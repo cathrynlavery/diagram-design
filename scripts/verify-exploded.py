@@ -28,6 +28,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
+from css_property_scan import escaped_property_findings
 from html_comments import TokenizerComments
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -102,6 +103,98 @@ def style_declares_transform(style: str) -> bool:
             property_text.append(char)
         index += 1
     return False
+
+
+def _css_declaration_blocks(css: str) -> list[str]:
+    """Return every CSS block's own declaration text, handling nesting, strings, and comments."""
+    blocks: list[str] = []
+    # Each frame holds [chars_of_own_declarations, custom_prop_brace_depth].
+    stack: list[list] = []
+    i = 0
+    n = len(css)
+    while i < n:
+        ch = css[i]
+        if ch == "\\" and i + 1 < n:
+            if stack:
+                stack[-1][0].append(css[i : i + 2])
+            i += 2
+            continue
+        if ch in "\"'":
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                if css[i] == "\\" and i + 1 < n:
+                    i += 2
+                elif css[i] == quote:
+                    i += 1
+                    break
+                else:
+                    i += 1
+            if stack:
+                stack[-1][0].append(css[start:i])
+            continue
+        if css.startswith("/*", i):
+            close = css.find("*/", i + 2)
+            i = n if close < 0 else close + 2
+            if stack:
+                stack[-1][0].append(" ")
+            continue
+        if ch == "{":
+            if stack:
+                frame = stack[-1]
+                if frame[1] > 0:
+                    frame[1] += 1
+                    frame[0].append(ch)
+                    i += 1
+                    continue
+                tail = "".join(frame[0]).rsplit(";", 1)[-1].lstrip()
+                if tail.startswith("--") and ":" in tail:
+                    frame[1] = 1
+                    frame[0].append(ch)
+                    i += 1
+                    continue
+                # Drop the nested selector prelude since the previous ';'.
+                text = "".join(frame[0])
+                semi = text.rfind(";")
+                frame[0] = [text[: semi + 1]] if semi >= 0 else []
+            stack.append([[], 0])
+            i += 1
+            continue
+        if ch == "}" and stack:
+            frame = stack[-1]
+            if frame[1] > 0:
+                frame[1] -= 1
+                frame[0].append(ch)
+                i += 1
+                continue
+            body = "".join(stack.pop()[0]).strip()
+            if body:
+                blocks.append(body)
+            i += 1
+            continue
+        if stack:
+            stack[-1][0].append(ch)
+        i += 1
+    return blocks
+
+
+def stylesheet_transform_errors(tree: Tree, fig: Element, source: str, name: str) -> list[str]:
+    """Reject stylesheet transform declarations on static (non-motion) figures."""
+    if any("data-motion-root" in el.attrs for el in (fig, *fig.ancestors())):
+        return []
+    errors = [f"{name}: {finding}" for finding in escaped_property_findings(source)]
+    for el in tree.root.walk():
+        if el.tag != "style":
+            continue
+        for block in _css_declaration_blocks(el.text):
+            if style_declares_transform(block):
+                errors.append(
+                    f"{name}: <style> declares a CSS transform on a static figure; "
+                    "position comes from projected coordinates"
+                )
+                break
+    return errors
 
 
 class Element:
@@ -438,6 +531,7 @@ def verify_source(source: str, name: str) -> list[str]:
                 errors.append(f"{name}: trace line must be dashed")
 
     # 6. Geometry comes from coordinates alone: no SVG or CSS transform in the figure.
+    errors.extend(stylesheet_transform_errors(tree, fig, source, name))
     for el in [fig, *fig.walk()]:
         if "transform" in el.attrs:
             errors.append(f"{name}: <{el.tag}> carries transform={el.attrs['transform']!r}; position comes from projected coordinates")

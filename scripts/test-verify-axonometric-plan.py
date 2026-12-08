@@ -201,6 +201,43 @@ def main() -> int:
             else:
                 print(f"OK: scientific path spelling, signed={signed}")
 
+        for label, rule, needle in (
+            ("stylesheet transform", "[data-box] { transform: translate(0px, -40px); }", "CSS transform"),
+            ("stylesheet translate", "[data-box] { translate: 0 -40px; }", "CSS transform"),
+            ("nested transform before child", "[data-box] { transform: translateY(4px); & rect { color: red; } }", "CSS transform"),
+            ("nested translate after child", "[data-box] { & rect { color: red; } translate: 0 9px; }", "CSS transform"),
+            ("escaped quote in selector", r'.a\" {} [data-box] { transform: translateY(4px) } .b" {}', "CSS transform"),
+            ("escaped brace in custom property", r'.a { --x:\{ } [data-box] { transform: translateY(4px) } .b {} }', "CSS transform"),
+            ("escaped stylesheet transform", r"[data-box] { tr\61nsform: translate(0px, -40px); }", "escaped CSS property"),
+        ):
+            p = Path(tmp) / f"{label.replace(' ', '-')}.html"
+            p.write_text(office.replace("</style>", f"\n{rule}\n</style>", 1), encoding="utf-8")
+            code, output = run(str(p))
+            if not code or needle not in output:
+                failures.append(f"{label} bypassed axonometric-plan verifier: {output}")
+            else:
+                print(f"OK: {label} is rejected on static axonometric-plan figure")
+
+        decoy = office.replace("<body>", "<body><aside data-motion-root></aside>", 1).replace(
+            "</style>", "\n[data-box] { transform: translateY(4px); }\n</style>", 1
+        )
+        p_decoy = Path(tmp) / "decoy-motion-root.html"
+        p_decoy.write_text(decoy, encoding="utf-8")
+        code, output = run(str(p_decoy))
+        if not code or "CSS transform" not in output:
+            failures.append(f"unrelated data-motion-root bypassed static transform check: {output}")
+        else:
+            print("OK: unrelated data-motion-root sibling cannot disable static transform check")
+
+        custom_prop = office.replace("</style>", "\n:root { --unused: { transform: translateX(10px) }; }\n</style>", 1)
+        p_custom = Path(tmp) / "custom-prop-block.html"
+        p_custom.write_text(custom_prop, encoding="utf-8")
+        code, output = run(str(p_custom))
+        if code:
+            failures.append(f"custom-property block caused false positive: {output}")
+        else:
+            print("OK: custom-property block with transform text stays opaque")
+
     code, _ = run()
     if code != 2:
         failures.append(f"usage error should exit 2, got {code}")
