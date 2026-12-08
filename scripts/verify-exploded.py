@@ -23,6 +23,7 @@ and fails when the drawing and the declaration disagree:
 from __future__ import annotations
 
 import argparse
+import html
 import math
 import re
 import sys
@@ -52,6 +53,65 @@ def decode_css_escape(match: re.Match) -> str:
     return chr(value) if 0 < value <= 0x10ffff and not 0xd800 <= value <= 0xdfff else "\ufffd"
 
 
+def _scan_css_string(css: str, start: int) -> int:
+    """Scan a CSS string starting at quote index *start*; unescaped newline ends a bad-string."""
+    quote = css[start]
+    i = start + 1
+    n = len(css)
+    while i < n:
+        ch = css[i]
+        if ch == "\\":
+            if i + 2 < n and css[i + 1 : i + 3] == "\r\n":
+                i += 3
+            else:
+                i = min(n, i + 2)
+        elif ch == quote:
+            return i + 1
+        elif ch in "\n\r\f":
+            return i
+        else:
+            i += 1
+    return n
+
+
+_CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.DOTALL)
+_URL_PREFIX_RE = re.compile(r"url\(", re.IGNORECASE)
+_IDENT_CHAR_RE = re.compile(r"[A-Za-z0-9_-]")
+
+
+def _decode_svg_style(text: str) -> str:
+    """Decode HTML/XML character references in SVG <style> text while keeping CDATA literal."""
+    parts: list[str] = []
+    pos = 0
+    for match in _CDATA_RE.finditer(text):
+        parts.append(html.unescape(text[pos : match.start()]))
+        parts.append(match.group(1))
+        pos = match.end()
+    parts.append(html.unescape(text[pos:]))
+    return "".join(parts)
+
+
+def _scan_unquoted_url(css: str, open_paren: int) -> int | None:
+    """If *open_paren* starts an unquoted url(...), return the index past its end; else None."""
+    n = len(css)
+    j = open_paren + 1
+    while j < n and css[j] in " \t\n\r\f":
+        j += 1
+    if j < n and css[j] in "\"'":
+        return None
+    while j < n:
+        ch = css[j]
+        if ch == "\\":
+            j = min(n, j + 2)
+        elif ch == ")":
+            return j + 1
+        elif ch in "\n\r\f":
+            return j
+        else:
+            j += 1
+    return n
+
+
 def style_declares_transform(style: str) -> bool:
     nesting = []
     property_text = []
@@ -73,19 +133,19 @@ def style_declares_transform(style: str) -> bool:
                 index = escape.end()
                 continue
         if char in "\"'":
-            quote = char
             if not in_value:
                 property_text.append(char)  # A string cannot be a property name.
-            index += 1
-            while index < len(style):
-                if style[index] == "\\":
-                    index += 2
-                elif style[index] == quote:
-                    index += 1
-                    break
-                else:
-                    index += 1
+            index = _scan_css_string(style, index)
             continue
+        if (
+            (char == "u" or char == "U")
+            and _URL_PREFIX_RE.match(style, index)
+            and (index == 0 or not _IDENT_CHAR_RE.match(style[index - 1]))
+        ):
+            url_end = _scan_unquoted_url(style, index + 3)
+            if url_end is not None:
+                index = url_end
+                continue
         if char in "({[":
             nesting.append(char)
         elif char in ")}]" and nesting:
@@ -106,33 +166,25 @@ def style_declares_transform(style: str) -> bool:
 
 
 def _css_declaration_blocks(css: str) -> list[str]:
-    """Return every CSS block's own declaration text, handling nesting, strings, and comments."""
+    """Return every CSS block's own declaration text, handling nesting, strings, URLs, escapes, and unclosed blocks."""
     blocks: list[str] = []
-    # Each frame holds [chars_of_own_declarations, custom_prop_brace_depth].
+    # Each frame: [chars, decl_start_idx, paren_depth, custom_brace_depth]
     stack: list[list] = []
     i = 0
     n = len(css)
     while i < n:
         ch = css[i]
         if ch == "\\" and i + 1 < n:
+            step = 3 if i + 2 < n and css[i + 1 : i + 3] == "\r\n" else 2
             if stack:
-                stack[-1][0].append(css[i : i + 2])
-            i += 2
+                stack[-1][0].append(css[i : i + step])
+            i += step
             continue
         if ch in "\"'":
-            quote = ch
-            start = i
-            i += 1
-            while i < n:
-                if css[i] == "\\" and i + 1 < n:
-                    i += 2
-                elif css[i] == quote:
-                    i += 1
-                    break
-                else:
-                    i += 1
+            end = _scan_css_string(css, i)
             if stack:
-                stack[-1][0].append(css[start:i])
+                stack[-1][0].append(css[i:end])
+            i = end
             continue
         if css.startswith("/*", i):
             close = css.find("*/", i + 2)
@@ -140,31 +192,41 @@ def _css_declaration_blocks(css: str) -> list[str]:
             if stack:
                 stack[-1][0].append(" ")
             continue
+        if (
+            (ch == "u" or ch == "U")
+            and _URL_PREFIX_RE.match(css, i)
+            and (i == 0 or not _IDENT_CHAR_RE.match(css[i - 1]))
+        ):
+            url_end = _scan_unquoted_url(css, i + 3)
+            if url_end is not None:
+                if stack:
+                    stack[-1][0].append(css[i:url_end])
+                i = url_end
+                continue
         if ch == "{":
             if stack:
                 frame = stack[-1]
-                if frame[1] > 0:
-                    frame[1] += 1
+                if frame[3] > 0:
+                    frame[3] += 1
                     frame[0].append(ch)
                     i += 1
                     continue
-                tail = "".join(frame[0]).rsplit(";", 1)[-1].lstrip()
+                tail = "".join(frame[0][frame[1] :]).lstrip()
                 if tail.startswith("--") and ":" in tail:
-                    frame[1] = 1
+                    frame[3] = 1
                     frame[0].append(ch)
                     i += 1
                     continue
-                # Drop the nested selector prelude since the previous ';'.
-                text = "".join(frame[0])
-                semi = text.rfind(";")
-                frame[0] = [text[: semi + 1]] if semi >= 0 else []
-            stack.append([[], 0])
+                # Drop the nested selector prelude since the previous top-level ';'.
+                del frame[0][frame[1] :]
+                frame[2] = 0
+            stack.append([[], 0, 0, 0])
             i += 1
             continue
         if ch == "}" and stack:
             frame = stack[-1]
-            if frame[1] > 0:
-                frame[1] -= 1
+            if frame[3] > 0:
+                frame[3] -= 1
                 frame[0].append(ch)
                 i += 1
                 continue
@@ -174,8 +236,23 @@ def _css_declaration_blocks(css: str) -> list[str]:
             i += 1
             continue
         if stack:
-            stack[-1][0].append(ch)
+            frame = stack[-1]
+            if ch in "([":
+                frame[2] += 1
+                frame[0].append(ch)
+            elif ch in ")]" and frame[2] > 0:
+                frame[2] -= 1
+                frame[0].append(ch)
+            elif ch == ";" and frame[2] == 0 and frame[3] == 0:
+                frame[0].append(ch)
+                frame[1] = len(frame[0])
+            else:
+                frame[0].append(ch)
         i += 1
+    while stack:
+        body = "".join(stack.pop()[0]).strip()
+        if body:
+            blocks.append(body)
     return blocks
 
 
@@ -187,7 +264,12 @@ def stylesheet_transform_errors(tree: Tree, fig: Element, source: str, name: str
     for el in tree.root.walk():
         if el.tag != "style":
             continue
-        for block in _css_declaration_blocks(el.text):
+        css_text = (
+            _decode_svg_style(el.text)
+            if any(a.tag == "svg" for a in el.ancestors())
+            else el.text
+        )
+        for block in _css_declaration_blocks(css_text):
             if style_declares_transform(block):
                 errors.append(
                     f"{name}: <style> declares a CSS transform on a static figure; "
