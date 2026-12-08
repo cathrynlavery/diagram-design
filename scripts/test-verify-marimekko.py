@@ -461,6 +461,19 @@ def run_cases(h: Harness) -> int:
                          honest('<style>[data-segment]:not([n="}"]) { --a: "%s ; width: 5px; --b: "\n'
                                 '}</style>\n' % quote),
                          r"CSS `width` declaration")
+    for continuation in ("\\\n", "\\\r\n", "\\\f"):
+        h.expect_finding("an escaped line break inside a quoted attribute value does not split "
+                         "the subject (%r)" % continuation,
+                         honest('<style>[data-segment="Linux%s"] { width: 1px; }</style>\n'
+                                % continuation),
+                         r"CSS `width` declaration")
+    h.expect_finding("an escaped line break inside :not() does not hide a segment attribute "
+                     "after it",
+                     honest('<style>:not([x="\\\n:a("][data-segment]) { width: 1px; }</style>\n'),
+                     r"CSS `width` declaration")
+    h.expect_clean("an escaped line break in a quoted value of a selector no segment rect can "
+                   "match is still not a geometry move",
+                   honest('<style>.card-dot[data-note="a\\\nb"] { width: 7px; }</style>\n'))
     h.expect_finding("quotes inside comments do not hide a live `width` on a segment rule when "
                      "the stylesheet holds a backslash",
                      honest('<style>[data-segment] { fill: red; /* \\ "} .card-dot { */ width: 1px; }'

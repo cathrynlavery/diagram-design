@@ -467,11 +467,13 @@ def strip_html_comments(source: str) -> str:
     return HTML_COMMENT_RE.sub(" ", source)
 
 
-def mask_css_strings(css: str) -> str:
-    """CSS with the inside of every complete quoted string turned to `_`, same length and lines.
+def mask_css_strings(css: str, keep_line_breaks: bool = False) -> str:
+    """CSS with the inside of every complete quoted string turned to `_`, same length.
 
-    Rules and selectors are split on this copy, so a `{`, `}`, `,` or space inside a
-    quoted attribute value cannot move a rule or compound boundary. Nothing here reads
+    Rules and selectors are split on this copy, so a `{`, `}`, `,`, space or escaped
+    line break inside a quoted attribute value cannot move a rule or compound
+    boundary. With keep_line_breaks, line feeds inside a string are kept as written;
+    either way offsets into this copy match the CSS as written. Nothing here reads
     attribute values. Comments, escapes, unquoted url()s and unclosed strings are
     tokenized as CSS_STRING_RE reads them and kept as written.
 
@@ -483,7 +485,8 @@ def mask_css_strings(css: str) -> str:
         text = found.group()
         if found.group("string") is None:
             return text
-        return text[0] + re.sub(r"[^\n]", "_", text[1:-1]) + text[-1]
+        inside = re.sub(r"[^\n]", "_", text[1:-1]) if keep_line_breaks else "_" * (len(text) - 2)
+        return text[0] + inside + text[-1]
 
     return CSS_STRING_RE.sub(mask, css)
 
@@ -528,7 +531,10 @@ def css_geometry_declaration(css: str, segments: list):
     honest `svg { width: 100% }` and `.card-dot { width: 7px }`, and a gate
     that fires on every shipped page is switched off, not obeyed.
     """
-    for split in (css, mask_css_strings(css)):
+    # Each reading can miss a rule another one catches, so all three are read: the
+    # line-break-keeping copy still splits a subject such as `:not([x="\<LF>:a("]...)`
+    # that the fully masked copy reads as one pseudo-class.
+    for split in (css, mask_css_strings(css), mask_css_strings(css, keep_line_breaks=True)):
         # Declarations are found in the CSS as written in both passes; only rule boundaries
         # come from `split`. When blank_css_strings keeps the CSS as written, a raw quote pair
         # in the masked copy can cover a live declaration (a decoded `&quot;`, quotes inside
