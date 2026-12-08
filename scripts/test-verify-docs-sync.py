@@ -1128,6 +1128,7 @@ def main() -> int:
     )
     for old, new, label in (
         ("Never ship it silently. ", "", "silent default"),
+        (" and can be restyled on request", "", "restyle offer"),
         (" without writing a marker or editing `style-guide.md`", "", "consent writes"),
         ("If a user can answer, ask. ", "", "skipping the question when a user can answer"),
         ("onboarding.md#unattended-runs", "onboarding.md", "lost route"),
@@ -1158,10 +1159,19 @@ def main() -> int:
     if errors != ["onboarding.md has no '## Unattended runs' section"]:
         raise AssertionError(f"missing onboarding section was not reported: {errors}")
 
+    # A case-only heading edit keeps the `#unattended-runs` anchor: it must still
+    # pass, not crash on a case-sensitive lookup.
+    errors = []
+    verify.check_unattended_style_gate(
+        errors, skill_md, onboarding_md.replace("## Unattended runs", "## Unattended Runs", 1)
+    )
+    if errors:
+        raise AssertionError(f"case-only onboarding heading edit failed: {errors}")
+
     onboarding_expected = (
         "onboarding.md 'Unattended runs' lost a rule: marker first, no default "
         "for a named profile, (e) without asking, no marker or style-guide writes, "
-        "a stated default, or asking when a user can answer"
+        "a stated default with its restyle offer, or asking when a user can answer"
     )
     for old, label in (
         ("Resolve any `.diagram-design` marker first", "marker-first resolution"),
@@ -1169,6 +1179,7 @@ def main() -> int:
         ("Do not write a `.diagram-design` marker and do not edit `style-guide.md`",
          "consent writes"),
         ("Never ship the default skin silently.", "silent default"),
+        ("can be restyled on request", "restyle offer"),
         ("When a user can answer, the gate asks as usual.", "interactive fallback"),
     ):
         errors = []

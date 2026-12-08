@@ -217,6 +217,7 @@ def check_unattended_style_gate(
         "**unattended runs**" in skill
         and "take **(e)** without writing a marker or editing `style-guide.md`" in skill
         and "state beside the deliverable that it uses the shipped default skin" in skill
+        and "can be restyled on request" in skill
         and "never ship it silently" in skill
         and "if a user can answer, ask" in skill
         and "(references/onboarding.md#unattended-runs)" in skill
@@ -227,10 +228,17 @@ def check_unattended_style_gate(
             "(explicit, never-silent default; ADR 0022)"
         )
 
-    if "unattended-runs" not in heading_anchors(onboarding_markdown):
+    # One case-insensitive match both finds the section and proves it exists, so a
+    # case-only heading edit (same `#unattended-runs` anchor) cannot crash the check.
+    heading = re.search(
+        r"^##[ \t]+unattended runs[ \t]*#*[ \t]*$",
+        onboarding_markdown,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    if heading is None:
         errors.append("onboarding.md has no '## Unattended runs' section")
         return
-    section = onboarding_markdown.split("## Unattended runs", 1)[1].split("\n## ", 1)[0]
+    section = onboarding_markdown[heading.end():].split("\n## ", 1)[0]
     text = normalized(section)
     onboarding_ok = (
         "resolve any `.diagram-design` marker first" in text
@@ -238,6 +246,7 @@ def check_unattended_style_gate(
         and "take **(e) default** without asking" in text
         and "do not write a `.diagram-design` marker and do not edit `style-guide.md`" in text
         and "state beside the deliverable" in text
+        and "can be restyled on request" in text
         and "never ship the default skin silently" in text
         and "when a user can answer, the gate asks as usual" in text
     )
@@ -245,7 +254,7 @@ def check_unattended_style_gate(
         errors.append(
             "onboarding.md 'Unattended runs' lost a rule: marker first, no default "
             "for a named profile, (e) without asking, no marker or style-guide writes, "
-            "a stated default, or asking when a user can answer"
+            "a stated default with its restyle offer, or asking when a user can answer"
         )
 
 
