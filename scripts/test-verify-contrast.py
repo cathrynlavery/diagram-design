@@ -24,6 +24,11 @@ Cases:
 - `--style-guide <file> --series` passes on every shipped preset (green) and
   exits 1 with a series finding when a preset's `series-1` stroke is too faint
   against paper (red);
+- every shipped preset keeps only in-page anchor or absolute links, and each
+  `references/<file>.md` path it names exists, so the same body reads
+  correctly in `references/presets/`, the profile library, and copied over
+  `references/style-guide.md` (green); a `../onboarding.md` link is flagged
+  (red);
 - `--all-presets` against a temporary directory: one failing preset, a
   failing series-palette stroke, a missing required slug, and an invalid
   filename each make the batch fail (red); a passing series palette is
@@ -35,6 +40,7 @@ Exit: 0 all pass, 1 a case failed.
 
 from __future__ import annotations
 
+import re
 import runpy
 import subprocess
 import sys
@@ -184,6 +190,42 @@ def run_cli_args(args: list[str]) -> subprocess.CompletedProcess:
 def color_count(cell: str) -> int:
     """How many hex or rgba() colours the contrast parser would see in *cell*."""
     return len(HEX_RE.findall(cell)) + len(RGBA_RE.findall(cell))
+
+
+MARKDOWN_LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
+REFERENCE_PATH_RE = re.compile(r"`(references/[A-Za-z0-9_./-]+\.md)`")
+SKILL_DIR = ROOT / "skills/diagram-design"
+
+
+def location_bound_links(markdown: str) -> list[str]:
+    """Return link targets that only resolve from one directory.
+
+    A shipped preset is read in `references/presets/`, copied into the
+    profile library, and copied over `references/style-guide.md`. Only an
+    in-page anchor or an absolute URL resolves the same in all three places.
+    """
+    return [
+        target
+        for target in MARKDOWN_LINK_RE.findall(markdown)
+        if not target.startswith(("#", "http://", "https://"))
+    ]
+
+
+def test_preset_links_survive_copy() -> None:
+    for path in SHIPPED_PRESET_PATHS():
+        source = path.read_text(encoding="utf-8")
+        bound = location_bound_links(source)
+        ok(not bound, f"{path.stem} has no directory-relative links ({bound})")
+        for named in REFERENCE_PATH_RE.findall(source):
+            ok(
+                (SKILL_DIR / named).is_file(),
+                f"{path.stem} names {named}, which exists in the skill",
+            )
+    ok(
+        location_bound_links("see [`onboarding.md`](../onboarding.md) and [x](#contrast-contract)")
+        == ["../onboarding.md"],
+        "a ../ link is flagged and an in-page anchor is not",
+    )
 
 
 def test_shipped_presets() -> None:
@@ -408,6 +450,7 @@ def main() -> int:
     test_fails_closed()
     ok(run_cli(SHIPPED) == 0, "the CLI exits 0 on the shipped style guide")
     test_shipped_presets()
+    test_preset_links_survive_copy()
     test_style_guide_series_flag()
     test_broken_preset_fixture_fails()
     test_all_presets_cli()
