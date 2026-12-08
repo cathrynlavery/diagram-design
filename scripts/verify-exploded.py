@@ -30,7 +30,7 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 from css_property_scan import escaped_property_findings
-from html_comments import TokenizerComments
+from html_comments import COMMENT_RE, TokenizerComments
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "skills/diagram-design/assets"
@@ -74,18 +74,22 @@ def _scan_css_string(css: str, start: int) -> int:
     return n
 
 
-_CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.DOTALL)
+_SVG_STYLE_TOKEN_RE = re.compile(
+    r"<!\[CDATA\[(?P<cdata>.*?)\]\]>|" + COMMENT_RE.pattern,
+    re.DOTALL,
+)
 _URL_PREFIX_RE = re.compile(r"url\(", re.IGNORECASE)
 _IDENT_CHAR_RE = re.compile(r"[A-Za-z0-9_-]")
 
 
 def _decode_svg_style(text: str) -> str:
-    """Decode HTML/XML character references in SVG <style> text while keeping CDATA literal."""
+    """Strip SVG markup comments and decode character references while keeping CDATA literal."""
     parts: list[str] = []
     pos = 0
-    for match in _CDATA_RE.finditer(text):
+    for match in _SVG_STYLE_TOKEN_RE.finditer(text):
         parts.append(html.unescape(text[pos : match.start()]))
-        parts.append(match.group(1))
+        if match.group("cdata") is not None:
+            parts.append(match.group("cdata"))
         pos = match.end()
     parts.append(html.unescape(text[pos:]))
     return "".join(parts)

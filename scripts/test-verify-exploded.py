@@ -329,6 +329,19 @@ def main() -> int:
         else:
             print("OK: unrelated data-motion-root sibling cannot disable static transform check")
 
+        svg_comment = stack.replace(
+            "</svg>",
+            "<style><!-- &#34; -->[data-part] { transform: translateX(10px); }</style></svg>",
+            1,
+        )
+        p_svg_comment = Path(tmp) / "svg-style-comment.html"
+        p_svg_comment.write_text(svg_comment, encoding="utf-8")
+        code, output = run(str(p_svg_comment))
+        if not code or "CSS transform" not in output:
+            failures.append(f"SVG style markup comment bypassed static transform check: {output}")
+        else:
+            print("OK: SVG style markup comment with encoded quote cannot hide transform")
+
         for label, rule in (
             ("custom-property block", ":root { --unused: { transform: translateX(10px) }; }"),
             ("custom-property quoted semicolon before block", '.x { --note: ";" { transform: translateX(10px) }; }'),
