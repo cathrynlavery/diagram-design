@@ -412,6 +412,61 @@ def require_cli_errors(tmp: Path) -> None:
     print("OK: CLI fail-closed error cases verified")
 
 
+def _red_rect_pdf_box(joined_stream: bytes) -> tuple[float, float, float, float] | None:
+    """Track PDF q/Q and cm matrices to return the painted red rect's (x0, y0, x1, y1) in pt."""
+    def mat_mul(m1: tuple[float, ...], m2: tuple[float, ...]) -> tuple[float, ...]:
+        a1, b1, c1, d1, e1, f1 = m1
+        a2, b2, c2, d2, e2, f2 = m2
+        return (
+            a2 * a1 + b2 * c1,
+            a2 * b1 + b2 * d1,
+            c2 * a1 + d2 * c1,
+            c2 * b1 + d2 * d1,
+            e2 * a1 + f2 * c1 + e1,
+            e2 * b1 + f2 * d1 + f1,
+        )
+
+    def apply(m: tuple[float, ...], x: float, y: float) -> tuple[float, float]:
+        a, b, c, d, e, f = m
+        return (a * x + c * y + e, b * x + d * y + f)
+
+    ctm: tuple[float, ...] = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    stack: list[tuple[tuple[float, ...], bool]] = []
+    red_fill = False
+    nums: list[float] = []
+    for token in re.findall(rb"[+-]?(?:\d+\.?\d*|\.\d+)|[A-Za-z*']+|\S", joined_stream):
+        if token == b"q":
+            stack.append((ctm, red_fill))
+            nums.clear()
+        elif token == b"Q" and stack:
+            ctm, red_fill = stack.pop()
+            nums.clear()
+        elif token == b"cm" and len(nums) >= 6:
+            ctm = mat_mul(ctm, tuple(nums[-6:]))
+            nums.clear()
+        elif token == b"rg" and len(nums) >= 3:
+            r, g, b = nums[-3:]
+            red_fill = r > 0.9 and g < 0.1 and b < 0.1
+            nums.clear()
+        elif token == b"re" and len(nums) >= 4:
+            x, y, w, h = nums[-4:]
+            nums.clear()
+            if red_fill:
+                pts = [apply(ctm, px, py) for px, py in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))]
+                return (
+                    min(p[0] for p in pts),
+                    min(p[1] for p in pts),
+                    max(p[0] for p in pts),
+                    max(p[1] for p in pts),
+                )
+        else:
+            try:
+                nums.append(float(token))
+            except ValueError:
+                nums.clear()
+    return None
+
+
 def require_diagram_exports(tmp: Path) -> None:
     # Light diagram (default output path next to copy)
     light_src = ASSETS / "example-architecture.html"
@@ -501,6 +556,37 @@ def require_diagram_exports(tmp: Path) -> None:
             raise AssertionError(
                 f"sibling SVG <defs> gradient fill lost in {label} diagram-only PDF"
             )
+        red_box = _red_rect_pdf_box(joined)
+        if red_box is None:
+            raise AssertionError(f"could not locate painted red rect bounds in {label} PDF")
+        rx0, ry0, rx1, ry1 = red_box
+        rw, rh = rx1 - rx0, ry1 - ry0
+        page_w = scoped_boxes[0][2] - scoped_boxes[0][0]
+        page_h = scoped_boxes[0][3] - scoped_boxes[0][1]
+        if label == "exact-bounds":
+            if not (
+                rx0 <= 2.0
+                and ry0 <= 2.0
+                and abs(rw - page_w / 2.0) <= 3.0
+                and abs(rh - page_h) <= 3.0
+            ):
+                raise AssertionError(
+                    f"exact-bounds red rect displaced or scaled unexpectedly: box={red_box} page=({page_w:.1f},{page_h:.1f})"
+                )
+        else:
+            # A4 landscape (842x596pt, 12mm margin -> ~528pt square, centered on sheet).
+            # The red rect is the left half of the 100x100 square (width = height / 2).
+            svg_center_x = rx0 + rw
+            svg_center_y = (ry0 + ry1) / 2.0
+            if not (
+                500.0 <= rh <= 550.0
+                and abs(rw - rh / 2.0) <= 3.0
+                and abs(svg_center_x - page_w / 2.0) <= 10.0
+                and abs(svg_center_y - page_h / 2.0) <= 15.0
+            ):
+                raise AssertionError(
+                    f"a4 red rect displaced or scaled unexpectedly: box={red_box} page=({page_w:.1f},{page_h:.1f})"
+                )
     print("OK: ancestor-scoped colors, body styles, sibling defs, and wrapper resets verified")
 
     # Animated diagram (?motion=static enforcement). The final frame has to carry
