@@ -296,25 +296,39 @@ def dependabot_failures(config: str, root: Path | None = None) -> list[str]:
     files under `.github/` with HTTP 400 `dependency_file_not_supported`.
     """
     entries: list[tuple[str | None, list[str]]] = []
+    unparsed: list[str] = []
     in_updates = False
     updates_indent = -1
     item_indent: int | None = None
     ecosystem: str | None = None
     dirs: list[str] = []
     dirs_indent: int | None = None
+    flow_dirs_buf: list[str] | None = None
     in_entry = False
 
+    def parse_flow_items(content: str) -> None:
+        for item in content.split(","):
+            raw_item = item.strip()
+            if not raw_item:
+                continue
+            dirs.append(raw_item.strip("'\""))
+
     def flush() -> None:
-        nonlocal ecosystem, dirs, dirs_indent, in_entry
+        nonlocal ecosystem, dirs, dirs_indent, flow_dirs_buf, in_entry
+        if flow_dirs_buf is not None:
+            unparsed.append(
+                f"dependabot.yml {ecosystem or '<unknown>'} ecosystem has an unclosed directories flow list"
+            )
         if in_entry:
             entries.append((ecosystem, list(dirs)))
         ecosystem = None
         dirs = []
         dirs_indent = None
+        flow_dirs_buf = None
         in_entry = False
 
     def parse_kv(text: str, indent: int) -> None:
-        nonlocal ecosystem, dirs_indent
+        nonlocal ecosystem, dirs_indent, flow_dirs_buf
         eco_match = re.match(r"^package-ecosystem:\s*(.+?)\s*$", text)
         if eco_match:
             ecosystem = eco_match.group(1).strip().strip("'\"")
@@ -325,12 +339,20 @@ def dependabot_failures(config: str, root: Path | None = None) -> list[str]:
             return
         inline_dirs = re.match(r"^directories:\s*\[(.*)\]\s*$", text)
         if inline_dirs:
-            for item in inline_dirs.group(1).split(","):
-                cleaned = item.strip().strip("'\"")
-                dirs.append(cleaned)
+            parse_flow_items(inline_dirs.group(1))
+            return
+        multiline_flow = re.match(r"^directories:\s*\[(.*)$", text)
+        if multiline_flow:
+            flow_dirs_buf = [multiline_flow.group(1)]
             return
         if re.match(r"^directories:\s*$", text):
             dirs_indent = indent
+            return
+        other_dirs = re.match(r"^directories:\s*(.+)$", text)
+        if other_dirs:
+            unparsed.append(
+                f"dependabot.yml {ecosystem or '<unknown>'} ecosystem has unsupported directories syntax: {text}"
+            )
 
     for raw in config.splitlines():
         line = re.sub(r"\s+#.*$", "", raw).rstrip()
@@ -338,6 +360,20 @@ def dependabot_failures(config: str, root: Path | None = None) -> list[str]:
         if not stripped or stripped.startswith("#"):
             continue
         indent = len(line) - len(stripped)
+
+        if flow_dirs_buf is not None:
+            if "]" in stripped:
+                before, after = stripped.split("]", 1)
+                flow_dirs_buf.append(before)
+                parse_flow_items(",".join(flow_dirs_buf))
+                flow_dirs_buf = None
+                if after.strip():
+                    unparsed.append(
+                        f"dependabot.yml {ecosystem or '<unknown>'} ecosystem has unexpected trailing tokens after directories list: {after.strip()}"
+                    )
+            else:
+                flow_dirs_buf.append(stripped)
+            continue
 
         if not in_updates:
             if re.match(r"^updates:\s*$", stripped):
@@ -375,7 +411,7 @@ def dependabot_failures(config: str, root: Path | None = None) -> list[str]:
 
     flush()
 
-    failures: list[str] = []
+    failures: list[str] = list(unparsed)
     for eco, eco_dirs in entries:
         label = eco or "<unknown>"
         for directory in eco_dirs:
@@ -957,6 +993,24 @@ def self_test() -> list[str]:
             "      - '!/.github/ci/node'\n",
             ROOT,
             None,
+        ),
+        (
+            "dependabot rejects multiline flow directories list targeting /.github",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            "    directories: [\n"
+            "      '/.github/ci/node'\n"
+            "    ]\n",
+            None,
+            "dependabot.yml npm ecosystem targets '/.github/ci/node' under .github/",
+        ),
+        (
+            "dependabot fails closed on unsupported directories syntax",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            "    directories: *alias\n",
+            None,
+            "dependabot.yml npm ecosystem has unsupported directories syntax",
         ),
     )
     for name, config, check_root, expected in dependabot_cases:
