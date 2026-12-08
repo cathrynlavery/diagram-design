@@ -564,6 +564,14 @@ def main() -> int:
             '<text x="100" y="130" font-size="9">HTTPS TRAFFIC</text>'
         ),
     )
+    check_source_pass(
+        "free-standing label anchored inside standalone dashed zone crossing right border",
+        free_svg(
+            '<rect x="120" y="40" width="200" height="180" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<text x="300" y="130" font-size="10">HTTPS TRAFFIC</text>'
+        ),
+    )
     check_fail(
         "free-standing label overlapping low-alpha outlined node card",
         free_svg(

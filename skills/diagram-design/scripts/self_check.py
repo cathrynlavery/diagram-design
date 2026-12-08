@@ -1130,15 +1130,21 @@ def is_faint_dashed_frame(rect: tuple, papers: set[str | None]) -> bool:
     return rfill in papers or fill_alpha is None or fill_alpha < FAINT_ALPHA
 
 
+def is_zone_frame(rect: tuple, rects: list[tuple], papers: set[str | None]) -> bool:
+    """True when a faint dashed frame acts as a grouping zone rather than a node card."""
+    width, height = rect[2] - rect[0], rect[3] - rect[1]
+    return is_faint_dashed_frame(rect, papers) and (
+        encloses_node_rect(rect, rects, papers) or (width >= 180.0 and height >= 150.0)
+    )
+
+
 def is_node_rect(rect: tuple, rects: list[tuple], papers: set[str | None]) -> bool:
     """True when a rect draws a solid or dashed node card rather than paper, mask, or zone."""
     rx0, ry0, rx1, ry1, rfill, rstroked, _rdashed, fill_alpha, stroke_alpha = rect
     width, height = rx1 - rx0, ry1 - ry0
     if width < FREE_NODE_MIN_WIDTH or height < FREE_NODE_MIN_HEIGHT:
         return False
-    if is_faint_dashed_frame(rect, papers) and (
-        encloses_node_rect(rect, rects, papers) or (width >= 180.0 and height >= 150.0)
-    ):
+    if is_zone_frame(rect, rects, papers):
         return False
     if rfill not in papers and fill_alpha is not None and fill_alpha >= FAINT_ALPHA:
         return True
@@ -1206,11 +1212,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
     for number, svg in enumerate(checkable, 1):
         rects, lines, papers = svg["rects"], svg["lines"], svg["papers"]
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
-        container_zone_ids = {
-            id(rect)
-            for rect in rects
-            if is_faint_dashed_frame(rect, papers) and encloses_node_rect(rect, rects, papers)
-        }
+        zone_ids = {id(rect) for rect in rects if is_zone_frame(rect, rects, papers)}
         free_labels: list[tuple[str, float, float, float, float, float]] = []
         for line in lines:
             raw_runs = [(re.sub(r"\s+", " ", run), style, faint) for run, style, faint in line["runs"]]
@@ -1238,7 +1240,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
             # is strictly smaller than every visible rect around the anchor.
             visible = [
                 rect for rect in behind
-                if id(rect) not in container_zone_ids
+                if id(rect) not in zone_ids
                 and (rect[5] or (rect[4] is not None and rect[4] not in papers))
             ]
             if not visible:
