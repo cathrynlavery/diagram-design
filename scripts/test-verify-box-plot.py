@@ -1262,6 +1262,9 @@ def run_cases(h: Harness) -> int:
         ("an SVG <style> character reference in custom property and color:&#35;bf4520",
          [(AUTH_G, '<style>:root{--cc:&#x63;urrentColor}[data-name="Auth"]{color:&#35;bf4520}'
            '[data-name="Auth"] rect{stroke:var(--cc)}</style>' + AUTH_G)]),
+        ("an SVG <style> CDATA section painting color:#bf4520 with stroke:currentColor",
+         [(AUTH_G, '<style><![CDATA[[data-name="Auth"]{color:#bf4520}'
+           '[data-name="Auth"] rect{stroke:currentColor}]]></style>' + AUTH_G)]),
     ):
         h.expect_findings(
             "%s on a muted series is one finding" % title,
@@ -1513,6 +1516,9 @@ def run_cases(h: Harness) -> int:
           (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
         ("an HTML <style> character reference stroke:&#99;urrentColor stays literal outside <svg>",
          [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:&#99;urrentColor}')]),
+        ("an SVG <style> CDATA character reference --cc:&#99;urrentColor stays literal",
+         [(AUTH_G, '<style><![CDATA[:root{--cc:&#99;urrentColor}]]></style>' + AUTH_G),
+          styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:var(--cc)}')]),
     ):
         h.expect_clean("%s passes" % title, shipped_with(*swaps))
 

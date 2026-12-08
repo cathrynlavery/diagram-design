@@ -811,16 +811,33 @@ def literal_accent(value: str) -> bool:
     return False
 
 
+CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)(?:\]\]>|\Z)", re.DOTALL)
+
+
+def decode_svg_text(text: str) -> str:
+    """Decode HTML character references in SVG foreign-content text outside CDATA."""
+    if "<![CDATA[" not in text:
+        return html.unescape(text)
+    parts = []
+    cursor = 0
+    for found in CDATA_RE.finditer(text):
+        parts.append(html.unescape(text[cursor:found.start()]))
+        parts.append(found.group(1))
+        cursor = found.end()
+    parts.append(html.unescape(text[cursor:]))
+    return "".join(parts)
+
+
 def style_body(match, document) -> str:
     """CSS text a browser parses from one <style> block.
 
     In HTML5, <style> inside SVG foreign content parses character references
-    before handing the text to CSS, whereas an HTML <style> is raw text and
-    keeps them literal.
+    outside CDATA sections before handing the text to CSS, whereas an HTML
+    <style> is raw text and keeps them literal.
     """
     body = match.group("body")
     if document is not None and match.start() in document.svg_scope:
-        return html.unescape(body)
+        return decode_svg_text(body)
     return body
 
 
