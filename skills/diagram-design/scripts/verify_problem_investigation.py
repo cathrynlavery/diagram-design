@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 from collections import Counter, defaultdict
@@ -77,8 +78,14 @@ def _hides(properties: dict[str, str]) -> bool:
         if name == "visibility" and value != "visible":
             return True
         if name in {"opacity", "fill-opacity", "stroke-opacity", "font-size"}:
-            if value.startswith(("var(", "calc(")) or re.fullmatch(r"[+\-]?0+(?:\.0+)?(?:%|px|em|rem)?", value):
+            if value.startswith(("var(", "calc(")):
                 return True
+            try:
+                numeric = float(re.sub(r"(?:%|px|em|rem)$", "", value))
+                if not math.isfinite(numeric) or numeric <= 0:
+                    return True
+            except ValueError:
+                pass
         if name == "color" and value in {"transparent", "none", "#0000", "#00000000"}:
             return True
         if name in {"mask", "clip-path", "filter", "transform", "translate", "scale", "rotate", "content-visibility"} and value not in {"none", "visible"}:
@@ -86,6 +93,40 @@ def _hides(properties: dict[str, str]) -> bool:
         if name == "all" or (name in {"display", "visibility"} and "var(" in value):
             return True
     return False
+
+
+def _transparent(value: str) -> bool:
+    value = re.sub(r"\s*!\s*important\s*$", "", value).strip().casefold()
+    if value in {"none", "transparent"}:
+        return True
+    if re.fullmatch(r"#[0-9a-f]{3}0|#[0-9a-f]{6}00", value):
+        return True
+    match = re.fullmatch(r"(?:rgba?|hsla?)\((.*)\)", value)
+    if match:
+        channels = match[1].replace("/", ",").split(",")
+        if len(channels) == 4 or "/" in match[1]:
+            try:
+                return float(channels[-1].strip().rstrip("%")) <= 0
+            except ValueError:
+                return True
+    return False
+
+
+def _drawable(tag: str, data: dict[str, str]) -> bool:
+    if tag not in {"path", "line"} or not data.get("stroke") or _transparent(data["stroke"]):
+        return False
+    try:
+        width = float(data.get("stroke-width", "1"))
+        if not math.isfinite(width) or width <= 0:
+            return False
+        if tag == "line":
+            points = [float(data.get(key, "0")) for key in ("x1", "y1", "x2", "y2")]
+            return all(math.isfinite(n) for n in points) and points[:2] != points[2:]
+    except ValueError:
+        return False
+    # Geometry and endpoint placement remain the common geometry gate's job.
+    # Refuse missing or move-only paths: those cannot paint a connector.
+    return bool(re.search(r"[LlHhVvCcSsQqTtAa]", data.get("d", "")))
 
 
 def _declarations(source: str) -> dict[str, str]:
@@ -113,15 +154,19 @@ class _Parser(HTMLParser):
         self.page = ParsedPage()
         self.stack: list[dict] = []
         sheet = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style\s*>", source, re.I | re.S))
+        self.hidden_text_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _transparent(_declarations(body).get("fill", "black")) for selector in selectors.split(",")]
+        self.hidden_edge_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _transparent(_declarations(body).get("stroke", "black")) for selector in selectors.split(",")]
         self.hidden_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _hides(_declarations(body)) for selector in selectors.split(",")]
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        data = {name.casefold(): value or "" for name, value in attrs}
+        data = {name.casefold(): value or "" for name, value in reversed(attrs)}
+        if len(data) != len(attrs):
+            self.page.visibility_errors.append(f"duplicate attributes on line {self.getpos()[0]}")
         parent = self.stack[-1] if self.stack else {}
-        paint = {**data, **_declarations(data.get("style", ""))}
+        paint = {**parent.get("paint", {}), **data, **_declarations(data.get("style", ""))}
         visible = parent.get("visible", True) and tag not in UNPAINTED_TAGS and "hidden" not in data and not _hides(paint) and not any(_matches(tag, data, selector) for selector in self.hidden_selectors)
         in_svg = tag == "svg" or parent.get("svg", False)
-        frame = {"tag": tag, "attrs": data, "visible": visible, "svg": in_svg, "text": tag in {"text", "tspan", "textpath"} or parent.get("text", False)}
+        frame = {"tag": tag, "attrs": data, "visible": visible, "svg": in_svg, "text": tag in {"text", "tspan", "textpath"} or parent.get("text", False), "paint": paint, "unpainted_text": parent.get("unpainted_text", False) or any(_matches(tag, data, selector) for selector in self.hidden_text_selectors)}
         if "data-problem-statement" in data:
             self.page.statement_seen = True
             self.page.statement_count += 1
@@ -132,6 +177,8 @@ class _Parser(HTMLParser):
             self.page.nodes.append(node)
             frame["node"] = node
         if "data-problem-from" in data or "data-problem-to" in data:
+            if not _drawable(tag, paint) or any(_matches(tag, data, selector) for selector in self.hidden_edge_selectors):
+                self.page.visibility_errors.append(f"dependency needs a drawable connector on line {self.getpos()[0]}")
             self.page.dependencies.append(Dependency(source=data.get("data-problem-from", ""), target=data.get("data-problem-to", ""), line=self.getpos()[0]))
         if not visible and any(key in data for key in ("data-problem-question", "data-problem-from", "data-problem-to")):
             self.page.visibility_errors.append(f"hidden declaration on line {self.getpos()[0]}")
@@ -153,7 +200,7 @@ class _Parser(HTMLParser):
         if not self.stack or not data.strip():
             return
         top = self.stack[-1]
-        if not top["visible"] or (top["svg"] and not top["text"]):
+        if not top["visible"] or (top["svg"] and (not top["text"] or top["unpainted_text"] or _transparent(top["paint"].get("fill", "black")))):
             return
         attrs = [frame["attrs"] for frame in self.stack]
         if any("data-problem-statement" in row for row in attrs):

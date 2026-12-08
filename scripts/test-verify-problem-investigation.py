@@ -189,5 +189,39 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
                 self.assert_error(self.source.replace(marker, 'style="display:none" ' + marker, 1), 'hidden declaration')
 
 
+    def test_rejects_transparent_known_text(self):
+        for attribute in ('style="fill:none"', 'style="fill:transparent"', 'opacity=".0"', 'opacity="0e0"', 'fill="rgba(0,0,0,0)"'):
+            with self.subTest(attribute=attribute):
+                source = self.source.replace('data-problem-information="known"', attribute + ' data-problem-information="known"', 1)
+                self.assert_error(source, 'visible known/unknown')
+
+    def test_rejects_stylesheet_transparent_known_text(self):
+        source = self.source.replace('</style>', '[data-problem-information="known"]{fill:none}</style>', 1)
+        self.assert_error(source, 'visible known/unknown')
+
+    def test_rejects_empty_dependency_carriers(self):
+        source = re.sub(r'<(?:path|line)\b([^>]*data-problem-from="[^>]*?)/>', r'<g\1></g>', self.source, flags=re.DOTALL)
+        self.assert_error(source, 'drawable connector')
+
+    def test_rejects_invisible_dependency_stroke(self):
+        for attribute in ('stroke="none"', 'stroke="transparent"'):
+            with self.subTest(attribute=attribute):
+                source = re.sub(r'(<(?:path|line)\b[^>]*data-problem-from="[^>]*?)stroke="[^"]*"', lambda match: match[1] + attribute, self.source, flags=re.DOTALL)
+                self.assert_error(source, 'drawable connector')
+
+    def test_rejects_zero_length_dependency(self):
+        source = self.source.replace('y1="104" x2="640" y2="190"', 'y1="104" x2="640" y2="104"', 1)
+        self.assert_error(source, 'drawable connector')
+
+    def test_unfilled_stroked_paths_remain_visible(self):
+        source = self.source.replace('</style>', 'path{fill:none}</style>', 1)
+        self.assertEqual(self.module.verify(source), [])
+
+
+    def test_rejects_zero_width_dependency_stroke(self):
+        source = re.sub(r'(<(?:path|line)\b[^>]*data-problem-from="[^>]*?)stroke-width="[^"]*"', r'\1stroke-width="0"', self.source, flags=re.DOTALL)
+        self.assert_error(source, 'drawable connector')
+
+
 if __name__ == "__main__":
     unittest.main()
