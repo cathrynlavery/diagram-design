@@ -4,7 +4,7 @@
 
 For task durations, critical paths and total float, use [Schedule network](type-schedule-network.md). Its fixed ES/EF/LS/LF grid and acyclic finish-to-start contract are separate from this view.
 
-For an agreed but unresolved problem that must become connected investigation questions and one integration decision, load [Problem-investigation decomposition](semantic-patterns.md#10-problem-investigation-decomposition) before drawing. That pattern requires shared or converging information dependencies and forbids cycles. A strict one-parent decomposition remains [Tree](type-tree.md).
+For an agreed but unresolved problem that must become connected investigation questions and one integration decision, load [Problem-investigation decomposition](semantic-patterns.md#10-problem-investigation-decomposition) before drawing. That pattern requires shared or converging information dependencies and forbids cycles. Its single focal integration node takes the accent role normally reserved for the cycle; the remaining graph stays neutral. A strict one-parent decomposition remains [Tree](type-tree.md).
 
 ## Layout conventions
 

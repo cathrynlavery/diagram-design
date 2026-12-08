@@ -137,5 +137,57 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
         self.assert_error(source, "unsupported question kind solution")
 
 
+    def test_rejects_hidden_annotations(self):
+        for attribute in ('hidden', 'style="display:none"', 'opacity="0"'):
+            with self.subTest(attribute=attribute):
+                self.assert_error(self.source.replace('data-problem-annotations', attribute + ' data-problem-annotations', 1), 'visible known/unknown')
+
+    def test_rejects_nonrendering_statement(self):
+        source = self.source.replace(' data-problem-statement', '', 1)
+        source = source.replace('</svg>', '<desc data-problem-statement>Invisible statement</desc></svg>', 1)
+        self.assert_error(source, 'normalized problem statement')
+
+    def test_rejects_hidden_statement_ancestor(self):
+        source = self.source.replace('<main class="frame">', '<main class="frame" style="visibility:hidden">', 1)
+        self.assert_error(source, 'normalized problem statement')
+
+    def test_rejects_stylesheet_hidden_annotations(self):
+        for rule in ('[data-problem-annotations]{display:none}', 'svg g[data-problem-annotations]{opacity:0}', '[data-problem-annotations] text{visibility:hidden}', 'svg{opacity:0}', r'[data-problem-annotations]{d\69splay:none}'):
+            with self.subTest(rule=rule):
+                self.assert_error(self.source.replace('</style>', rule + '</style>', 1), 'visible known/unknown')
+
+    def test_page_only_hidden_chrome_does_not_hide_diagram(self):
+        source = self.source.replace('</style>', '.eyebrow{display:none}</style>', 1)
+        self.assertEqual(self.module.verify(source), [])
+
+    def test_rejects_isolated_integration(self):
+        self.assert_error(remove_dependency(self.source, 'SP5', 'SP6'), 'reach integration')
+
+    def test_rejects_investigation_not_feeding_integration(self):
+        self.assert_error(remove_dependency(self.source, 'SP4', 'SP5'), 'reach integration')
+
+    def test_rejects_missing_visible_known_and_unknown_entries(self):
+        source = re.sub(r'<g data-problem-annotations>.*?</g>', '<g data-problem-annotations><text>Hello</text></g>', self.source, count=1, flags=re.DOTALL)
+        self.assert_error(source, 'visible known/unknown')
+
+    def test_rejects_hidden_known_entry(self):
+        source = self.source.replace('data-problem-information="known"', 'data-problem-information="known" style="display:none"', 1)
+        self.assert_error(source, 'visible known/unknown')
+
+    def test_rejects_more_than_four_dependency_ranks(self):
+        source = re.sub(r'<(?:path|line)\b[^>]*data-problem-from="[^>]*?/>', '', self.source, flags=re.DOTALL)
+        edges = [('SP1','SP2'),('SP2','SP3'),('SP3','SP4'),('SP4','SP5'),('SP5','SP6'),('SP1','SP5')]
+        source = source.replace('</svg>', ''.join(f'<line data-problem-from="{a}" data-problem-to="{b}" x1="0" y1="0" x2="1" y2="1"/>' for a,b in edges) + '</svg>', 1)
+        self.assert_error(source, 'four dependency ranks')
+
+    def test_rejects_multiple_normalized_problems(self):
+        self.assert_error(self.source.replace('</main>', '<p data-problem-statement>Another normalized problem</p></main>', 1), 'exactly one normalized')
+
+    def test_rejects_hidden_question_and_edge(self):
+        for marker in ('data-problem-question="SP2"', 'data-problem-from="SP2"'):
+            with self.subTest(marker=marker):
+                self.assert_error(self.source.replace(marker, 'style="display:none" ' + marker, 1), 'hidden declaration')
+
+
 if __name__ == "__main__":
     unittest.main()

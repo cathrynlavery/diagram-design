@@ -26,6 +26,7 @@ class ProblemNode:
     unknown: str
     focal: bool
     line: int
+    text: str = ""
 
 
 @dataclass
@@ -47,67 +48,125 @@ class ParsedPage:
     annotations_text: str = ""
     nodes: list[ProblemNode] = field(default_factory=list)
     dependencies: list[Dependency] = field(default_factory=list)
-    _statement_depth: int = 0
-    _annotations_depth: int = 0
+    statement_count: int = 0
+    information_text: dict[str, str] = field(default_factory=lambda: {"known": "", "unknown": ""})
+    visibility_errors: list[str] = field(default_factory=list)
+
+
+# A static contract: unsupported visibility-changing CSS is refused, not guessed.
+# The common skin/render/geometry gates remain responsible for appearance and paint bounds.
+VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+UNPAINTED_TAGS = {"head", "title", "desc", "defs", "metadata", "script", "style", "template", "symbol", "clippath", "mask", "marker"}
+CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|(.))", re.DOTALL)
+
+
+def _css_text(source: str) -> str:
+    def decode(match: re.Match[str]) -> str:
+        if match[1] is None:
+            return match[2]
+        point = int(match[1], 16)
+        return chr(point) if 0 < point <= 0x10FFFF and not 0xD800 <= point <= 0xDFFF else "\ufffd"
+    return CSS_ESCAPE.sub(decode, re.sub(r"/\*.*?(?:\*/|$)", "", source, flags=re.DOTALL))
+
+
+def _hides(properties: dict[str, str]) -> bool:
+    for name, raw in properties.items():
+        value = re.sub(r"\s*!\s*important\s*$", "", raw).strip().casefold()
+        if name == "display" and value == "none":
+            return True
+        if name == "visibility" and value != "visible":
+            return True
+        if name in {"opacity", "fill-opacity", "stroke-opacity", "font-size"}:
+            if value.startswith(("var(", "calc(")) or re.fullmatch(r"[+\-]?0+(?:\.0+)?(?:%|px|em|rem)?", value):
+                return True
+        if name == "color" and value in {"transparent", "none", "#0000", "#00000000"}:
+            return True
+        if name in {"mask", "clip-path", "filter", "transform", "translate", "scale", "rotate", "content-visibility"} and value not in {"none", "visible"}:
+            return True
+        if name == "all" or (name in {"display", "visibility"} and "var(" in value):
+            return True
+    return False
+
+
+def _declarations(source: str) -> dict[str, str]:
+    return {name.strip().casefold(): value.strip() for part in _css_text(source).split(";") for name, sep, value in (part.partition(":"),) if sep}
+
+
+def _matches(tag: str, attrs: dict[str, str], selector: str) -> bool:
+    # Conservatively match the last compound. Ignoring ancestor restrictions may
+    # reject an uncertain rule; it cannot certify content hidden by that rule.
+    compound = re.split(r"[\s>+~]+", selector.strip())[-1]
+    compound = re.sub(r":[a-zA-Z-]+(?:\([^)]*\))?", "", compound)
+    kind = re.match(r"^[a-zA-Z][\w-]*", compound)
+    if kind and kind[0].casefold() != tag:
+        return False
+    if not set(re.findall(r"\.([\w-]+)", compound)) <= set(attrs.get("class", "").split()):
+        return False
+    if not set(re.findall(r"#([\w-]+)", compound)) <= {attrs.get("id", "")}:
+        return False
+    return set(re.findall(r"\[([\w-]+)", compound)) <= set(attrs)
 
 
 class _Parser(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, source: str = "") -> None:
         super().__init__(convert_charrefs=True)
         self.page = ParsedPage()
+        self.stack: list[dict] = []
+        sheet = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style\s*>", source, re.I | re.S))
+        self.hidden_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _hides(_declarations(body)) for selector in selectors.split(",")]
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         data = {name.casefold(): value or "" for name, value in attrs}
-        if self.page._statement_depth:
-            self.page._statement_depth += 1
-        if self.page._annotations_depth:
-            self.page._annotations_depth += 1
+        parent = self.stack[-1] if self.stack else {}
+        paint = {**data, **_declarations(data.get("style", ""))}
+        visible = parent.get("visible", True) and tag not in UNPAINTED_TAGS and "hidden" not in data and not _hides(paint) and not any(_matches(tag, data, selector) for selector in self.hidden_selectors)
+        in_svg = tag == "svg" or parent.get("svg", False)
+        frame = {"tag": tag, "attrs": data, "visible": visible, "svg": in_svg, "text": tag in {"text", "tspan", "textpath"} or parent.get("text", False)}
         if "data-problem-statement" in data:
             self.page.statement_seen = True
-            self.page._statement_depth = 1
+            self.page.statement_count += 1
         if "data-problem-annotations" in data:
             self.page.annotations_seen = True
-            self.page._annotations_depth = 1
         if "data-problem-question" in data:
-            self.page.nodes.append(
-                ProblemNode(
-                    identifier=data.get("data-problem-question", ""),
-                    kind=data.get("data-problem-kind", ""),
-                    known=data.get("data-problem-known", ""),
-                    unknown=data.get("data-problem-unknown", ""),
-                    focal=data.get("data-problem-focal", "").casefold() == "true",
-                    line=self.getpos()[0],
-                )
-            )
+            node = ProblemNode(identifier=data.get("data-problem-question", ""), kind=data.get("data-problem-kind", ""), known=data.get("data-problem-known", ""), unknown=data.get("data-problem-unknown", ""), focal=data.get("data-problem-focal", "").casefold() == "true", line=self.getpos()[0])
+            self.page.nodes.append(node)
+            frame["node"] = node
         if "data-problem-from" in data or "data-problem-to" in data:
-            self.page.dependencies.append(
-                Dependency(
-                    source=data.get("data-problem-from", ""),
-                    target=data.get("data-problem-to", ""),
-                    line=self.getpos()[0],
-                )
-            )
+            self.page.dependencies.append(Dependency(source=data.get("data-problem-from", ""), target=data.get("data-problem-to", ""), line=self.getpos()[0]))
+        if not visible and any(key in data for key in ("data-problem-question", "data-problem-from", "data-problem-to")):
+            self.page.visibility_errors.append(f"hidden declaration on line {self.getpos()[0]}")
+        if tag not in VOID_TAGS:
+            self.stack.append(frame)
 
-    def handle_startendtag(
-        self, tag: str, attrs: list[tuple[str, str | None]]
-    ) -> None:
-        statement_depth = self.page._statement_depth
-        annotations_depth = self.page._annotations_depth
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
-        self.page._statement_depth = statement_depth
-        self.page._annotations_depth = annotations_depth
+        if tag not in VOID_TAGS:
+            self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
-        if self.page._statement_depth:
-            self.page._statement_depth -= 1
-        if self.page._annotations_depth:
-            self.page._annotations_depth -= 1
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index]["tag"] == tag:
+                del self.stack[index:]
+                break
 
     def handle_data(self, data: str) -> None:
-        if self.page._statement_depth and data.strip():
+        if not self.stack or not data.strip():
+            return
+        top = self.stack[-1]
+        if not top["visible"] or (top["svg"] and not top["text"]):
+            return
+        attrs = [frame["attrs"] for frame in self.stack]
+        if any("data-problem-statement" in row for row in attrs):
             self.page.statement_text += " " + data.strip()
-        if self.page._annotations_depth and data.strip():
+        if any("data-problem-annotations" in row for row in attrs):
             self.page.annotations_text += " " + data.strip()
+            for row in attrs:
+                kind = row.get("data-problem-information")
+                if kind in {"known", "unknown"}:
+                    self.page.information_text[kind] += " " + data.strip()
+        for frame in self.stack:
+            if "node" in frame:
+                frame["node"].text += " " + data.strip()
 
 
 def _has_cycle(nodes: set[str], dependencies: list[Dependency]) -> bool:
@@ -140,17 +199,20 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
     if not source.strip():
         return [f"{source_name}: empty HTML source"]
 
-    parser = _Parser()
+    parser = _Parser(source)
     parser.feed(source)
     parser.close()
     page = parser.page
+    errors.extend(f"{source_name}: {error}" for error in page.visibility_errors)
+    if page.statement_count != 1:
+        errors.append(f"{source_name}: expected exactly one normalized problem statement; found {page.statement_count}")
 
     if not page.statement_seen or not page.statement_text.strip():
         errors.append(
             f"{source_name}: missing normalized problem statement "
             "(data-problem-statement with visible text)"
         )
-    if not page.annotations_seen or not page.annotations_text.strip():
+    if not page.annotations_seen or not all(page.information_text.values()):
         errors.append(
             f"{source_name}: missing visible known/unknown annotations "
             "(data-problem-annotations with visible text)"
@@ -166,6 +228,8 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
         errors.append(f"{source_name}: duplicate question ID {identifier}")
 
     for node in page.nodes:
+        if not node.text.strip():
+            errors.append(f"{source_name}: hidden declaration or empty question {node.identifier}")
         if not QUESTION_ID.fullmatch(node.identifier):
             errors.append(
                 f"{source_name}: invalid question ID {node.identifier!r} on line {node.line}"
@@ -243,6 +307,28 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
 
     if _has_cycle(node_ids, valid_dependencies):
         errors.append(f"{source_name}: dependency cycle found")
+    else:
+        parents: dict[str, set[str]] = defaultdict(set)
+        for dependency in valid_dependencies:
+            parents[dependency.target].add(dependency.source)
+        depths: dict[str, int] = {}
+        def depth(identifier: str) -> int:
+            if identifier not in depths:
+                depths[identifier] = 1 + max((depth(parent) for parent in parents[identifier]), default=0)
+            return depths[identifier]
+        if max((depth(identifier) for identifier in node_ids), default=0) > 4:
+            errors.append(f"{source_name}: exceeds four dependency ranks")
+        if len(integrations) == 1:
+            reached = {integrations[0].identifier}
+            pending = list(reached)
+            while pending:
+                for parent in parents[pending.pop()]:
+                    if parent not in reached:
+                        reached.add(parent)
+                        pending.append(parent)
+            for question in questions:
+                if question.identifier not in reached:
+                    errors.append(f"{source_name}: {question.identifier} findings do not reach integration")
 
     for integration in integrations:
         outgoing = [
