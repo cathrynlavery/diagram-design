@@ -40,6 +40,17 @@ def remove_dependency(source: str, start: str, end: str) -> str:
     )
 
 
+def swap_dependency_targets(source: str, first: str, second: str) -> str:
+    first_marker = "__PROBLEM_TARGET_FIRST__"
+    second_marker = "__PROBLEM_TARGET_SECOND__"
+    return (
+        source.replace(f'data-problem-to="{first}"', f'data-problem-to="{first_marker}"', 1)
+        .replace(f'data-problem-to="{second}"', f'data-problem-to="{second_marker}"', 1)
+        .replace(first_marker, second)
+        .replace(second_marker, first)
+    )
+
+
 class ProblemInvestigationVerifierTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -79,6 +90,26 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
             'data-problem-to="SP2"', 'data-problem-to="SP99"', 1
         )
         self.assert_error(source, "unknown dependency endpoint SP99")
+
+    def test_rejects_connector_that_does_not_join_its_declared_question(self):
+        source = swap_dependency_targets(self.source, "SP2", "SP4")
+        self.assert_error(source, "arrowhead does not join SP4")
+
+    def test_rejects_connector_drawn_in_the_opposite_direction(self):
+        source = self.source.replace(
+            'x1="640" y1="406" x2="640" y2="510"',
+            'x1="640" y1="510" x2="640" y2="406"',
+            1,
+        )
+        self.assert_error(source, "tail does not join SP5")
+
+    def test_rejects_connector_with_no_painted_arrowhead(self):
+        source = self.source.replace(
+            'marker-end="url(#arrow)"',
+            'marker-end="none"',
+            1,
+        )
+        self.assert_error(source, "needs exactly one arrowhead")
 
     def test_rejects_dependency_cycle(self):
         source = self.source.replace(

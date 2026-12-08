@@ -44,14 +44,6 @@
       font: 400 clamp(28px, 3vw, 40px)/1.08 var(--serif);
       letter-spacing: -.02em;
     }
-    .problem {
-      max-width: 820px;
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.6;
-    }
-    .problem strong { color: var(--ink); }
-
     .diagram-container {
       width: 100%;
       margin-top: 24px;
@@ -64,21 +56,23 @@
   <main class="frame">
     <p class="eyebrow">Dependency · Problem investigation · Illustrative</p>
     <h1>Why do support cases reopen after resolution?</h1>
-    <p class="problem" data-problem-statement>
-      <strong>Normalized problem:</strong> support cases are reopening within seven days after agents mark them resolved.
-    </p>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="problem-investigation-title problem-investigation-desc">
+      <svg viewBox="0 0 1280 800" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="problem-investigation-title problem-investigation-desc">
         <title id="problem-investigation-title">Support case reopening investigation</title>
-        <desc id="problem-investigation-desc">Three investigations into reopening definitions, closure states and the first-close handoff and customer return reasons converge on an explanation comparison and one focal decision about the next test.</desc>
+        <desc id="problem-investigation-desc">Normalized problem: support cases are reopening within seven days after agents mark them resolved. Three investigations into reopening definitions, closure states and the first-close handoff and customer return reasons converge on an explanation comparison and one focal decision about the next test.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
           </marker>
         </defs>
 
-        <rect width="1280" height="720" fill="#f5f5f5"/>
+        <rect width="1280" height="800" fill="#f5f5f5"/>
+
+        <text x="40" y="32" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">NORMALIZED PROBLEM</text>
+        <text data-problem-statement x="40" y="52" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif">support cases are reopening within seven days after agents mark them resolved.</text>
+
+        <g transform="translate(0 72)">
 
         <text x="40" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">DEFINE</text>
         <text x="40" y="184" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">COLLECT EVIDENCE</text>
@@ -192,6 +186,7 @@
 
         <text x="40" y="686" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.08em">ARROWS = FINDINGS NEEDED BY · ILLUSTRATIVE EXAMPLE · NO SERVICE DATA SUPPLIED</text>
         <text x="1240" y="686" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">PROBLEM INVESTIGATION</text>
+        </g>
       </svg>
     </div>
   </main>

@@ -15,6 +15,31 @@ from pathlib import Path
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = SKILL_ROOT / "assets/example-problem-investigation.html"
 QUESTION_ID = re.compile(r"SP[1-9][0-9]*")
+TRANSLATE = re.compile(
+    r"^\s*translate\(\s*([-+]?[\d.]+)(?:[\s,]+([-+]?[\d.]+))?\s*\)\s*$"
+)
+PATH_TOKEN = re.compile(
+    r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+)
+CONNECTOR_NODE_TOLERANCE = 4.0
+
+
+@dataclass(frozen=True)
+class Box:
+    """One question's visible node bounds in canvas coordinates."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+
+    @property
+    def right(self) -> float:
+        return self.x + self.width
+
+    @property
+    def bottom(self) -> float:
+        return self.y + self.height
 
 
 @dataclass
@@ -28,6 +53,8 @@ class ProblemNode:
     focal: bool
     line: int
     text: str = ""
+    box: Box | None = None
+    box_error: str = ""
 
 
 @dataclass
@@ -37,6 +64,11 @@ class Dependency:
     source: str
     target: str
     line: int
+    start: tuple[float, float] | None = None
+    end: tuple[float, float] | None = None
+    marker_start: str = ""
+    marker_end: str = ""
+    geometry_error: str = ""
 
 
 @dataclass
@@ -88,6 +120,8 @@ def _hides(properties: dict[str, str]) -> bool:
                 pass
         if name == "color" and value in {"transparent", "none", "#0000", "#00000000"}:
             return True
+        if name == "transform" and TRANSLATE.match(value):
+            continue
         if name in {"mask", "clip-path", "filter", "transform", "translate", "scale", "rotate", "content-visibility"} and value not in {"none", "visible"}:
             return True
         if name == "all" or (name in {"display", "visibility"} and "var(" in value):
@@ -146,6 +180,99 @@ def _declarations(source: str) -> dict[str, str]:
     return {name.strip().casefold(): value.strip() for part in _css_text(source).split(";") for name, sep, value in (part.partition(":"),) if sep}
 
 
+def _translation(attrs: dict[str, str], style: dict[str, str]) -> tuple[float, float] | None:
+    if "transform" in style:
+        return None
+    value = attrs.get("transform")
+    if value is None:
+        return 0.0, 0.0
+    match = TRANSLATE.match(value)
+    if not match:
+        return None
+    try:
+        return float(match[1]), float(match[2] or "0")
+    except ValueError:
+        return None
+
+
+def _path_endpoints(data: str) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    """Return the first point and final point of an SVG path."""
+    tokens = PATH_TOKEN.findall(data)
+    if re.sub(r"[\s,]+", "", "".join(tokens)) != re.sub(r"[\s,]+", "", data):
+        return None
+
+    arity = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
+    index = 0
+    command = ""
+    current = (0.0, 0.0)
+    start: tuple[float, float] | None = None
+    subpath = (0.0, 0.0)
+
+    while index < len(tokens):
+        token = tokens[index]
+        if token.isalpha():
+            command = token
+            index += 1
+            if command.upper() == "Z":
+                current = subpath
+            continue
+        if not command or command.upper() not in arity:
+            return None
+        count = arity[command.upper()]
+        if count == 0 or index + count > len(tokens):
+            return None
+        try:
+            values = [float(value) for value in tokens[index:index + count]]
+        except ValueError:
+            return None
+        if any(not math.isfinite(value) for value in values):
+            return None
+        index += count
+        upper = command.upper()
+        relative = command.islower()
+        if upper in {"M", "L", "T"}:
+            x, y = values[-2], values[-1]
+            current = (current[0] + x, current[1] + y) if relative else (x, y)
+        elif upper == "H":
+            current = (current[0] + values[0], current[1]) if relative else (values[0], current[1])
+        elif upper == "V":
+            current = (current[0], current[1] + values[0]) if relative else (current[0], values[0])
+        elif upper in {"C", "S", "Q"}:
+            x, y = values[-2], values[-1]
+            current = (current[0] + x, current[1] + y) if relative else (x, y)
+        elif upper == "A":
+            x, y = values[-2], values[-1]
+            current = (current[0] + x, current[1] + y) if relative else (x, y)
+        if start is None:
+            start = current
+            subpath = current
+        if upper == "M":
+            command = "l" if relative else "L"
+    return (start, current) if start is not None else None
+
+
+def _line_endpoints(attrs: dict[str, str]) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    try:
+        values = [float(attrs[key]) for key in ("x1", "y1", "x2", "y2")]
+    except (KeyError, ValueError):
+        return None
+    if any(not math.isfinite(value) for value in values):
+        return None
+    return (values[0], values[1]), (values[2], values[3])
+
+
+def _attached(point: tuple[float, float], box: Box) -> bool:
+    px, py = point
+    outside_x = max(box.x - px, 0.0, px - box.right)
+    outside_y = max(box.y - py, 0.0, py - box.bottom)
+    inside = min(px - box.x, box.right - px, py - box.y, box.bottom - py)
+    return max(outside_x, outside_y) <= CONNECTOR_NODE_TOLERANCE and inside <= CONNECTOR_NODE_TOLERANCE
+
+
+def _has_marker(value: str) -> bool:
+    return value.strip().casefold() not in {"", "none"}
+
+
 def _matches(tag: str, attrs: dict[str, str], selector: str) -> bool:
     # Conservatively match the last compound. Ignoring ancestor restrictions may
     # reject an uncertain rule; it cannot certify content hidden by that rule.
@@ -176,10 +303,14 @@ class _Parser(HTMLParser):
         if len(data) != len(attrs):
             self.page.visibility_errors.append(f"duplicate attributes on line {self.getpos()[0]}")
         parent = self.stack[-1] if self.stack else {}
-        paint = {**parent.get("paint", {}), **data, **_declarations(data.get("style", ""))}
+        style = _declarations(data.get("style", ""))
+        paint = {**parent.get("paint", {}), **data, **style}
+        parent_offset = parent.get("offset", (0.0, 0.0))
+        step = _translation(data, style)
+        offset = None if parent_offset is None or step is None else (parent_offset[0] + step[0], parent_offset[1] + step[1])
         visible = parent.get("visible", True) and tag not in UNPAINTED_TAGS and "hidden" not in data and not _hides(paint) and not any(_matches(tag, data, selector) for selector in self.hidden_selectors)
         in_svg = tag == "svg" or parent.get("svg", False)
-        frame = {"tag": tag, "attrs": data, "visible": visible, "svg": in_svg, "text": tag in {"text", "tspan", "textpath"} or parent.get("text", False), "paint": paint, "unpainted_text": parent.get("unpainted_text", False) or any(_matches(tag, data, selector) for selector in self.hidden_text_selectors)}
+        frame = {"tag": tag, "attrs": data, "visible": visible, "svg": in_svg, "text": tag in {"text", "tspan", "textpath"} or parent.get("text", False), "paint": paint, "unpainted_text": parent.get("unpainted_text", False) or any(_matches(tag, data, selector) for selector in self.hidden_text_selectors), "offset": offset}
         if "data-problem-statement" in data:
             self.page.statement_seen = True
             self.page.statement_count += 1
@@ -189,10 +320,34 @@ class _Parser(HTMLParser):
             node = ProblemNode(identifier=data.get("data-problem-question", ""), kind=data.get("data-problem-kind", ""), known=data.get("data-problem-known", ""), unknown=data.get("data-problem-unknown", ""), focal=data.get("data-problem-focal", "").casefold() == "true", line=self.getpos()[0])
             self.page.nodes.append(node)
             frame["node"] = node
+        if tag == "rect":
+            owner = next((row["node"] for row in reversed(self.stack) if "node" in row), None)
+            if owner is not None and owner.box is None and not owner.box_error:
+                try:
+                    x, y, width, height = (float(data[key]) for key in ("x", "y", "width", "height"))
+                except (KeyError, ValueError):
+                    owner.box_error = "node box needs numeric x, y, width and height"
+                else:
+                    if offset is None:
+                        owner.box_error = "node box has an unsupported transform"
+                    elif not all(math.isfinite(value) for value in (x, y, width, height)) or width <= 0 or height <= 0:
+                        owner.box_error = "node box needs finite positive geometry"
+                    else:
+                        owner.box = Box(x + offset[0], y + offset[1], width, height)
         if "data-problem-from" in data or "data-problem-to" in data:
             if not _drawable(tag, paint) or any(_matches(tag, data, selector) for selector in self.hidden_edge_selectors):
                 self.page.visibility_errors.append(f"dependency needs a drawable connector on line {self.getpos()[0]}")
-            self.page.dependencies.append(Dependency(source=data.get("data-problem-from", ""), target=data.get("data-problem-to", ""), line=self.getpos()[0]))
+            endpoints = _line_endpoints(data) if tag == "line" else _path_endpoints(data.get("d", "")) if tag == "path" else None
+            geometry_error = ""
+            if endpoints is None:
+                geometry_error = "connector geometry cannot be parsed"
+            elif offset is None:
+                geometry_error = "connector has an unsupported transform"
+            start, end = endpoints if endpoints is not None else (None, None)
+            if start is not None and offset is not None:
+                start = (start[0] + offset[0], start[1] + offset[1])
+                end = (end[0] + offset[0], end[1] + offset[1])
+            self.page.dependencies.append(Dependency(source=data.get("data-problem-from", ""), target=data.get("data-problem-to", ""), line=self.getpos()[0], start=start, end=end, marker_start=data.get("marker-start", ""), marker_end=data.get("marker-end", ""), geometry_error=geometry_error))
         if not visible and any(key in data for key in ("data-problem-question", "data-problem-from", "data-problem-to")):
             self.page.visibility_errors.append(f"hidden declaration on line {self.getpos()[0]}")
         if tag not in VOID_TAGS:
@@ -307,6 +462,14 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
             errors.append(
                 f"{source_name}: {node.identifier or 'unknown'} is missing unknown information"
             )
+        if node.box_error:
+            errors.append(
+                f"{source_name}: {node.identifier or 'unknown'} {node.box_error}"
+            )
+        elif node.box is None:
+            errors.append(
+                f"{source_name}: {node.identifier or 'unknown'} has no visible node box"
+            )
 
     questions = [node for node in page.nodes if node.kind == "question"]
     integrations = [node for node in page.nodes if node.kind == "integration"]
@@ -343,7 +506,8 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
             f"{source_name}: duplicate dependency {source_id} -> {target_id}"
         )
 
-    node_ids = {node.identifier for node in page.nodes if node.identifier}
+    nodes_by_id = {node.identifier: node for node in page.nodes if node.identifier}
+    node_ids = set(nodes_by_id)
     valid_dependencies: list[Dependency] = []
     for dependency in page.dependencies:
         if not dependency.source or dependency.source not in node_ids:
@@ -358,6 +522,45 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
             )
         if dependency.source in node_ids and dependency.target in node_ids:
             valid_dependencies.append(dependency)
+        markers = _has_marker(dependency.marker_start) + _has_marker(dependency.marker_end)
+        if markers != 1:
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"needs exactly one arrowhead on line {dependency.line}"
+            )
+            continue
+        if dependency.geometry_error:
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"{dependency.geometry_error} on line {dependency.line}"
+            )
+            continue
+        if dependency.source not in nodes_by_id or dependency.target not in nodes_by_id:
+            continue
+        source_box = nodes_by_id[dependency.source].box
+        target_box = nodes_by_id[dependency.target].box
+        if source_box is None or target_box is None:
+            continue
+        if _has_marker(dependency.marker_end):
+            tail, head = dependency.start, dependency.end
+        else:
+            tail, head = dependency.end, dependency.start
+        if tail is None or head is None:
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"has no measurable endpoints on line {dependency.line}"
+            )
+            continue
+        if not _attached(tail, source_box):
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"tail does not join {dependency.source} on line {dependency.line}"
+            )
+        if not _attached(head, target_box):
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"arrowhead does not join {dependency.target} on line {dependency.line}"
+            )
 
     incoming = Counter(dependency.target for dependency in valid_dependencies)
     if not any(count >= 2 for count in incoming.values()):
