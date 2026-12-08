@@ -574,6 +574,24 @@ def main() -> int:
         ),
         "overlaps node rect",
     )
+    check_fail(
+        "free-standing label overlapping faint optional dashed card",
+        free_svg(
+            '<rect x="170" y="170" width="144" height="56" rx="6" '
+            'fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>'
+            '<text x="140" y="196" font-size="10">OPTIONAL CARD OVERLAP</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "free-standing label overlapping security dashed card",
+        free_svg(
+            '<rect x="170" y="170" width="168" height="48" rx="4" '
+            'fill="rgba(191,69,32,0.05)" stroke="rgba(191,69,32,0.50)" stroke-width="1" stroke-dasharray="4,4"/>'
+            '<text x="140" y="196" font-size="10">SECURITY CARD OVERLAP</text>'
+        ),
+        "overlaps node rect",
+    )
     check_mutation_fail(
         "masked arrow label running into both neighbouring nodes",
         ">HTTPS</text>",
@@ -597,6 +615,17 @@ def main() -> int:
             'stroke="#2d3142" stroke-dasharray="4,4"/>'
             '<rect x="220" y="100" width="140" height="60" fill="#ffffff" stroke="#2d3142"/>'
             '<rect x="145" y="118" width="60" height="20" fill="#f5f5f5"/>'
+            '<text x="175" y="132" font-size="10" text-anchor="middle">HTTPS VERY LONG ARROW LABEL</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "unmasked arrow label inside dashed zone running into neighbouring node",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            '<rect x="40" y="40" width="420" height="220" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<rect x="220" y="100" width="140" height="60" fill="#ffffff" stroke="#2d3142"/>'
             '<text x="175" y="132" font-size="10" text-anchor="middle">HTTPS VERY LONG ARROW LABEL</text>'
         ),
         "overlaps node rect",

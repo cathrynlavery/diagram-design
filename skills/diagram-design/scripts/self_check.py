@@ -1106,9 +1106,33 @@ def rect_area(rect: tuple) -> float:
     return (rect[2] - rect[0]) * (rect[3] - rect[1])
 
 
-def is_node_rect(rect: tuple, papers: set[str | None]) -> bool:
-    """True when a rect draws a node card rather than paper, mask, or faint zone."""
-    rx0, ry0, rx1, ry1, rfill, rstroked, rdashed, fill_alpha, stroke_alpha = rect
+def is_zone_frame(rect: tuple, rects: list[tuple], papers: set[str | None]) -> bool:
+    """True when a dashed rect is a faint container zone rather than a dashed node card."""
+    rx0, ry0, rx1, ry1, rfill, rstroked, rdashed, fill_alpha, _stroke_alpha = rect
+    if not (rstroked and rdashed):
+        return False
+    if rfill not in papers and fill_alpha is not None and fill_alpha >= FAINT_ALPHA:
+        return False
+    width, height = rx1 - rx0, ry1 - ry0
+    encloses_card = any(
+        other is not rect
+        and other[0] > rx0
+        and other[1] > ry0
+        and other[2] < rx1
+        and other[3] < ry1
+        and (other[2] - other[0]) >= FREE_NODE_MIN_WIDTH
+        and (other[3] - other[1]) >= FREE_NODE_MIN_HEIGHT
+        and (other[5] or (other[4] is not None and other[4] not in papers))
+        for other in rects
+    )
+    return encloses_card or (width >= 150.0 and height >= 120.0)
+
+
+def is_node_rect(rect: tuple, papers: set[str | None], zone_ids: set[int]) -> bool:
+    """True when a rect draws a solid or dashed node card rather than paper, mask, or zone."""
+    if id(rect) in zone_ids:
+        return False
+    rx0, ry0, rx1, ry1, rfill, rstroked, _rdashed, fill_alpha, stroke_alpha = rect
     width, height = rx1 - rx0, ry1 - ry0
     if width < FREE_NODE_MIN_WIDTH or height < FREE_NODE_MIN_HEIGHT:
         return False
@@ -1116,11 +1140,11 @@ def is_node_rect(rect: tuple, papers: set[str | None]) -> bool:
         return True
     return bool(
         rstroked
-        and not rdashed
         and stroke_alpha is not None
         and stroke_alpha >= FAINT_ALPHA
-        and width >= 60.0
-        and height >= 40.0
+        and (width >= 60.0 or height >= 40.0)
+        and width >= FREE_NODE_MIN_WIDTH
+        and height >= FREE_NODE_MIN_HEIGHT
     )
 
 
@@ -1129,10 +1153,11 @@ def check_free_text_collisions(
     free_labels: list[tuple[str, float, float, float, float, float]],
     rects: list[tuple],
     papers: set[str | None],
+    zone_ids: set[int],
     errors: list[str],
 ) -> None:
     """Flag unboxed labels extending into neighbouring nodes or sibling free labels."""
-    nodes = [rect for rect in rects if is_node_rect(rect, papers)]
+    nodes = [rect for rect in rects if is_node_rect(rect, papers, zone_ids)]
     for label, x, y, start, end, size in free_labels:
         top, bottom = y - 0.85 * size, y + 0.2 * size
         tolerance = TEXT_FIT_TOLERANCE_EM * size
@@ -1180,6 +1205,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
     for number, svg in enumerate(checkable, 1):
         rects, lines, papers = svg["rects"], svg["lines"], svg["papers"]
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
+        zone_ids = {id(rect) for rect in rects if is_zone_frame(rect, rects, papers)}
         free_labels: list[tuple[str, float, float, float, float, float]] = []
         for line in lines:
             raw_runs = [(re.sub(r"\s+", " ", run), style, faint) for run, style, faint in line["runs"]]
@@ -1207,7 +1233,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
             # is strictly smaller than every visible rect around the anchor.
             visible = [
                 rect for rect in behind
-                if rect[5] or (rect[4] is not None and rect[4] not in papers)
+                if id(rect) not in zone_ids and (rect[5] or (rect[4] is not None and rect[4] not in papers))
             ]
             if not visible:
                 free_labels.extend(visible_label_spans(raw_runs, widths, x, y, start))
@@ -1258,7 +1284,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                     f"widen the box to {needed:g}px{keep}{shorten} "
                     "(budget: 0.60em sans, 0.62em mono per char)"
                 )
-        check_free_text_collisions(number, free_labels, rects, papers, errors)
+        check_free_text_collisions(number, free_labels, rects, papers, zone_ids, errors)
 
 
 def check_scripts(parser: DiagramParser, errors: list[str]) -> None:
