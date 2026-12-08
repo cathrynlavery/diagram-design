@@ -1124,7 +1124,7 @@ def main() -> int:
 
     skill_expected = (
         "SKILL.md §0 lost the unattended-runs branch of the style gate "
-        "(explicit, never-silent default; ADR 0021)"
+        "(explicit, never-silent default; ADR 0022)"
     )
     for old, new, label in (
         ("Never ship it silently. ", "", "silent default"),

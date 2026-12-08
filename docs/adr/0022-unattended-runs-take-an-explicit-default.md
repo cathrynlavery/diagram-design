@@ -1,4 +1,4 @@
-# ADR 0021: Unattended runs take an explicit default through the style gate
+# ADR 0022: Unattended runs take an explicit default through the style gate
 
 **Status:** Accepted  
 **Date:** 2026-12-08

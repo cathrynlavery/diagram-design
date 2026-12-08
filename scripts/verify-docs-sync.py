@@ -210,7 +210,7 @@ def check_onboarding_user_verification(errors: list[str], markdown: str) -> None
 def check_unattended_style_gate(
     errors: list[str], skill_markdown: str, onboarding_markdown: str
 ) -> None:
-    """Unattended runs take an explicit, never-silent default through §0 (ADR 0021)."""
+    """Unattended runs take an explicit, never-silent default through §0 (ADR 0022)."""
     gate = skill_markdown.split("## 0.", 1)[-1].split("\n## ", 1)[0]
     skill = normalized(gate)
     skill_ok = (
@@ -224,7 +224,7 @@ def check_unattended_style_gate(
     if not skill_ok:
         errors.append(
             "SKILL.md §0 lost the unattended-runs branch of the style gate "
-            "(explicit, never-silent default; ADR 0021)"
+            "(explicit, never-silent default; ADR 0022)"
         )
 
     if "unattended-runs" not in heading_anchors(onboarding_markdown):
