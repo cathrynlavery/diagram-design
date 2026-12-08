@@ -347,7 +347,7 @@ class _Parser(HTMLParser):
             if start is not None and offset is not None:
                 start = (start[0] + offset[0], start[1] + offset[1])
                 end = (end[0] + offset[0], end[1] + offset[1])
-            self.page.dependencies.append(Dependency(source=data.get("data-problem-from", ""), target=data.get("data-problem-to", ""), line=self.getpos()[0], start=start, end=end, marker_start=data.get("marker-start", ""), marker_end=data.get("marker-end", ""), geometry_error=geometry_error))
+            self.page.dependencies.append(Dependency(source=data.get("data-problem-from", ""), target=data.get("data-problem-to", ""), line=self.getpos()[0], start=start, end=end, marker_start=paint.get("marker-start", ""), marker_end=paint.get("marker-end", ""), geometry_error=geometry_error))
         if not visible and any(key in data for key in ("data-problem-question", "data-problem-from", "data-problem-to")):
             self.page.visibility_errors.append(f"hidden declaration on line {self.getpos()[0]}")
         if tag not in VOID_TAGS:

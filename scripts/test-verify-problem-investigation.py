@@ -111,6 +111,14 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
         )
         self.assert_error(source, "needs exactly one arrowhead")
 
+    def test_accepts_inline_styled_arrowhead(self):
+        source = self.source.replace(
+            'marker-end="url(#arrow)"',
+            'style="marker-end:url(#arrow)"',
+            1,
+        )
+        self.assertEqual(self.module.verify(source), [])
+
     def test_rejects_dependency_cycle(self):
         source = self.source.replace(
             "</svg>",
