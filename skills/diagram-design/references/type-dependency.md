@@ -115,4 +115,4 @@ What each binding buys, and what it costs to omit:
 - `assets/example-arc-diagram.html` — arc diagram, minimal light
 - `assets/example-arc-diagram-dark.html` — arc diagram, minimal dark
 - `assets/example-arc-diagram-full.html` — arc diagram, full editorial
-- `assets/example-problem-investigation.html` — problem-investigation decomposition, illustrative support operations
+- `assets/example-problem-investigation.html` - problem-investigation decomposition, illustrative support operations
