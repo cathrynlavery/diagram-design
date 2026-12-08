@@ -400,4 +400,4 @@ When the skill itself fails or falls short, draft a GitHub issue. That covers a 
 3. Show the user the draft and the scrubbed counts. Rerun the same command with `--submit` only after they say yes. If the environment variable `DIAGRAM_DESIGN_AUTO_REPORT=1` is set, submit without asking.
 4. File one issue per distinct problem. If `gh` is missing or not logged in, `--submit` prints a prefilled link instead; give it to the user.
 
-Never file a suspected security problem as an issue. Send the user to the private advisory form at https://github.com/cathrynlavery/diagram-design/security/advisories/new.
+Never file a suspected security problem as an issue. Point the user to the private advisory form: https://github.com/cathrynlavery/diagram-design/security/advisories/new.

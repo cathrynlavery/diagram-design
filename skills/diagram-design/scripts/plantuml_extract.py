@@ -1693,19 +1693,52 @@ def parse_block(block: SourceBlock) -> Diagram:
 def _finalize_degrees(diagram: Diagram) -> None:
     nodes = diagram.node_map
     for edge in diagram.edges:
-        if edge.source in nodes:
-            nodes[edge.source].out_degree += 1
-        if edge.target in nodes:
-            nodes[edge.target].in_degree += 1
+        source = nodes.get(edge.source)
+        target = nodes.get(edge.target)
+        if edge.bidirectional or edge.undirected:
+            for endpoint in (source, target):
+                if endpoint is not None:
+                    endpoint.in_degree += 1
+                    endpoint.out_degree += 1
+        else:
+            if source is not None:
+                source.out_degree += 1
+            if target is not None:
+                target.in_degree += 1
 
 
 def _has_cycle(nodes: list[Node], edges: list[Edge]) -> bool:
-    adjacency: dict[str, list[str]] = {node.id: [] for node in nodes}
+    node_ids = {node.id for node in nodes}
+    # Step 1: check pure-undirected cycles via union-find (order-independent).
+    parent = {node_id: node_id for node_id in node_ids}
+
+    def find(nid: str) -> str:
+        while parent[nid] != nid:
+            parent[nid] = parent[parent[nid]]
+            nid = parent[nid]
+        return nid
+
     for edge in edges:
-        if edge.source in adjacency and edge.target in adjacency:
-            adjacency[edge.source].append(edge.target)
+        if edge.undirected and edge.source in node_ids and edge.target in node_ids:
+            ra, rb = find(edge.source), find(edge.target)
+            if ra == rb:
+                return True
+            parent[ra] = rb
+
+    # Step 2: every undirected component is now a tree; contract components and
+    # run directed cycle detection over directed and bidirectional edges.
+    roots = sorted({find(nid) for nid in node_ids})
+    adjacency: dict[str, list[str]] = {root: [] for root in roots}
+    for edge in edges:
+        if edge.undirected or edge.source not in node_ids or edge.target not in node_ids:
+            continue
+        rs, rt = find(edge.source), find(edge.target)
+        adjacency[rs].append(rt)
+        if edge.bidirectional:
+            adjacency[rt].append(rs)
+
     WHITE, GREY, BLACK = 0, 1, 2
-    colors = {node.id: WHITE for node in nodes}
+    colors = {root: WHITE for root in roots}
 
     def visit(start: str) -> bool:
         stack: list[tuple[str, Any]] = [(start, iter(adjacency[start]))]
@@ -1724,7 +1757,7 @@ def _has_cycle(nodes: list[Node], edges: list[Edge]) -> bool:
                 stack.pop()
         return False
 
-    return any(colors[node.id] == WHITE and visit(node.id) for node in nodes)
+    return any(colors[root] == WHITE and visit(root) for root in roots)
 
 
 def node_ref(node: Node) -> str:
