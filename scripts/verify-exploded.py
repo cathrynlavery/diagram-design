@@ -260,6 +260,19 @@ def _css_declaration_blocks(css: str) -> list[str]:
     return blocks
 
 
+_SVG_HTML_INTEGRATION = {"foreignobject", "desc", "title"}
+
+
+def _is_svg_style(el: Element) -> bool:
+    """True when *el* is parsed in SVG foreign content rather than HTML raw text."""
+    for ancestor in el.ancestors():
+        if ancestor.tag in _SVG_HTML_INTEGRATION:
+            return False
+        if ancestor.tag == "svg":
+            return True
+    return False
+
+
 def stylesheet_transform_errors(tree: Tree, fig: Element, source: str, name: str) -> list[str]:
     """Reject stylesheet transform declarations on static (non-motion) figures."""
     if any("data-motion-root" in el.attrs for el in (fig, *fig.ancestors())):
@@ -268,11 +281,7 @@ def stylesheet_transform_errors(tree: Tree, fig: Element, source: str, name: str
     for el in tree.root.walk():
         if el.tag != "style":
             continue
-        css_text = (
-            _decode_svg_style(el.text)
-            if any(a.tag == "svg" for a in el.ancestors())
-            else el.text
-        )
+        css_text = _decode_svg_style(el.text) if _is_svg_style(el) else el.text
         for block in _css_declaration_blocks(css_text):
             if style_declares_transform(block):
                 errors.append(

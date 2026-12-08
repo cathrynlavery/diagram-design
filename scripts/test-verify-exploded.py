@@ -342,6 +342,19 @@ def main() -> int:
         else:
             print("OK: SVG style markup comment with encoded quote cannot hide transform")
 
+        fo_style = stack.replace(
+            "</svg>",
+            '<foreignObject><style>.x { --note: "<!--"; } [data-part] { transform: translateX(10px); } /* --> */</style></foreignObject></svg>',
+            1,
+        )
+        p_fo_style = Path(tmp) / "foreign-object-style.html"
+        p_fo_style.write_text(fo_style, encoding="utf-8")
+        code, output = run(str(p_fo_style))
+        if not code or "CSS transform" not in output:
+            failures.append(f"HTML style inside foreignObject bypassed static transform check: {output}")
+        else:
+            print("OK: HTML style inside foreignObject keeps CSS comment markers intact")
+
         for label, rule in (
             ("custom-property block", ":root { --unused: { transform: translateX(10px) }; }"),
             ("custom-property quoted semicolon before block", '.x { --note: ";" { transform: translateX(10px) }; }'),
