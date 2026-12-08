@@ -628,6 +628,14 @@ def main() -> int:
         ),
         "overlaps node rect",
     )
+    check_fail(
+        "outlined tspan with fill=none and visible stroke colliding with node rejected",
+        free_svg(
+            tspan_node
+            + '<text x="40" y="68" font-size="10">A<tspan fill="none" stroke="#2d3142">VERY LONG OUTLINED TEXT EXTENDING INTO NODE</tspan></text>'
+        ),
+        "overlaps node rect",
+    )
     overflowing_assets = []
     for asset in sorted(ASSET_DIR.glob("*.html")):
         fit_errors: list[str] = []

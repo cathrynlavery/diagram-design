@@ -1025,10 +1025,19 @@ def is_faint_paint(paint: dict[str, str] | None) -> bool:
     op_alpha = paint_alpha(paint.get("opacity", "1"))
     fill_alpha = paint_alpha(paint.get("fill", "black"))
     fop_alpha = paint_alpha(paint.get("fill-opacity", "1"))
-    if op_alpha is None or fop_alpha is None:
+    stroke = paint.get("stroke", "none")
+    raw_stroke_alpha = paint_alpha(stroke)
+    sop_alpha = paint_alpha(paint.get("stroke-opacity", "1"))
+    if op_alpha is None or fop_alpha is None or sop_alpha is None:
         return True
-    effective_alpha = op_alpha * fop_alpha * (1.0 if fill_alpha is None else fill_alpha)
-    return effective_alpha < FAINT_ALPHA
+    effective_fill = op_alpha * fop_alpha * (1.0 if fill_alpha is None else fill_alpha)
+    stroked = stroke not in {"none", "transparent"} and paint.get("stroke-width") != "0"
+    effective_stroke = (
+        op_alpha * sop_alpha * (1.0 if raw_stroke_alpha is None else raw_stroke_alpha)
+        if stroked
+        else 0.0
+    )
+    return max(effective_fill, effective_stroke) < FAINT_ALPHA
 
 
 def visible_label_spans(
