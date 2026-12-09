@@ -44,7 +44,7 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Semantic-pattern routing | `python3 scripts/verify-semantic-motion.py --markdown-only` |
 | Animated-example structure and accessibility | `python3 scripts/verify-semantic-motion.py --example-only` |
 | Skin conformance of every example and template (colors, fonts, a11y, assets, scripts) | `python3 scripts/lint-skin.py --all --baseline` |
-| Skin token contrast: every text token clears 4.5:1 and every essential mark 3:1 on paper, light and dark, with translucent tokens composited first | `python3 scripts/test-verify-contrast.py && python3 scripts/verify-contrast.py` |
+| Skin token contrast: every text token clears 4.5:1 and every essential mark 3:1 on paper, light and dark, with translucent tokens composited first | `python3 scripts/test-verify-contrast.py && python3 scripts/verify-contrast.py && python3 scripts/verify-contrast.py --all-presets` |
 | Rendered-layout checker and shipped examples/templates | `python3 scripts/lint-render.py --self-test && python3 scripts/lint-render.py --all` |
 | Unit Grid equal cells, reading order, printed values, and movement | `python3 scripts/test-verify-unit-grid.py && python3 scripts/verify-unit-grid.py --all` |
 | Quantitative polar encoding and variant parity | `python3 scripts/test-verify-polar.py && python3 scripts/verify-polar.py` |
@@ -206,6 +206,7 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/build-readme-thumbs.py --check \
   && python3 scripts/test-verify-contrast.py \
   && python3 scripts/verify-contrast.py \
+  && python3 scripts/verify-contrast.py --all-presets \
   && python3 scripts/test-self-check.py \
   && python3 scripts/test-export-svg-standalone.py \
   && python3 scripts/verify-geometry.py --all \
@@ -334,6 +335,8 @@ python3 scripts/lint-render.py --all                   # examples and templates
 python3 scripts/lint-render.py <your-new-example.html>
 python3 scripts/lint-render.py --fonts --all           # measure with the real webfonts
 ```
+
+`--all` renders the files in up to four browsers at once, one per CPU. `--jobs 1` renders them one at a time in a single browser; the output is the same either way.
 
 Clipping is measured by paint, not geometry. `getBoundingClientRect()` on an SVG child ignores stroke width, markers and filter bleed, and knows nothing about `clip-path` or `overflow: visible`, so it both misses real clipping and invents clipping that isn't there. Instead each SVG is screenshot as authored and again with its `overflow` released, and the two are diffed: ink that appears outside was being cut off. Releases are staged (the SVG alone, then each clipping ancestor) so a wrapper release can't mask spill at the SVG's own edge, and an SVG authored `overflow: visible` inside a clipping wrapper is still checked. `--self-test` asserts all of that on 23 cases, over half of them cases that must *not* be flagged, and it also asserts the DOM is byte-identical after measuring.
 
