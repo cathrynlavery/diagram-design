@@ -2291,12 +2291,18 @@ def _git_main_config(text: str, origin: int) -> tuple[str, int]:
         blocks.append((0, "\n".join(lines[: end + 1])))
     # One forward pass: each `%%{` pairs with the next `}%%`, and an unclosed
     # opener ends the scan, so a run of openers cannot rescan the preamble.
+    # The line count runs forward over only the newly consumed text, so many
+    # short directives stay linear.
     cursor = 0
+    line_index = 0
     while (opener := preamble.find("%%{", cursor)) >= 0:
         closer = preamble.find("}%%", opener + 3)
         if closer < 0:
             break
-        blocks.append((preamble.count("\n", 0, opener), preamble[opener : closer + 3]))
+        line_index += preamble.count("\n", cursor, opener)
+        block = preamble[opener : closer + 3]
+        blocks.append((line_index, block))
+        line_index += block.count("\n")
         cursor = closer + 3
     for start, block in blocks:
         if "gitgraph" not in block.casefold():
@@ -2942,7 +2948,7 @@ def digest(
             output.append(f"- autonumber: {numbering}")
         if diagram.notes:
             output.append(
-                f"- notes: {'; '.join(_escape_markdown(note) for note in diagram.notes[:6])}"
+                f"- notes: {'; '.join(_escape_table(note) for note in diagram.notes[:6])}"
             )
         if info["hubs"]:
             output.append(
@@ -2998,8 +3004,8 @@ def digest(
                     "",
                     "### Commits",
                     "",
-                    "| id | lane | column | parents | merge | tag | type | msg | cherry_of |",
-                    "|---|---|---|---|---|---|---|---|---|",
+                    "| id | lane | column | parents | merge | tag | type | msg | cherry_of | cherry_parent |",
+                    "|---|---|---|---|---|---|---|---|---|---|",
                 ]
             )
             for commit in diagram.commits[:max_rows]:
@@ -3008,11 +3014,12 @@ def digest(
                     f"{commit['column']} | {_git_join(commit['parents'])} | "
                     f"{_git_join(commit['merge'])} | {_escape_table(commit['tag'] or '') or '—'} | "
                     f"{commit['type']} | {_escape_table(commit['msg']) or '—'} | "
-                    f"{_escape_table(commit['cherry_of'] or '') or '—'} |"
+                    f"{_escape_table(commit['cherry_of'] or '') or '—'} | "
+                    f"{_escape_table(commit['cherry_parent'] or '') or '—'} |"
                 )
             if len(diagram.commits) > max_rows:
                 output.append(
-                    f"| … | +{len(diagram.commits) - max_rows} more (use --json) | | | | | | | |"
+                    f"| … | +{len(diagram.commits) - max_rows} more (use --json) | | | | | | | | |"
                 )
             continue
 

@@ -2184,6 +2184,30 @@ def check_gitgraph(tmp: Path) -> None:
         fail(f"cherry-pick was recorded as a merge: {picked_commit!r}")
     if picked_commit["tag"] != "hotfix" or picked_commit["msg"] != "":
         fail(f"cherry-pick invented a message or dropped its tag: {picked_commit!r}")
+    picked_lines = run_extract([str(picked)]).splitlines()
+    if not any(line.startswith("| id |") and line.rstrip().endswith("| cherry_of | cherry_parent |") for line in picked_lines):
+        fail(f"gitGraph commit table has no cherry_parent column: {picked_lines!r}")
+    picked_row = next((line for line in picked_lines if line.endswith("| m | a |")), "")
+    if not picked_row:
+        fail(f"gitGraph digest dropped the selected cherry-pick parent: {picked_lines!r}")
+    picked_b = tmp / "git-cherry-parent-b.mmd"
+    picked_b.write_text(
+        "gitGraph\n"
+        'commit id: "a"\n'
+        "branch other\n"
+        'commit id: "b"\n'
+        "checkout main\n"
+        'commit id: "c"\n'
+        'merge other id: "m"\n'
+        "branch pick\n"
+        "checkout pick\n"
+        'commit id: "d"\n'
+        "checkout other\n"
+        'cherry-pick id: "m" parent: "c"\n',
+        encoding="utf-8",
+    )
+    if not any(line.endswith("| m | c |") for line in run_extract([str(picked_b)]).splitlines()):
+        fail("gitGraph digest does not tell cherry-picks of different merge parents apart")
 
     skipped = tmp / "git-skipped.mmd"
     skipped.write_text(
@@ -2337,12 +2361,40 @@ def check_gitgraph(tmp: Path) -> None:
     catch_up_notes = json.loads(run_extract([str(catch_up), "--json"]))["diagrams"][0]["notes"]
     if not any("merge m has both parents on lane main" in note for note in catch_up_notes):
         fail(f"a merge with both parents on one lane was not flagged: {catch_up_notes!r}")
+    # A decoded line break in a merge id or lane name stays inside the note.
+    note_break = tmp / "git-merge-note-newline.mmd"
+    note_break.write_text(
+        '%%{init: {"gitGraph": {"mainBranchName": "tr\\nunk"}}}%%\n'
+        'gitGraph\ncommit id: "a"\nbranch feature\ncheckout "tr\\nunk"\ncommit id: "b"\n'
+        'checkout feature\nmerge "tr\\nunk" id: "m&#10;extra"\ncommit id: "f"\n',
+        encoding="utf-8",
+    )
+    note_lines = run_extract([str(note_break)]).splitlines()
+    note_line = next((line for line in note_lines if line.startswith("- notes:")), "")
+    if "merge m ⏎ extra has both parents on lane tr ⏎ unk" not in note_line:
+        fail(f"same-lane merge note did not fold its line breaks: {note_lines!r}")
+    if "extra" in note_lines or any(line.startswith(("extra", "unk")) for line in note_lines):
+        fail(f"a merge id split the digest notes: {note_lines!r}")
     openers = tmp / "git-unclosed-init.mmd"
     openers.write_text("%% " + "%%{" * 400_000 + "\ngitGraph\ncommit\n", encoding="utf-8")
     started = time.monotonic()
     run_extract([str(openers), "--json"])
     if time.monotonic() - started > 10:
         fail("unclosed %%{ openers in the preamble made the extractor slow")
+    closed_directives = tmp / "git-closed-init.mmd"
+    closed_directives.write_text("%%{init: {}}%%\n" * 200_000 + "gitGraph\ncommit\n", encoding="utf-8")
+    started = time.monotonic()
+    run_extract([str(closed_directives), "--json"])
+    if time.monotonic() - started > 10:
+        fail("many closed %%{init}%% directives in the preamble made the extractor slow")
+    late_order = tmp / "git-late-huge-order.mmd"
+    late_order.write_text(
+        "%%{init: {}}%%\n%%{init:\n {}}%%\n"
+        '%%{init: {"gitGraph": {"mainBranchOrder": ' + ("1" * 16) + "}}}%%\n"
+        "gitGraph\ncommit\n",
+        encoding="utf-8",
+    )
+    expect_error([str(late_order)], "mainBranchOrder exceeds 15 digits at line 4")
     unknown_merge = tmp / "git-unknown-merge.mmd"
     unknown_merge.write_text("gitGraph\ncommit\nmerge missing\n", encoding="utf-8")
     expect_error([str(unknown_merge)], "merge of unknown branch 'missing' at line 3")
