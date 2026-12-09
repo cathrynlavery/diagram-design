@@ -326,6 +326,27 @@ class _Styles(TokenizerComments, HTMLParser):
             self.handle_endtag("style")
 
 
+def scan_unquoted_url(css: str, open_paren: int) -> int | None:
+    """If *open_paren* starts an unquoted url(...), return the index past its end; else None."""
+    n = len(css)
+    j = open_paren + 1
+    while j < n and css[j] in " \t\n\r\f":
+        j += 1
+    if j < n and css[j] in "\"'":
+        return None
+    while j < n:
+        ch = css[j]
+        if ch == "\\":
+            j = min(n, j + 2)
+        elif ch == ")":
+            return j + 1
+        elif ch in "\n\r\f":
+            return j
+        else:
+            j += 1
+    return n
+
+
 def escaped_property_findings(source: str) -> list[str]:
     """Return a named unsupported-syntax failure, without changing source text."""
     styles = _Styles()
