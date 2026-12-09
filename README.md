@@ -435,7 +435,7 @@ See [`skills/diagram-design/references/onboarding.md`](skills/diagram-design/ref
 
 Onboard a brand once, save the result as a named profile, then add a `.diagram-design` marker containing `profile: <slug>` to each client project. Marker projects read `~/.diagram-design/profiles/<slug>.md` directly, so parallel workspaces can use different brands without overwriting a shared installed `style-guide.md`.
 
-The profile library is shared across Claude Code, Codex, Factory Droid, and Pi. Use `/diagram-design:profile` in Claude Code, `/profile` in Factory Droid or Pi, or ask in natural language in any host. See [`profiles.md`](skills/diagram-design/references/profiles.md) for the storage, marker, and recovery contract.
+The profile library is shared across Claude Code, Codex, Factory Droid, and Pi. Use `/diagram-design:profile` in Claude Code, `/profile` in Factory Droid or Pi, or ask in natural language in any host. See [`profiles.md`](skills/diagram-design/references/profiles.md) for the storage, marker, and recovery contract. Three shipped presets (`blueprint`, `mono-print`, `graphite`) live in [`skills/diagram-design/references/presets/`](skills/diagram-design/references/presets/) and load like profiles.
 
 ---
 
@@ -551,7 +551,7 @@ python3 scripts/check-diagrams.py 'docs/diagrams/**/*.html'
 
 ## Export to PNG / SVG
 
-Diagrams ship as self-contained HTML, but you can export the diagram itself for Figma, slides, or social cards. SVG export also carries CDATA-wrapped diagram CSS, including selectors bound to the original SVG root, and preserves quoted selector values containing comment delimiters. Numeric character references in SVG text and attributes retain their HTML meaning (for example, `&#128;` stays `€`). Use the slash command for your agent:
+Diagrams ship as self-contained HTML, but you can export the diagram itself for Figma, slides, or social cards. SVG export also carries CDATA-wrapped diagram CSS, including selectors bound to the original SVG root, and preserves quoted selector values containing comment delimiters. Numeric character references in SVG text and attributes retain their HTML meaning (for example, `&#128;` stays `€`). You can export `流程.html` directly to `流程.svg` without renaming the source. Use the slash command for your agent:
 
 **Pi:**
 
@@ -588,6 +588,13 @@ Both formats are diagram-only: editorial cards and headers from `-full` variants
 For motion-enabled HTML, export the explicit final state: open `?motion=static`, wait for `document.fonts.ready`, and confirm the motion root has `data-frame="static"` before capture. Use `?motion=step&step=N` only when a named intermediate frame was requested.
 
 ---
+## What this skill accesses
+
+
+- **Shell:** The skill runs its bundled Python scripts locally for diagram self-checks, geometry verification, import extraction, rendering, export, and issue-report drafting. Its MCP server runs on the user's computer over standard input/output and operates on an existing diagram file; it does not create the diagram. The issue-report helper can use the GitHub CLI (`gh`) to search existing issues for duplicates while drafting a report, if `gh` is installed and authenticated; this sends keywords from the scrubbed report title to GitHub. The `--submit` option controls whether a new issue is created. If `gh` is unavailable or unauthenticated, the helper prints a prefilled GitHub link. Before submitting, it scrubs paths and sensitive-looking values from the report.
+
+- **Browser:** Visual previews and PNG/PDF exports open the local diagram HTML in Chromium through Playwright. A preview is written to a temporary folder; requested exports are written beside the source HTML. The page may load the Google Fonts stylesheet linked by the diagram (or no external font resource when system fonts are used). Website-based brand onboarding can use `agent-browser` or `fetch` to inspect an external URL, but the skill requires the user's explicit confirmation before contacting that URL; fetched page content is treated as untrusted data.
+- **Files:** The skill reads the diagram and source files needed for the requested task. Checks and SVG export read the source diagram; rendering writes a temporary preview; requested SVG, PNG, or PDF exports are written beside the source HTML. Brand onboarding can update `references/style-guide.md`; profile commands can read and save profiles under `~/.diagram-design/profiles/`; and a project can contain a `.diagram-design` marker selecting a profile. The MCP server reads only `.html` and `.htm` diagram files and writes exports only beside their source.
 
 ## MCP server
 
@@ -664,6 +671,10 @@ diagram-design/
 │       ├── SKILL.md                  # philosophy, selection guide, checklist
 │       ├── references/               # loaded only when a type or primitive is chosen
 │       │   ├── style-guide.md        # single source of truth for colors + fonts
+│       │   ├── presets/
+│       │   │   ├── blueprint.md      # cool white, one blueprint-blue accent
+│       │   │   ├── mono-print.md     # black/grey ink, heavier-ink accent
+│       │   │   └── graphite.md       # dark paper, one copper accent
 │       │   ├── semantic-patterns.md  # behavior patterns independent of layout
 │       │   ├── animation.md          # optional motion + accessibility contract
 │       │   ├── onboarding.md         # the URL-to-tokens flow
@@ -745,6 +756,7 @@ diagram-design/
 │       │   ├── export_png.py         # Playwright PNG renderer
 │       │   ├── export_pdf.py         # Playwright vector PDF exporter
 │       │   ├── mcp_server.py         # MCP server: check, render, export
+│       │   ├── report_issue.py       # drafts a scrubbed bug report or feature request
 │       │   ├── self_check.py         # packaged output self-check (runs installed)
 │       │   └── verify_geometry.py    # label, connector and port geometry (runs installed)
 │       └── assets/

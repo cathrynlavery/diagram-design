@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request supersedes the older run, so cancel
+# it. Runs on main are never cancelled: each one verifies a merged commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
@@ -41,7 +47,7 @@ jobs:
           node-version: "22"
 
       - name: Install Node CI dependencies
-        run: npm ci --prefix .github/ci/node
+        run: npm ci --prefix ci/node
 
       - name: Test plugin package tooling
         run: python3 scripts/test-plugin-package.py
@@ -80,7 +86,7 @@ jobs:
           fi
 
       - name: Validate Claude marketplace package without warnings
-        run: .github/ci/node/node_modules/.bin/claude plugin validate . --strict
+        run: ci/node/node_modules/.bin/claude plugin validate . --strict
 
   check-action:
     name: Reusable Check Action
@@ -220,6 +226,7 @@ jobs:
         run: |
           python scripts/test-verify-contrast.py
           python scripts/verify-contrast.py
+          python scripts/verify-contrast.py --all-presets
 
       - name: Verify quantitative polar chart
         if: always()
@@ -323,13 +330,18 @@ jobs:
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: readme_thumbs
         run: |
-          uv run --locked --project .github/ci/python python scripts/test-build-readme-thumbs.py
-          uv run --locked --project .github/ci/python python scripts/build-readme-thumbs.py --check
+          uv run --locked --project ci/python python scripts/test-build-readme-thumbs.py
+          uv run --locked --project ci/python python scripts/build-readme-thumbs.py --check
 
       - name: Verify packaged self-check
         if: always()
         id: self_check
         run: python scripts/test-self-check.py
+
+      - name: Verify packaged issue drafter
+        if: always()
+        id: report_issue
+        run: python scripts/test-report-issue.py
 
       - name: Verify standalone SVG export (CSS carry + defs IDs)
         if: always()
@@ -672,8 +684,8 @@ jobs:
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         shell: bash
         run: |
-          uv run --locked --project .github/ci/python playwright install --with-deps chromium
-          uv run --locked --project .github/ci/python python -c "import importlib.metadata as m; print('playwright', m.version('playwright'))"
+          uv run --locked --project ci/python playwright install --with-deps chromium
+          uv run --locked --project ci/python python -c "import importlib.metadata as m; print('playwright', m.version('playwright'))"
 
       # The export snippet's browser contract, enforced where Playwright and
       # Chromium are already installed (stalled load, normal load, and
@@ -685,7 +697,7 @@ jobs:
         run: |
           # Playwright is installed on this leg, so a SKIP means the browser
           # contract silently went unverified -- treat it as a failure.
-          out="$(uv run --locked --project .github/ci/python python scripts/test-export-wait.py)"
+          out="$(uv run --locked --project ci/python python scripts/test-export-wait.py)"
           echo "$out"
           case "$out" in
             SKIP:*) echo "::error::export-wait tests skipped despite Playwright being installed" && exit 1 ;;
@@ -697,7 +709,7 @@ jobs:
         id: export_pdf
         shell: bash
         run: |
-          out="$(uv run --locked --project .github/ci/python python scripts/test-export-pdf.py)"
+          out="$(uv run --locked --project ci/python python scripts/test-export-pdf.py)"
           echo "$out"
           case "$out" in
             SKIP:*) echo "::error::export-pdf tests skipped despite Playwright being installed" && exit 1 ;;
@@ -709,19 +721,19 @@ jobs:
       - name: Verify MCP server browser tools
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: mcp_browser
-        run: uv run --locked --project .github/ci/python python scripts/test-mcp-server.py
+        run: uv run --locked --project ci/python python scripts/test-mcp-server.py
 
       # The checks before the sweep: a broken linter must not be able to report
       # a clean repository.
       - name: Verify render linter checks
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: render_selftest
-        run: uv run --locked --project .github/ci/python python scripts/lint-render.py --self-test
+        run: uv run --locked --project ci/python python scripts/lint-render.py --self-test
 
       - name: Run render linter
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: render
-        run: uv run --locked --project .github/ci/python python scripts/lint-render.py --all
+        run: uv run --locked --project ci/python python scripts/lint-render.py --all
 
       - name: Verify generated icon assets
         if: always()
@@ -772,6 +784,7 @@ jobs:
           echo "| Screenshot Freshness Checker | ${{ steps.screenshots_tests.outcome == 'success' && '✅ Passed' || (steps.screenshots_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| README Thumbnail Freshness | ${{ steps.readme_thumbs.outcome == 'success' && '✅ Passed' || (steps.readme_thumbs.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Packaged Self-Check | ${{ steps.self_check.outcome == 'success' && '✅ Passed' || (steps.self_check.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Packaged Issue Drafter | ${{ steps.report_issue.outcome == 'success' && '✅ Passed' || (steps.report_issue.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Standalone SVG Export | ${{ steps.export_svg.outcome == 'success' && '✅ Passed' || (steps.export_svg.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| MCP Server | ${{ steps.mcp_server.outcome == 'success' && '✅ Passed' || (steps.mcp_server.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| MCP Server Browser Tools | ${{ steps.mcp_browser.outcome == 'success' && '✅ Passed' || (steps.mcp_browser.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"

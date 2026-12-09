@@ -546,6 +546,14 @@ class ContractTests(unittest.TestCase):
             result = subprocess.run([sys.executable, str(CHECKER), str(path)], capture_output=True, text=True, env=env)
             self.assertEqual(result.returncode, 2)
 
+    def test_escaped_css_property_rejected(self):
+        mutated = r"<style>path { op\61city: 0; }</style>" + "\n" + GOOD
+        findings = checker.check_source(Path("escaped.html"), mutated)
+        self.assertTrue(
+            any("escaped CSS property" in f for f in findings),
+            f"expected escaped CSS property finding, got {findings!r}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -11,6 +11,8 @@ from html import unescape
 from html.parser import HTMLParser
 import re
 
+from html_comments import TokenizerComments
+
 
 ESCAPE = r"\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?|[^\r\n\f])"
 ESCAPE_RE = re.compile(ESCAPE)
@@ -152,7 +154,7 @@ def has_escaped_property(css: str, *, inline: bool = False) -> bool:
     return False
 
 
-class _Styles(HTMLParser):
+class _Styles(TokenizerComments, HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
         self.elements: list[tuple[str, str, bool]] = []

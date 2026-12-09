@@ -10,9 +10,11 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 
 - The geometry check reports two more layout defects: boxes that partly overlap (including a box that sticks out of its zone), and an arrow that runs through a box it does not attach to.
 - A builder that packages a Claude Desktop skill ZIP under the upload file limit (#525).
+- `report_issue.py`, a packaged script that drafts a bug report or feature request about the skill with private details scrubbed, and files it with `gh` after the user agrees.
 - Mermaid import redraws `quadrantChart` blocks as Quadrant diagrams.
 - Mermaid import redraws `sankey-beta` blocks as Sankey diagrams.
 - A WCAG contrast gate in CI.
+- Shipped `blueprint`, `mono-print`, and `graphite` skin presets that load like profiles (#497).
 - An MCP server, `skills/diagram-design/scripts/mcp_server.py`, with `check`, `render` and `export` actions on a diagram file. It needs only Python; the README has setup steps for Claude Desktop, Cursor and Claude Code.
 - An offline option that uses system fonts, so generated output works without loading Google Fonts.
 - `CONTRIBUTING.md` now holds the contributor internals that used to live in the README.
@@ -31,6 +33,7 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 - The packaged self-check rejects a document that stopped early — a truncated file, a mojibake byte, or unbalanced container markup — instead of passing the part that survived.
 - Gallery numbering uses one number per diagram type, 44 in total.
 - Hermes Agent installs the skill again. One example's HTML comment matched its install scanner's `html_comment_injection` rule, which blocked every install; a CI gate now runs that rule over the whole skill (#482).
+- Hermes Agent installs the skill again. The SKILL.md sentence that points to the private security advisory form matched its install scanner's `send_to_url` rule, which blocked every install; the install-scan gate now runs that rule too (#585).
 
 ## [2.6] - 2026-08-20
 
