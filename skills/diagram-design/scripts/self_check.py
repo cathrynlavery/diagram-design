@@ -1165,6 +1165,11 @@ def is_node_rect(rect: tuple, rects: list[tuple], papers: set[str | None]) -> bo
     )
 
 
+def text_vertical_bounds(y: float, size: float) -> tuple[float, float]:
+    """Estimate a text line's vertical glyph bounds from its baseline and size."""
+    return y - 0.85 * size, y + 0.2 * size
+
+
 def check_free_text_collisions(
     number: int,
     free_labels: list[tuple[str, float, float, float, float, float]],
@@ -1175,7 +1180,7 @@ def check_free_text_collisions(
     """Flag unboxed labels extending into neighbouring nodes or sibling free labels."""
     nodes = [rect for rect in rects if is_node_rect(rect, rects, papers)]
     for label, x, y, start, end, size in free_labels:
-        top, bottom = y - 0.85 * size, y + 0.2 * size
+        top, bottom = text_vertical_bounds(y, size)
         tolerance = TEXT_FIT_TOLERANCE_EM * size
         for rx0, ry0, rx1, ry1, _fill, _stroked, _dashed, _fa, _sa in nodes:
             if rx0 <= x <= rx1 and ry0 <= y <= ry1:
@@ -1190,10 +1195,17 @@ def check_free_text_collisions(
                     "move, wrap, or shorten the label (budget: 0.60em sans, 0.62em mono per char)"
                 )
     for index, (label_a, ax, ay, a_start, a_end, a_size) in enumerate(free_labels):
+        a_top, a_bottom = text_vertical_bounds(ay, a_size)
         for label_b, bx, by, b_start, b_end, b_size in free_labels[index + 1 :]:
             max_size = max(a_size, b_size)
             overlap = min(a_end, b_end) - max(a_start, b_start)
-            if abs(ay - by) <= LINE_BAND_RATIO * max_size and overlap > TEXT_FIT_TOLERANCE_EM * max_size:
+            b_top, b_bottom = text_vertical_bounds(by, b_size)
+            overlap_y = min(a_bottom, b_bottom) - max(a_top, b_top)
+            if (
+                abs(ay - by) <= LINE_BAND_RATIO * max_size
+                and overlap > TEXT_FIT_TOLERANCE_EM * max_size
+                and overlap_y > 0
+            ):
                 errors.append(
                     f"svg {number}: free-standing text {label_a!r} at ({ax:g}, {ay:g}) "
                     f"overlaps {label_b!r} at ({bx:g}, {by:g}) on the same line band by {overlap:.0f}px; "

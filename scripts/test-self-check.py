@@ -523,6 +523,13 @@ def main() -> int:
         ),
         "on the same line band",
     )
+    check_source_pass(
+        "free-standing heading and smaller caption with non-overlapping vertical bounds",
+        free_svg(
+            '<text x="20" y="80" font-size="40">HEADING</text>'
+            '<text x="20" y="96" font-size="8">CAPTION</text>'
+        ),
+    )
     for baseline_case, shifted_markup in (
         ('tspan baseline-shift="40px"', '<text x="20" y="40" font-size="10"><tspan baseline-shift="40px">SECOND LABEL</tspan></text>'),
         ('dominant-baseline="hanging"', '<text x="20" y="40" dominant-baseline="hanging" font-size="10">SECOND LABEL</text>'),
