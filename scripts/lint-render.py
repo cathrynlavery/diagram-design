@@ -1636,6 +1636,29 @@ def self_test(context):
             ):
                 failures.append("gallery-mobile-routing: broken route was not reported")
 
+    # Worker processes must report the same findings, in the same file order,
+    # as one browser does: clipped, clean and missing files, interleaved.
+    checks += 1
+    clipped = next(case for case in SVG_CASES if case[4])
+    clean = next(case for case in SVG_CASES if not case[4])
+    with tempfile.TemporaryDirectory() as directory:
+        paths = []
+        for index, (_, markup, svg_style, wrapper, _) in enumerate((clipped, clean, clipped, clean)):
+            path = Path(directory) / f"parallel-{index}.html"
+            path.write_text(fixture_html(markup, svg_style, wrapper), encoding="utf-8")
+            paths.append(path)
+        paths.insert(2, Path(directory) / "parallel-missing.html")
+        serial = render_all(context, paths, 1, False)
+        parallel = render_all(context, paths, 3, False)
+        kinds = [{category for category, _ in findings} for _, findings in serial]
+        if [path for path, _ in parallel] != paths:
+            failures.append("parallel-render: file order changed")
+        if parallel != serial:
+            failures.append("parallel-render: workers reported different findings than one browser")
+        if not ("clipped" in kinds[0] and not kinds[1] and kinds[2] == {"render-error"}
+                and "clipped" in kinds[3] and not kinds[4]):
+            failures.append(f"parallel-render-fixture: unexpected serial findings {kinds}")
+
     if failures:
         print("self-test FAILED:")
         for failure in failures:
