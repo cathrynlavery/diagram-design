@@ -1268,6 +1268,13 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             ('<link data-rel="stylesheet" rel="preconnect" href="https://fonts.googleapis.com/css2?family=Geist">', False),
             # Character references inside href decode before host matching.
             ('<link rel="stylesheet" href="https://&#102;onts.googleapis.com/css2?family=Geist">', True),
+            # Example markup inside opaque text elements is not live.
+            ('<textarea><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist"></textarea>', False),
+            ('<script>const s = \'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist">\';</script>', False),
+            # Hostname must match exactly, not a local filename or path segment.
+            ('<link rel="stylesheet" href="./fonts.googleapis.com.css">', False),
+            ('<link rel="stylesheet" href="https://example.com/fonts.googleapis.com/css2">', False),
+            ('<link rel="stylesheet" href="//fonts.googleapis.com/css2?family=Geist">', True),
         )
         for source, expected in cases:
             with self.subTest(source=source):
