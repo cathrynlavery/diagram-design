@@ -122,6 +122,24 @@ def main() -> int:
                 )
             print("OK: missing problem-investigation route is rejected")
 
+            # The context-map route must remain discoverable from SKILL.md.
+            missing_context_map = scratch / "missing-context-map.md"
+            missing_context_map.write_text(
+                original_skill.read_text(encoding="utf-8").replace(
+                    "**Context map** → Architecture",
+                    "**Domain map** → Architecture",
+                ),
+                encoding="utf-8",
+            )
+            module.SKILL = missing_context_map
+            errors = module.verify_markdown()
+            if not any(
+                "does not route semantic pattern: Context map" in error
+                for error in errors
+            ):
+                raise AssertionError(f"missing context-map route was accepted: {errors}")
+            print("OK: missing context-map route is rejected")
+
             # The byte cap is inclusive and measures LF-normalized bytes, so a
             # checkout with core.autocrlf=true measures the same as the
             # committed file (#246). Pad the real SKILL.md after its final
