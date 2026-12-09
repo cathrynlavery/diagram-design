@@ -281,6 +281,13 @@ def parse_args():
         "with the real typefaces",
     )
     parser.add_argument(
+        "--jobs",
+        type=int,
+        default=min(4, os.cpu_count() or 1),
+        help="browsers rendering files in parallel (default: up to 4, one per CPU); "
+        "output order does not depend on it",
+    )
+    parser.add_argument(
         "--self-test",
         action="store_true",
         dest="self_test",
@@ -494,6 +501,60 @@ def measure(page):
             ("page-overflow", f"page scrolls {spill:.0f}px horizontally at {client_width}px wide")
         )
     return findings
+
+
+def render_shard(paths, allow_fonts):
+    """Render one share of the files in a browser of this process's own.
+
+    Runs in a worker process, so it returns plain (path, findings) pairs.
+    """
+    from playwright.sync_api import sync_playwright
+
+    results = []
+    with sync_playwright() as playwright:
+        browser = launch(playwright, allow_fonts)
+        context = browser.new_context(viewport=VIEWPORT)
+        block_network(context, allow_fonts)
+        for path in paths:
+            results.append((path, render_one(context, path)))
+        browser.close()
+    return results
+
+
+def render_one(context, path):
+    page = context.new_page()
+    try:
+        findings = check(page, path)
+    except Exception as error:
+        findings = [("render-error", str(error).splitlines()[0])]
+    finally:
+        page.close()
+    return sorted(findings)
+
+
+def render_all(context, paths, jobs, allow_fonts):
+    """Findings for each path, in the order given.
+
+    Each file renders in a fresh page and no check reads another file's page,
+    so the files split across worker processes. Shares are interleaved so the
+    slow and fast examples, which sort near each other, spread across workers.
+    """
+    jobs = max(1, min(jobs, len(paths)))
+    if jobs == 1:
+        return [(path, render_one(context, path)) for path in paths]
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    shares = [paths[index::jobs] for index in range(jobs)]
+    # Spawn, never fork: this process is holding a live Playwright connection,
+    # and a forked copy of its event loop thread can hang.
+    spawn = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=jobs, mp_context=spawn) as pool:
+        futures = [pool.submit(render_shard, share, allow_fonts) for share in shares]
+        found = {}
+        for future in futures:
+            found.update(future.result())
+    return [(path, found[path]) for path in paths]
 
 
 def check(page, path):
@@ -1575,6 +1636,29 @@ def self_test(context):
             ):
                 failures.append("gallery-mobile-routing: broken route was not reported")
 
+    # Worker processes must report the same findings, in the same file order,
+    # as one browser does: clipped, clean and missing files, interleaved.
+    checks += 1
+    clipped = next(case for case in SVG_CASES if case[4])
+    clean = next(case for case in SVG_CASES if not case[4])
+    with tempfile.TemporaryDirectory() as directory:
+        paths = []
+        for index, (_, markup, svg_style, wrapper, _) in enumerate((clipped, clean, clipped, clean)):
+            path = Path(directory) / f"parallel-{index}.html"
+            path.write_text(fixture_html(markup, svg_style, wrapper), encoding="utf-8")
+            paths.append(path)
+        paths.insert(2, Path(directory) / "parallel-missing.html")
+        serial = render_all(context, paths, 1, False)
+        parallel = render_all(context, paths, 3, False)
+        kinds = [{category for category, _ in findings} for _, findings in serial]
+        if [path for path, _ in parallel] != paths:
+            failures.append("parallel-render: file order changed")
+        if parallel != serial:
+            failures.append("parallel-render: workers reported different findings than one browser")
+        if not ("clipped" in kinds[0] and not kinds[1] and kinds[2] == {"render-error"}
+                and "clipped" in kinds[3] and not kinds[4]):
+            failures.append(f"parallel-render-fixture: unexpected serial findings {kinds}")
+
     if failures:
         print("self-test FAILED:")
         for failure in failures:
@@ -1623,16 +1707,7 @@ def main():
             if status or not paths:
                 browser.close()
                 return status
-        for path in paths:
-            page = context.new_page()
-            try:
-                findings = check(page, path)
-            except Exception as error:
-                findings = [("render-error", str(error).splitlines()[0])]
-            finally:
-                page.close()
-
-            findings.sort()
+        for path, findings in render_all(context, list(paths), args.jobs, args.fonts):
             total_findings += sum(1 for category, _ in findings if category not in NOTE_CATEGORIES)
             total_notes += sum(1 for category, _ in findings if category in NOTE_CATEGORIES)
             if not args.quiet:
