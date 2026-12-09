@@ -21,10 +21,10 @@ Applies to Traceable block decomposition and to Procedure charts. A plain Tree d
 
 For `<svg data-diagram="procedure-chart">`, include each block's authored `data-proc-*` attributes in a nested `procedure` object (drop only the prefix). Include a separate top-level `connectors` array in document order: `id` from `data-proc-connector-id`, `kind` from `data-proc-connector`, `from` and `to` from the activity IDs, and `artifact` from `data-proc-artifact` when supplied. This includes flows, custody handoffs, and information take-offs; illustrative trace events are not blocks or connectors. Do not add these keys to ordinary Tree exports.
 
-In the checkout, a deterministic, validated export of this extension is available without a browser:
+In a **repository checkout** (this script lives in the repo's `scripts/`, not in the installed skill), a deterministic, validated export of this extension is available without a browser:
 
 ```sh
-python3 scripts/verify-procedure-chart.py --registry path/to/chart.html > path/to/chart.registry.json
+python3 <repo-root>/scripts/verify-procedure-chart.py --registry path/to/chart.html > path/to/chart.registry.json
 ```
 
 That CLI refuses an invalid chart rather than projecting it; it returns `source`, `blocks`, and `connectors`. Use a new output path (or stage the result before replacing a good sidecar).
