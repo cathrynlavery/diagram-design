@@ -41,7 +41,7 @@ jobs:
           node-version: "22"
 
       - name: Install Node CI dependencies
-        run: npm ci --prefix .github/ci/node
+        run: npm ci --prefix ci/node
 
       - name: Test plugin package tooling
         run: python3 scripts/test-plugin-package.py
@@ -80,7 +80,7 @@ jobs:
           fi
 
       - name: Validate Claude marketplace package without warnings
-        run: .github/ci/node/node_modules/.bin/claude plugin validate . --strict
+        run: ci/node/node_modules/.bin/claude plugin validate . --strict
 
   check-action:
     name: Reusable Check Action
@@ -324,8 +324,8 @@ jobs:
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: readme_thumbs
         run: |
-          uv run --locked --project .github/ci/python python scripts/test-build-readme-thumbs.py
-          uv run --locked --project .github/ci/python python scripts/build-readme-thumbs.py --check
+          uv run --locked --project ci/python python scripts/test-build-readme-thumbs.py
+          uv run --locked --project ci/python python scripts/build-readme-thumbs.py --check
 
       - name: Verify packaged self-check
         if: always()
@@ -678,8 +678,8 @@ jobs:
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         shell: bash
         run: |
-          uv run --locked --project .github/ci/python playwright install --with-deps chromium
-          uv run --locked --project .github/ci/python python -c "import importlib.metadata as m; print('playwright', m.version('playwright'))"
+          uv run --locked --project ci/python playwright install --with-deps chromium
+          uv run --locked --project ci/python python -c "import importlib.metadata as m; print('playwright', m.version('playwright'))"
 
       # The export snippet's browser contract, enforced where Playwright and
       # Chromium are already installed (stalled load, normal load, and
@@ -691,7 +691,7 @@ jobs:
         run: |
           # Playwright is installed on this leg, so a SKIP means the browser
           # contract silently went unverified -- treat it as a failure.
-          out="$(uv run --locked --project .github/ci/python python scripts/test-export-wait.py)"
+          out="$(uv run --locked --project ci/python python scripts/test-export-wait.py)"
           echo "$out"
           case "$out" in
             SKIP:*) echo "::error::export-wait tests skipped despite Playwright being installed" && exit 1 ;;
@@ -703,7 +703,7 @@ jobs:
         id: export_pdf
         shell: bash
         run: |
-          out="$(uv run --locked --project .github/ci/python python scripts/test-export-pdf.py)"
+          out="$(uv run --locked --project ci/python python scripts/test-export-pdf.py)"
           echo "$out"
           case "$out" in
             SKIP:*) echo "::error::export-pdf tests skipped despite Playwright being installed" && exit 1 ;;
@@ -715,19 +715,19 @@ jobs:
       - name: Verify MCP server browser tools
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: mcp_browser
-        run: uv run --locked --project .github/ci/python python scripts/test-mcp-server.py
+        run: uv run --locked --project ci/python python scripts/test-mcp-server.py
 
       # The checks before the sweep: a broken linter must not be able to report
       # a clean repository.
       - name: Verify render linter checks
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: render_selftest
-        run: uv run --locked --project .github/ci/python python scripts/lint-render.py --self-test
+        run: uv run --locked --project ci/python python scripts/lint-render.py --self-test
 
       - name: Run render linter
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: render
-        run: uv run --locked --project .github/ci/python python scripts/lint-render.py --all
+        run: uv run --locked --project ci/python python scripts/lint-render.py --all
 
       - name: Verify generated icon assets
         if: always()
