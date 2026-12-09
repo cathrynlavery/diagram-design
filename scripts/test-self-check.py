@@ -523,6 +523,16 @@ def main() -> int:
         ),
         "on the same line band",
     )
+    for baseline_case, shifted_markup in (
+        ('tspan baseline-shift="40px"', '<text x="20" y="40" font-size="10"><tspan baseline-shift="40px">SECOND LABEL</tspan></text>'),
+        ('dominant-baseline="hanging"', '<text x="20" y="40" dominant-baseline="hanging" font-size="10">SECOND LABEL</text>'),
+        ('alignment-baseline="before-edge"', '<text x="20" y="40" alignment-baseline="before-edge" font-size="10">SECOND LABEL</text>'),
+        ('style="baseline-shift: 40px"', '<text x="20" y="40" style="baseline-shift: 40px" font-size="10">SECOND LABEL</text>'),
+    ):
+        check_source_pass(
+            f"free-standing labels separated by {baseline_case}",
+            free_svg('<text x="20" y="40" font-size="10">FIRST LABEL</text>' + shifted_markup),
+        )
     check_source_pass(
         "faint background numeral under foreground label",
         free_svg(

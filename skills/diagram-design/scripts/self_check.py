@@ -91,8 +91,17 @@ STROKE_WIDTH_RE = re.compile(
     r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[a-z%]+)?\s*$",
     re.IGNORECASE,
 )
-# Bidi, vertical and preserved-space text lays out in ways the left-to-right budget can't place.
-TEXT_LAYOUT_PROPERTIES = ("direction", "unicode-bidi", "writing-mode", "white-space", "xml:space")
+# Bidi, vertical, baseline-shifted, and preserved-space text lays out in ways the left-to-right budget can't place.
+TEXT_LAYOUT_PROPERTIES = (
+    "direction",
+    "unicode-bidi",
+    "writing-mode",
+    "white-space",
+    "xml:space",
+    "dominant-baseline",
+    "alignment-baseline",
+    "baseline-shift",
+)
 # Half a narrow glyph. The budget is an average that runs wide of Geist (about 0.52em
 # sans, 0.60em mono drawn), so a smaller overshoot is budget error on a label that
 # draws inside its box; a whole character past the edge is the real defect.
