@@ -178,9 +178,10 @@ def main() -> int:
             call(2, "export", {"path": str(copy), "format": "png"}),
             call(3, "export", {"path": str(copy), "format": "pdf"}),
             call(4, "export", {"path": str(no_svg), "format": "pdf"}),
-            {"jsonrpc": "2.0", "id": 5, "method": "ping"},
+            call(5, "export", {"path": str(broken), "format": "svg"}),
+            {"jsonrpc": "2.0", "id": 6, "method": "ping"},
         )
-        render, png, pdf, refused, ping = replies
+        render, png, pdf, refused, refused_geometry, ping = replies
         # The checks run before the write: a file that fails them is refused, and
         # nothing is left on disk. Exporting it would ship the defect.
         expect("an export refuses a file that fails the checks",
@@ -189,6 +190,12 @@ def main() -> int:
                and "needs at least one accessible" in text_of(refused), refused)
         expect("a refused export writes nothing",
                not no_svg.with_suffix(".pdf").exists())
+        expect("an export refuses a file that fails verify_geometry",
+               refused_geometry["result"]["isError"] is True
+               and "fails 1 check(s), so nothing was exported" in text_of(refused_geometry)
+               and "has a diagonal segment 100,44 -> 200,144" in text_of(refused_geometry), refused_geometry)
+        expect("a geometry-refused export writes nothing",
+               not broken.with_suffix(".svg").exists())
         expect("the server answers after a refused export", ping.get("result") == {}, replies)
         if HAS_PLAYWRIGHT:
             images = [item for item in render["result"]["content"] if item["type"] == "image"]
