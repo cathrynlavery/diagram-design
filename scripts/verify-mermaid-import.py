@@ -1996,6 +1996,43 @@ def check_class_diagram(tmp: Path) -> None:
         "ambiguous class name `Entry` (declared in several namespaces: "
         "billing.Entry, audit.Entry); qualify it",
     )
+    # A top-level edge above the namespaces resolves as it would below them.
+    expect_error(
+        [
+            str(
+                _write_mmd(
+                    tmp,
+                    "ambiguous-forward.mmd",
+                    "classDiagram\nEntry --> Status\nnamespace billing {\n    class Entry\n}\n"
+                    "namespace audit {\n    class Entry\n}\n",
+                )
+            ),
+            "--json",
+        ],
+        "ambiguous class name `Entry` (declared in several namespaces: "
+        "billing.Entry, audit.Entry); qualify it",
+    )
+    forward = {}
+    for name, text in (
+        (
+            "forward-one.mmd",
+            "classDiagram\nEntry --> Status\nnamespace billing {\n    class Entry\n}\n",
+        ),
+        (
+            "forward-top.mmd",
+            "classDiagram\nEntry --> Status\nnamespace billing {\n    class Entry\n}\n"
+            "namespace audit {\n    class Entry\n}\nclass Entry\n",
+        ),
+    ):
+        forward[name] = json.loads(run_extract([str(_write_mmd(tmp, name, text)), "--json"]))["diagrams"][0]
+    forward_one = forward["forward-one.mmd"]
+    if [(edge["source"], edge["target"]) for edge in forward_one["edges"]] != [("billing.Entry", "Status")]:
+        fail(f"a top-level edge above its namespace missed billing.Entry: {forward_one['edges']!r}")
+    if "Entry" in {node["id"] for node in forward_one["nodes"]}:
+        fail("a top-level edge above its namespace invented a top-level Entry")
+    forward_top = forward["forward-top.mmd"]
+    if [(edge["source"], edge["target"]) for edge in forward_top["edges"]] != [("Entry", "Status")]:
+        fail(f"a later top-level `class Entry` did not take the top-level edge: {forward_top['edges']!r}")
     extractor = load_extractor_module()
     expect_error(
         [

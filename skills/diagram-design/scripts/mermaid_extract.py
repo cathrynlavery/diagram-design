@@ -232,7 +232,7 @@ class Diagram:
     _class_bare_names: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Ids of every ``class`` declared inside a namespace, collected before any
     # edge resolves, so declaration order cannot change where an edge lands.
-    _class_declared: set[str] = field(default_factory=set, init=False, repr=False)
+    _class_declared: dict[str, None] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def node_map(self) -> dict[str, Node]:
@@ -2142,8 +2142,10 @@ def _resolve_class(
     edge, so moving the declaration never moves the edge.
     Inside a namespace it never reaches into a sibling namespace: an unknown
     name belongs to the innermost enclosing namespace, so a later ``class``
-    there is the same class. At top level, the one class with that bare name
-    wins, and two namespaces and no qualifier is an error.
+    there is the same class. At top level, a top-level class wins, else the
+    one namespaced class with that bare name, and two namespaces and no
+    qualifier is an error. Declarations anywhere in the diagram count, so a
+    top-level edge above the namespaces resolves the same as one below them.
     """
     raw, generic = _class_ref_parts(token)
     if not raw:
@@ -2157,7 +2159,7 @@ def _resolve_class(
         qualified = f"{package}.{bare}"
         if qualified in diagram.node_map or qualified in diagram._class_declared:
             return qualified, bare, label
-    if bare in diagram.node_map:
+    if bare in diagram.node_map or bare in diagram._class_declared:
         return bare, bare, label
     if scope:
         return f"{scope[-1]}.{bare}", bare, label
@@ -2166,6 +2168,9 @@ def _resolve_class(
         for node_id in diagram._class_bare_names.get(bare, [])
         if node_id in diagram.node_map
     ]
+    for node_id in diagram._class_declared:
+        if "." in node_id and node_id.rsplit(".", 1)[1] == bare and node_id not in matches:
+            matches.append(node_id)
     if len(matches) > 1:
         _fail(
             f"ambiguous class name `{bare}` (declared in several namespaces: "
@@ -2492,8 +2497,11 @@ def _parse_class_statement(
 
 def _declared_namespace_classes(
     lines: list[tuple[int, str]], header_position: int
-) -> set[str]:
-    """Return the qualified id of every ``class`` declared inside a namespace.
+) -> dict[str, None]:
+    """Return the id of every declared ``class``, in declaration order.
+
+    Ids inside a namespace are qualified (``billing.Entry``); top-level ids
+    are kept as written.
 
     A light first pass over the same statements ``_parse_class`` reads, in the
     same order: class bodies, ``accDescr`` blocks, relationships and members
@@ -2501,7 +2509,7 @@ def _declared_namespace_classes(
     statement the full pass refuses stops the collection; that pass then
     reports it at its own line.
     """
-    declared: set[str] = set()
+    declared: dict[str, None] = {}
     stack: list[tuple[str, str]] = []
     in_acc_descr = False
     try:
@@ -2548,7 +2556,9 @@ def _declared_namespace_classes(
                     declaration[1], line_number
                 )
                 if parent and bare and "." not in bare:
-                    declared.add(f"{parent}.{bare}")
+                    declared.setdefault(f"{parent}.{bare}")
+                elif not parent and bare:
+                    declared.setdefault(bare)
                 if inline == "{":
                     stack.append(("class", ""))
     except ExtractError:
