@@ -2643,6 +2643,13 @@ def _parse_class(
         if kind == "class":
             _fail(f"unterminated class body at line {line_number}")
         _fail(f"unterminated namespace at line {line_number}")
+    # A qualified class used before its namespace opened has no parent yet.
+    # Attach it now, so where the reference sits never changes the grouping.
+    for node in list(diagram.nodes):
+        if node.parent is None and not node.container:
+            parent = _class_parent(diagram, node.id)
+            if parent is not None:
+                diagram.add_node(node.id, "", "", parent)
 
 
 def parse_block(block: SourceBlock) -> Diagram:

@@ -2033,6 +2033,25 @@ def check_class_diagram(tmp: Path) -> None:
     forward_top = forward["forward-top.mmd"]
     if [(edge["source"], edge["target"]) for edge in forward_top["edges"]] != [("Entry", "Status")]:
         fail(f"a later top-level `class Entry` did not take the top-level edge: {forward_top['edges']!r}")
+    # A qualified class referenced above its namespace still joins it.
+    grouped = []
+    for name, text in (
+        (
+            "qualified-before.mmd",
+            "classDiagram\nbilling.Entry --> Other\nnamespace billing {\n    class Invoice\n}\n",
+        ),
+        (
+            "qualified-after.mmd",
+            "classDiagram\nnamespace billing {\n    class Invoice\n}\nbilling.Entry --> Other\n",
+        ),
+    ):
+        diagram = json.loads(run_extract([str(_write_mmd(tmp, name, text)), "--json"]))["diagrams"][0]
+        nodes = {node["id"]: node for node in diagram["nodes"]}
+        if nodes["billing.Entry"]["parent"] != "billing" or "billing.Entry" not in nodes["billing"]["children"]:
+            fail(f"{name}: billing.Entry is outside namespace billing: {nodes['billing.Entry']!r}")
+        grouped.append({node_id: (node["parent"], node["depth"]) for node_id, node in nodes.items()})
+    if grouped[0] != grouped[1]:
+        fail(f"moving a qualified reference above its namespace changed the grouping: {grouped!r}")
     extractor = load_extractor_module()
     expect_error(
         [
