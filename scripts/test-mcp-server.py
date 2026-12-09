@@ -181,6 +181,14 @@ def main() -> int:
             {"jsonrpc": "2.0", "id": 5, "method": "ping"},
         )
         render, png, pdf, refused, ping = replies
+        # The checks run before the write: a file that fails them is refused, and
+        # nothing is left on disk. Exporting it would ship the defect.
+        expect("an export refuses a file that fails the checks",
+               refused["result"]["isError"] is True
+               and "fails 1 check(s), so nothing was exported" in text_of(refused)
+               and "needs at least one accessible" in text_of(refused), refused)
+        expect("a refused export writes nothing",
+               not no_svg.with_suffix(".pdf").exists())
         expect("the server answers after a refused export", ping.get("result") == {}, replies)
         if HAS_PLAYWRIGHT:
             images = [item for item in render["result"]["content"] if item["type"] == "image"]
@@ -191,10 +199,8 @@ def main() -> int:
                    png["result"]["isError"] is False and copy.with_suffix(".png").read_bytes()[:4] == b"\x89PNG", png)
             expect("export writes the PDF beside its source",
                    pdf["result"]["isError"] is False and copy.with_suffix(".pdf").read_bytes()[:5] == b"%PDF-", pdf)
-            expect("a refused PDF export is a tool error with the reason",
-                   refused["result"]["isError"] is True and text_of(refused).startswith("error:"), refused)
         else:
-            for label, reply in (("render", render), ("png export", png), ("pdf export", pdf), ("refused pdf", refused)):
+            for label, reply in (("render", render), ("png export", png), ("pdf export", pdf)):
                 expect(f"{label} without Playwright says how to install it",
                        reply["result"]["isError"] is True and "pip install playwright" in text_of(reply), reply)
 

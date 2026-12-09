@@ -25,6 +25,8 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 ### Changed
 
 - Check messages say what to fix. `verify_geometry.py` names boxes and arrows by their own labels (`the arrow from 'Web' to 'DB' runs through 'API'`) and gives the move that clears each finding in px. `self_check.py` gives the box width or label length that fits, and the viewBox that holds clipped content. SKILL.md now has the agent run both checks and fix from the messages before it renders a preview.
+- `export_svg.py` adds the Google Fonts `@import` only when the source links Google Fonts via a live `<link rel="stylesheet">`, so a diagram built for system fonts does not export a network request it never made.
+- The MCP server's `export` action runs the self-check and the geometry check first and refuses to write a file that fails either.
 - The Mermaid and Excalidraw import examples' zones are 40px taller, so the database box sits inside its zone instead of across its bottom edge.
 - The default light skin's accent is darker, `#bf4520`, so accent text reaches 4.71:1 on paper. The soft and link tokens were adjusted on both skins to match (#161).
 - Type references use the skin's role tokens instead of the default skin's hex values, so they follow whichever skin is active (#65, based on #66).
