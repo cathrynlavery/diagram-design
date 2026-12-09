@@ -29,6 +29,8 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 
 ### Fixed
 
+- `verify_geometry.py` reports a connector under a `transform` it cannot resolve instead of dropping it, so a rotated arrow is no longer silently unverified.
+- `verify_geometry.py` applies the orthogonal-connector rule to markerless strokes that join two nodes, closing the gap where a hand-drawn flow line escaped every connector check.
 - The packaged self-check rejects a document that stopped early — a truncated file, a mojibake byte, or unbalanced container markup — instead of passing the part that survived.
 - Gallery numbering uses one number per diagram type, 44 in total.
 - Hermes Agent installs the skill again. One example's HTML comment matched its install scanner's `html_comment_injection` rule, which blocked every install; a CI gate now runs that rule over the whole skill (#482).
