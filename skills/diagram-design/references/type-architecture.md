@@ -100,6 +100,17 @@ Provider-neutral metadata (no vendor prefix):
 
 `scripts/verify-architecture-containment.py` checks unique IDs, resolving innermost parents, geometric containment, `<rect>` bounds, the admin-band vs traffic-box shapes (with `stroke-dasharray` resolved as rendered, so `none` or all-zero dashes count as solid), PaaS placement, endpoint targets, sibling axes, declared peerings, and the moved-geometry rule above. Files without `data-grammar="architecture-containment"` are skipped.
 
+## Context map
+
+Use this section when the boxes are **bounded contexts** and the lines are relationships between their models and teams, not runtime calls. The routing, notation, budget and anti-patterns live in [semantic-patterns.md § 11. Context map](semantic-patterns.md#11-context-map); this section only says how they land on Architecture geometry. It is a variant of Architecture, not a new type.
+
+- **Boxes.** One `rx=6` box per context, 200×72 in the examples, with the tier eyebrow (`CORE`, `SUPPORTING`, `GENERIC`, `BIG BALL OF MUD`) top-left, the name centered and the owning team below. Only the core context takes the accent. A generic context sits on a faint ink tint, and a big ball of mud is dashed, so the tier still reads in greyscale.
+- **Lines.** Orthogonal, 1px muted, with no arrowheads, because the chips carry the direction. Upstream contexts sit above or left of their downstreams.
+- **Chips.** Mono 8px text in a 12px-high `rx=2` pill on paper, on the 4px grid (widths in multiples of 8, so a centered pill keeps whole-pixel edges), drawn after the contexts so no box paints over them. A directed relationship has one chip at each end, 4px off its context and centered on the line. A symmetric one has a single chip at the middle of the line.
+- **Legend and caption.** A `NOTATION` block under a rule explains every chip in use. Separate Ways is a caption line, never a line between boxes.
+
+`scripts/verify-context-map.py` checks the `data-cm-*` contract, CML rules 1 to 7 (rule 7, an ACL inside customer-supplier, is a warning), chip placement and text (the text must sit inside its own pill), orthogonal lines, legend coverage, printed tiers and the single accent, read from the page's `--color-accent` as well as the default skins. Paint marks with attributes: classes, stylesheet `fill`/`stroke`/geometry rules and `<use>` or `<foreignObject>` are rejected. Files without `data-diagram-type="context-map"` are only checked for stray `data-cm-*` attributes.
+
 ## Anti-patterns
 - Every box in coral ("this is important too") — hierarchy collapses.
 - Bidirectional arrow when one direction is obvious from context.
@@ -115,3 +126,6 @@ Provider-neutral metadata (no vendor prefix):
 - `assets/example-architecture-containment.html` — nested admin/traffic scopes, light
 - `assets/example-architecture-containment-dark.html` — nested admin/traffic scopes, dark
 - `assets/example-architecture-containment-full.html` — nested admin/traffic scopes, full editorial
+- `assets/example-architecture-context-map.html` — DDD context map, light
+- `assets/example-architecture-context-map-dark.html` — DDD context map, dark
+- `assets/example-architecture-context-map-full.html` — DDD context map, full editorial
