@@ -11,6 +11,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -89,12 +90,14 @@ class FakeGh:
 
     def __init__(self, auth_ok: bool = True, issues: list | None = None, create_rc: int = 0):
         self.calls: list = []
+        self.kwargs: list = []
         self.auth_ok = auth_ok
         self.issues = issues or []
         self.create_rc = create_rc
 
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
+        self.kwargs.append(dict(kwargs))
         if argv[:3] == ["gh", "auth", "status"]:
             return subprocess.CompletedProcess(argv, 0 if self.auth_ok else 1, "", "not logged in")
         if argv[:3] == ["gh", "issue", "list"]:
@@ -340,6 +343,166 @@ def main() -> int:
             except SystemExit as exc:
                 code = exc.code
         check("a diagram file is refused as --log", code not in (0, None), str(code))
+
+    # --- Subprocess gh calls always decode stdout/stderr as UTF-8.
+    gh_utf8 = FakeGh(issues=[{"number": 9, "title": "§0 style gate — Unicode", "url": f"https://github.com/{REPO}/issues/9"}])
+    with fake_gh(gh_utf8), contextlib.redirect_stdout(io.StringIO()):
+        module.find_duplicates("style gate")
+        module.submit(draft)
+    check(
+        "every gh subprocess specifies UTF-8 decoding with replacement",
+        len(gh_utf8.kwargs) == 3
+        and all(kw.get("encoding") == "utf-8" and kw.get("errors") == "replace" for kw in gh_utf8.kwargs),
+        repr(gh_utf8.kwargs),
+    )
+
+    # --- CLI stdio stays UTF-8 under legacy Windows codepages (empty PATH so gh never runs).
+    # Keep PYTHONUTF8=1 so non-ASCII argv still decodes under LC_ALL=C while
+    # PYTHONIOENCODING forces legacy pipe encodings for stdin/stdout/stderr.
+    with tempfile.TemporaryDirectory() as empty_bin:
+        legacy_env = os.environ.copy()
+        legacy_env["PATH"] = empty_bin
+        legacy_env["PYTHONUTF8"] = "1"
+
+        cp437_env = legacy_env.copy()
+        cp437_env["PYTHONIOENCODING"] = "cp437"
+        cp437_proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPORT_ISSUE),
+                "feature",
+                "--title",
+                "Support A → B arrows",
+                "--show",
+                "日本語 → résumé",
+                "--scope",
+                "Not sure yet — help me scope it",
+            ],
+            cwd=empty_bin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=cp437_env,
+        )
+        cp437_out = cp437_proc.stdout.decode("utf-8", errors="strict")
+        check(
+            "CLI emits lossless UTF-8 draft under cp437 (including built-in em-dash scope)",
+            cp437_proc.returncode == 0
+            and "Not sure yet — help me scope it" in cp437_out
+            and "Support A → B arrows" in cp437_out
+            and "日本語 → résumé" in cp437_out
+            and "\ufffd" not in cp437_out,
+            repr((cp437_proc.returncode, cp437_out, cp437_proc.stderr.decode("utf-8", errors="replace"))),
+        )
+
+        cp1252_env = legacy_env.copy()
+        cp1252_env["PYTHONIOENCODING"] = "cp1252"
+        cp1252_proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPORT_ISSUE),
+                "bug",
+                "--title",
+                "UTF-8 log stdin",
+                "--area",
+                "Export (SVG / PNG)",
+                "--what",
+                "Arrow → breaks",
+                "--steps",
+                "1. Run export",
+                "--log",
+                "-",
+            ],
+            cwd=empty_bin,
+            input="render error: A → B (登录)\n".encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=cp1252_env,
+        )
+        cp1252_out = cp1252_proc.stdout.decode("utf-8", errors="strict")
+        check(
+            "CLI reads UTF-8 stdin logs and prints lossless UTF-8 under cp1252",
+            cp1252_proc.returncode == 0
+            and "render error: A → B (登录)" in cp1252_out
+            and "Arrow → breaks" in cp1252_out
+            and "\ufffd" not in cp1252_out,
+            repr((cp1252_proc.returncode, cp1252_out, cp1252_proc.stderr.decode("utf-8", errors="replace"))),
+        )
+
+        legacy_bytes_proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPORT_ISSUE),
+                "bug",
+                "--title",
+                "Legacy cp1252 log stdin",
+                "--area",
+                "Export (SVG / PNG)",
+                "--what",
+                "Legacy log",
+                "--steps",
+                "1. Pipe log",
+                "--log",
+                "-",
+            ],
+            cwd=empty_bin,
+            input="error in café\r\n".encode("cp1252"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=cp1252_env,
+        )
+        legacy_bytes_out = legacy_bytes_proc.stdout.decode("utf-8", errors="strict")
+        check(
+            "CLI preserves genuine cp1252-encoded stdin logs without mojibake",
+            legacy_bytes_proc.returncode == 0
+            and "error in café" in legacy_bytes_out
+            and "\ufffd" not in legacy_bytes_out,
+            repr((legacy_bytes_proc.returncode, legacy_bytes_out, legacy_bytes_proc.stderr.decode("utf-8", errors="replace"))),
+        )
+
+    class CallerOwnedStream(io.StringIO):
+        def __init__(self, initial: str = "") -> None:
+            super().__init__(initial)
+            self.reconfigured = False
+
+        def reconfigure(self, **_kwargs: object) -> None:
+            self.reconfigured = True
+
+    caller_in = CallerOwnedStream("stdin line\n")
+    caller_out = CallerOwnedStream()
+    caller_err = CallerOwnedStream()
+    saved_stdin = sys.stdin
+    sys.stdin = caller_in
+    try:
+        with fake_gh(None), contextlib.redirect_stdout(caller_out), contextlib.redirect_stderr(caller_err):
+            imported_code = module.main([
+                "bug", "--title", "Caller stream check", "--area", "Other",
+                "--what", "Check", "--steps", "1. Run", "--log", "-",
+            ])
+    finally:
+        sys.stdin = saved_stdin
+    check(
+        "imported main() does not reconfigure caller-owned stdio streams",
+        imported_code == 0 and not caller_in.reconfigured and not caller_out.reconfigured and not caller_err.reconfigured,
+        repr((imported_code, caller_in.reconfigured, caller_out.reconfigured, caller_err.reconfigured)),
+    )
+
+    wrapped_in = io.TextIOWrapper(io.BytesIO(b"prefix\nremaining\n"), encoding="utf-8")
+    first_line = wrapped_in.readline()
+    saved_stdin = sys.stdin
+    sys.stdin = wrapped_in
+    try:
+        with fake_gh(None), contextlib.redirect_stdout(io.StringIO()) as out:
+            partial_code = module.main([
+                "bug", "--title", "Partial stdin check", "--area", "Other",
+                "--what", "Check", "--steps", "1. Run", "--log", "-",
+            ])
+    finally:
+        sys.stdin = saved_stdin
+    check(
+        "imported main() preserves buffered unread text on a partially read TextIOWrapper",
+        first_line == "prefix\n" and partial_code == 0 and "remaining" in out.getvalue() and "prefix" not in out.getvalue(),
+        repr((first_line, partial_code, out.getvalue())),
+    )
 
     if failures:
         for failure in failures:

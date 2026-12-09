@@ -1113,6 +1113,82 @@ def main() -> int:
             f"output review without pending user verification was not reported: {errors}"
         )
 
+    skill_md = (ROOT / "skills/diagram-design/SKILL.md").read_text(encoding="utf-8")
+    onboarding_md = (
+        ROOT / "skills/diagram-design/references/onboarding.md"
+    ).read_text(encoding="utf-8")
+    errors = []
+    verify.check_unattended_style_gate(errors, skill_md, onboarding_md)
+    if errors:
+        raise AssertionError(f"canonical unattended style gate failed: {errors}")
+
+    skill_expected = (
+        "SKILL.md §0 lost the unattended-runs branch of the style gate "
+        "(explicit, never-silent default; ADR 0022)"
+    )
+    for old, new, label in (
+        ("Never ship it silently. ", "", "silent default"),
+        (" and can be restyled on request", "", "restyle offer"),
+        (" without writing a marker or editing `style-guide.md`", "", "consent writes"),
+        ("If a user can answer, ask. ", "", "skipping the question when a user can answer"),
+        ("onboarding.md#unattended-runs", "onboarding.md", "lost route"),
+    ):
+        errors = []
+        verify.check_unattended_style_gate(
+            errors, skill_md.replace(old, new, 1), onboarding_md
+        )
+        if errors != [skill_expected]:
+            raise AssertionError(f"SKILL.md §0 {label} was not reported: {errors}")
+
+    # The branch must sit in §0; the same words elsewhere do not count.
+    gate_paragraph = next(
+        line for line in skill_md.splitlines() if line.startswith("**Unattended runs**")
+    )
+    moved = skill_md.replace(gate_paragraph + "\n", "", 1).replace(
+        "## 1. Philosophy", "## 1. Philosophy\n\n" + gate_paragraph, 1
+    )
+    errors = []
+    verify.check_unattended_style_gate(errors, moved, onboarding_md)
+    if errors != [skill_expected]:
+        raise AssertionError(f"unattended branch outside §0 was not reported: {errors}")
+
+    errors = []
+    verify.check_unattended_style_gate(
+        errors, skill_md, onboarding_md.replace("## Unattended runs", "## Batch runs", 1)
+    )
+    if errors != ["onboarding.md has no '## Unattended runs' section"]:
+        raise AssertionError(f"missing onboarding section was not reported: {errors}")
+
+    # A case-only heading edit keeps the `#unattended-runs` anchor: it must still
+    # pass, not crash on a case-sensitive lookup.
+    errors = []
+    verify.check_unattended_style_gate(
+        errors, skill_md, onboarding_md.replace("## Unattended runs", "## Unattended Runs", 1)
+    )
+    if errors:
+        raise AssertionError(f"case-only onboarding heading edit failed: {errors}")
+
+    onboarding_expected = (
+        "onboarding.md 'Unattended runs' lost a rule: marker first, no default "
+        "for a named profile, (e) without asking, no marker or style-guide writes, "
+        "a stated default with its restyle offer, or asking when a user can answer"
+    )
+    for old, label in (
+        ("Resolve any `.diagram-design` marker first", "marker-first resolution"),
+        ("never substitute the default skin for a named profile", "named-profile guard"),
+        ("Do not write a `.diagram-design` marker and do not edit `style-guide.md`",
+         "consent writes"),
+        ("Never ship the default skin silently.", "silent default"),
+        ("can be restyled on request", "restyle offer"),
+        ("When a user can answer, the gate asks as usual.", "interactive fallback"),
+    ):
+        errors = []
+        verify.check_unattended_style_gate(
+            errors, skill_md, onboarding_md.replace(old, "Proceed.", 1)
+        )
+        if errors != [onboarding_expected]:
+            raise AssertionError(f"onboarding {label} loss was not reported: {errors}")
+
     line_dark = (
         ROOT / "skills/diagram-design/assets/example-line-dark.html"
     ).read_text(encoding="utf-8")

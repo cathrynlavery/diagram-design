@@ -41,6 +41,19 @@ Gate-only choices use the same finish:
 
 ---
 
+## Unattended runs
+
+A run is unattended when no user can answer during it: an autonomous session, a batch pipeline, or a scheduled agent. The first-time setup gate in `SKILL.md` §0 would otherwise stall the run or ship the default skin silently. Instead:
+
+1. Resolve any `.diagram-design` marker first, exactly as in an interactive run. A resolved marker bypasses the gate. Marker failures in `profiles.md` are not covered here: never substitute the default skin for a named profile; report the failure instead.
+2. If the gate would ask, take **(e) Default** without asking.
+3. Do not write a `.diagram-design` marker and do not edit `style-guide.md`. Both need explicit consent, which an unattended run cannot get.
+4. State beside the deliverable (in the run's report, summary, or handoff message) that the diagrams use the shipped default skin and can be restyled on request. One statement covers a batch. Never ship the default skin silently.
+
+When a user can answer, the gate asks as usual. Being in a hurry, or a long run, does not make a run unattended.
+
+---
+
 ---
 
 ## § URL

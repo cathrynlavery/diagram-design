@@ -38,15 +38,28 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import math
 import re
 import sys
 import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 from pathlib import Path
 
-from html_comments import COMMENT_RE
-from verify_static_svg_visibility import ancestry, hidden, local, normalize, paint_visible, properties
+from css_property_scan import escaped_property_findings
+from html_comments import COMMENT_RE, TokenizerComments
+from verify_static_svg_visibility import (
+    CSS_COMMENT_RE,
+    MIN_OPACITY,
+    STATIC_ONLY,
+    ancestry,
+    hidden,
+    local,
+    normalize,
+    paint_visible,
+    properties,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "skills/diagram-design/assets"
@@ -848,8 +861,292 @@ def check_svg(svg: ET.Element) -> list[str]:
     return errors
 
 
+CSS_MOVE_PROPS = STATIC_ONLY | {
+    "offset", "offset-path", "offset-distance", "offset-position", "offset-anchor", "offset-rotate",
+}
+
+
+_CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.DOTALL)
+_URL_PREFIX_RE = re.compile(r"url\(", re.IGNORECASE)
+_IDENT_CHAR_RE = re.compile(r"[A-Za-z0-9_-]")
+
+
+def _decode_svg_style(text: str) -> str:
+    """Decode HTML/XML character references in SVG <style> text while keeping CDATA literal."""
+    parts: list[str] = []
+    pos = 0
+    for match in _CDATA_RE.finditer(text):
+        parts.append(html.unescape(text[pos : match.start()]))
+        parts.append(match.group(1))
+        pos = match.end()
+    parts.append(html.unescape(text[pos:]))
+    return "".join(parts)
+
+
+class _StyleCollector(TokenizerComments, HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._svg_depth = 0
+        self._in_style = False
+        self._style_in_svg = False
+        self._buf: list[str] = []
+        self.blocks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        low = tag.lower()
+        if low == "svg":
+            self._svg_depth += 1
+        elif low == "style":
+            self._in_style = True
+            self._style_in_svg = self._svg_depth > 0
+            self._buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        low = tag.lower()
+        if low == "style" and self._in_style:
+            raw = "".join(self._buf)
+            self.blocks.append(_decode_svg_style(raw) if self._style_in_svg else raw)
+            self._in_style = False
+        elif low == "svg" and self._svg_depth > 0:
+            self._svg_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._in_style:
+            self._buf.append(data)
+
+
+def _scan_css_string(css: str, start: int) -> int:
+    """Scan a CSS string starting at quote index *start*; unescaped newline ends a bad-string."""
+    quote = css[start]
+    i = start + 1
+    n = len(css)
+    while i < n:
+        ch = css[i]
+        if ch == "\\":
+            if i + 2 < n and css[i + 1 : i + 3] == "\r\n":
+                i += 3
+            else:
+                i = min(n, i + 2)
+        elif ch == quote:
+            return i + 1
+        elif ch in "\n\r\f":
+            return i
+        else:
+            i += 1
+    return n
+
+
+def _scan_unquoted_url(css: str, open_paren: int) -> int | None:
+    """If *open_paren* starts an unquoted url(...), return the index past its end; else None."""
+    n = len(css)
+    j = open_paren + 1
+    while j < n and css[j] in " \t\n\r\f":
+        j += 1
+    if j < n and css[j] in "\"'":
+        return None
+    while j < n:
+        ch = css[j]
+        if ch == "\\":
+            j = min(n, j + 2)
+        elif ch == ")":
+            return j + 1
+        elif ch in "\n\r\f":
+            return j
+        else:
+            j += 1
+    return n
+
+
+def _css_declaration_blocks(css: str) -> list[str]:
+    """Return every CSS block's own declaration text, handling nesting, strings, URLs, escapes, and unclosed blocks."""
+    blocks: list[str] = []
+    # Each frame: [chars, decl_start_idx, paren_depth, custom_brace_depth]
+    stack: list[list] = []
+    i = 0
+    n = len(css)
+    while i < n:
+        ch = css[i]
+        if ch == "\\" and i + 1 < n:
+            step = 3 if i + 2 < n and css[i + 1 : i + 3] == "\r\n" else 2
+            if stack:
+                stack[-1][0].append(css[i : i + step])
+            i += step
+            continue
+        if ch in "\"'":
+            end = _scan_css_string(css, i)
+            if stack:
+                stack[-1][0].append(css[i:end])
+            i = end
+            continue
+        if css.startswith("/*", i):
+            close = css.find("*/", i + 2)
+            i = n if close < 0 else close + 2
+            if stack:
+                stack[-1][0].append(" ")
+            continue
+        if (
+            (ch == "u" or ch == "U")
+            and _URL_PREFIX_RE.match(css, i)
+            and (i == 0 or not _IDENT_CHAR_RE.match(css[i - 1]))
+        ):
+            url_end = _scan_unquoted_url(css, i + 3)
+            if url_end is not None:
+                if stack:
+                    stack[-1][0].append(css[i:url_end])
+                i = url_end
+                continue
+        if ch == "{":
+            if stack:
+                frame = stack[-1]
+                if frame[3] > 0:
+                    frame[3] += 1
+                    frame[0].append(ch)
+                    i += 1
+                    continue
+                tail = "".join(frame[0][frame[1] :]).lstrip()
+                if tail.startswith("--") and ":" in tail:
+                    frame[3] = 1
+                    frame[0].append(ch)
+                    i += 1
+                    continue
+                # Drop the nested selector prelude since the previous top-level ';'.
+                del frame[0][frame[1] :]
+                frame[2] = 0
+            stack.append([[], 0, 0, 0])
+            i += 1
+            continue
+        if ch == "}" and stack:
+            frame = stack[-1]
+            if frame[3] > 0:
+                frame[3] -= 1
+                frame[0].append(ch)
+                i += 1
+                continue
+            body = "".join(stack.pop()[0]).strip()
+            if body:
+                blocks.append(body)
+            i += 1
+            continue
+        if stack:
+            frame = stack[-1]
+            if ch in "([":
+                frame[2] += 1
+                frame[0].append(ch)
+            elif ch in ")]" and frame[2] > 0:
+                frame[2] -= 1
+                frame[0].append(ch)
+            elif ch == ";" and frame[2] == 0 and frame[3] == 0:
+                frame[0].append(ch)
+                frame[1] = len(frame[0])
+            else:
+                frame[0].append(ch)
+        i += 1
+    while stack:
+        body = "".join(stack.pop()[0]).strip()
+        if body:
+            blocks.append(body)
+    return blocks
+
+
+def _parse_opacity(value: str) -> float | None:
+    text = value.strip()
+    scale = 0.01 if text.endswith("%") else 1.0
+    if text.endswith("%"):
+        text = text[:-1].strip()
+    try:
+        parsed = float(text) * scale
+    except ValueError:
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _css_declarations(decls: str) -> list[tuple[str, str]]:
+    """Split a CSS declaration block into (property, value) pairs."""
+    pairs: list[tuple[str, str]] = []
+    buf: list[str] = []
+    depth = 0
+    i = 0
+    n = len(decls)
+    while i < n:
+        ch = decls[i]
+        if ch == "\\" and i + 1 < n:
+            step = 3 if i + 2 < n and decls[i + 1 : i + 3] == "\r\n" else 2
+            buf.append(decls[i : i + step])
+            i += step
+            continue
+        if ch in "\"'":
+            end = _scan_css_string(decls, i)
+            buf.append(decls[i:end])
+            i = end
+            continue
+        if (
+            (ch == "u" or ch == "U")
+            and _URL_PREFIX_RE.match(decls, i)
+            and (i == 0 or not _IDENT_CHAR_RE.match(decls[i - 1]))
+        ):
+            url_end = _scan_unquoted_url(decls, i + 3)
+            if url_end is not None:
+                buf.append(decls[i:url_end])
+                i = url_end
+                continue
+        if ch in "([{":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]}" and depth:
+            depth -= 1
+            buf.append(ch)
+        elif ch == ";" and depth == 0:
+            item = "".join(buf).strip()
+            if ":" in item:
+                prop, val = item.split(":", 1)
+                pairs.append((prop.strip(), val.strip()))
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    item = "".join(buf).strip()
+    if ":" in item:
+        prop, val = item.split(":", 1)
+        pairs.append((prop.strip(), val.strip()))
+    return pairs
+
+
+def check_stylesheets(raw_source: str) -> list[str]:
+    """Fail stylesheet rules that hide, fade, or transform procedure-chart symbols."""
+    errors = list(escaped_property_findings(raw_source))
+    collector = _StyleCollector()
+    collector.feed(raw_source)
+    collector.close()
+    for block_text in collector.blocks:
+        for decls in _css_declaration_blocks(block_text):
+            for raw_name, raw_value in _css_declarations(decls):
+                name = normalize(raw_name)
+                value = normalize(raw_value)
+                unprefixed = re.sub(r"^-(?:webkit|moz|ms|o)-", "", name)
+                if name == "display" and (value == "none" or "var(" in value):
+                    errors.append(
+                        f"stylesheet declares display: {raw_value!r}, which can hide verified symbols"
+                    )
+                elif name == "visibility" and (value in {"hidden", "collapse"} or "var(" in value):
+                    errors.append(
+                        f"stylesheet declares visibility: {raw_value!r}, which can hide verified symbols"
+                    )
+                elif name in {"opacity", "fill-opacity", "stroke-opacity"}:
+                    alpha = _parse_opacity(value)
+                    if alpha is None or alpha < MIN_OPACITY:
+                        errors.append(
+                            f"stylesheet declares {name}: {raw_value!r}, which can hide verified symbols"
+                        )
+                elif unprefixed in CSS_MOVE_PROPS:
+                    errors.append(
+                        f"stylesheet declares {name}, which can move or hide verified symbols"
+                    )
+    return errors
+
+
 def check(path: Path) -> list[str]:
-    source = COMMENT_RE.sub("", path.read_text(encoding="utf-8"))
+    raw_source = path.read_text(encoding="utf-8")
+    source = COMMENT_RE.sub("", raw_source)
     svgs = SVG_RE.findall(source)
     charts = [s for s in svgs if PROCEDURE_SVG_RE.match(s)]
     if not charts:
@@ -864,19 +1161,20 @@ def check(path: Path) -> list[str]:
         return [f"invalid SVG: {exc}"]
     if svg.get("data-diagram") != "procedure-chart":
         return ["expected data-diagram=procedure-chart on the SVG root"]
-    return check_svg(svg)
+    return check_stylesheets(raw_source) + check_svg(svg)
 
 
 def registry(path: Path) -> dict:
     """Export validated procedure metadata without changing ordinary block export."""
-    source = COMMENT_RE.sub("", path.read_text(encoding="utf-8"))
+    raw_source = path.read_text(encoding="utf-8")
+    source = COMMENT_RE.sub("", raw_source)
     svgs = SVG_RE.findall(source)
     if len(svgs) != 1:
         raise ValueError("registry export requires one procedure chart SVG")
     svg = ET.fromstring(svgs[0])
     if svg.get("data-diagram") != "procedure-chart":
         raise ValueError("registry export requires a procedure chart")
-    errors = check_svg(svg)
+    errors = check_stylesheets(raw_source) + check_svg(svg)
     if errors:
         raise ValueError("; ".join(errors))
     blocks, connectors = [], []

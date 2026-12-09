@@ -298,6 +298,75 @@ def main() -> int:
         else:
             print("OK: invalid numeric arc-flag spelling is rejected by public verifier")
 
+        for label, rule, needle in (
+            ("stylesheet transform", "[data-part] { transform: translate(0px, -40px); }", "CSS transform"),
+            ("stylesheet translate", "[data-part] { translate: 0 -40px; }", "CSS transform"),
+            ("nested transform before child", "[data-part] { transform: translateY(4px); & rect { color: red; } }", "CSS transform"),
+            ("nested translate after child", "[data-part] { & rect { color: red; } translate: 0 9px; }", "CSS transform"),
+            ("escaped quote in selector", r'.a\" {} [data-part] { transform: translateY(4px) } .b" {}', "CSS transform"),
+            ("escaped brace in custom property", r'.a { --x:\{ } [data-part] { transform: translateY(4px) } .b {} }', "CSS transform"),
+            ("unclosed rule at EOF", "[data-part] { transform: translateY(40px)", "CSS transform"),
+            ("broken string before newline", '.a { --note: "bad\n; } [data-part] { transform: translateY(40px); }', "CSS transform"),
+            ("unquoted URL with brace before transform", "[data-part] { --a: url(foo{bar); transform: translateX(10px); }", "CSS transform"),
+            ("escaped stylesheet transform", r"[data-part] { tr\61nsform: translate(0px, -40px); }", "escaped CSS property"),
+        ):
+            p = Path(tmp) / f"{label.replace(' ', '-')}.html"
+            p.write_text(stack.replace("</style>", f"\n{rule}\n</style>", 1), encoding="utf-8")
+            code, output = run(str(p))
+            if not code or needle not in output:
+                failures.append(f"{label} bypassed exploded verifier: {output}")
+            else:
+                print(f"OK: {label} is rejected on static exploded figure")
+
+        decoy = stack.replace("<body>", "<body><aside data-motion-root></aside>", 1).replace(
+            "</style>", "\n[data-part] { transform: translateY(4px); }\n</style>", 1
+        )
+        p_decoy = Path(tmp) / "decoy-motion-root.html"
+        p_decoy.write_text(decoy, encoding="utf-8")
+        code, output = run(str(p_decoy))
+        if not code or "CSS transform" not in output:
+            failures.append(f"unrelated data-motion-root bypassed static transform check: {output}")
+        else:
+            print("OK: unrelated data-motion-root sibling cannot disable static transform check")
+
+        svg_comment = stack.replace(
+            "</svg>",
+            "<style><!-- &#34; -->[data-part] { transform: translateX(10px); }</style></svg>",
+            1,
+        )
+        p_svg_comment = Path(tmp) / "svg-style-comment.html"
+        p_svg_comment.write_text(svg_comment, encoding="utf-8")
+        code, output = run(str(p_svg_comment))
+        if not code or "CSS transform" not in output:
+            failures.append(f"SVG style markup comment bypassed static transform check: {output}")
+        else:
+            print("OK: SVG style markup comment with encoded quote cannot hide transform")
+
+        fo_style = stack.replace(
+            "</svg>",
+            '<foreignObject><style>.x { --note: "<!--"; } [data-part] { transform: translateX(10px); } /* --> */</style></foreignObject></svg>',
+            1,
+        )
+        p_fo_style = Path(tmp) / "foreign-object-style.html"
+        p_fo_style.write_text(fo_style, encoding="utf-8")
+        code, output = run(str(p_fo_style))
+        if not code or "CSS transform" not in output:
+            failures.append(f"HTML style inside foreignObject bypassed static transform check: {output}")
+        else:
+            print("OK: HTML style inside foreignObject keeps CSS comment markers intact")
+
+        for label, rule in (
+            ("custom-property block", ":root { --unused: { transform: translateX(10px) }; }"),
+            ("custom-property quoted semicolon before block", '.x { --note: ";" { transform: translateX(10px) }; }'),
+        ):
+            p_custom = Path(tmp) / f"{label.replace(' ', '-')}.html"
+            p_custom.write_text(stack.replace("</style>", f"\n{rule}\n</style>", 1), encoding="utf-8")
+            code, output = run(str(p_custom))
+            if code:
+                failures.append(f"{label} caused false positive: {output}")
+            else:
+                print(f"OK: {label} stays opaque")
+
     code, _ = run()
     if code != 2:
         failures.append(f"usage error should exit 2, got {code}")
