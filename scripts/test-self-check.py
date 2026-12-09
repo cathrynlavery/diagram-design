@@ -122,8 +122,19 @@ def main() -> int:
     )
     check_source_pass("distinct heading ID", static.replace("<body>",
         '<body><h2 id="monthly-summary">Monthly traffic summary</h2>', 1))
-    check_source_pass("unreferenced duplicate IDs", static.replace("<body>",
-        '<body><span id="unused">One</span><span id="unused">Two</span>', 1))
+    # Any duplicate id breaks the reference namespace, referenced or not: the
+    # checker cannot know whether a future <use> will pick the first or the last.
+    check_fail("duplicate IDs", static.replace("<body>",
+        '<body><span id="unused">One</span><span id="unused">Two</span>', 1),
+        "duplicate id 'unused' appears 2 times")
+    # A duplicate id breaks a reference: <use> resolves to the last one, so the
+    # first shape is never the one that draws.
+    check_fail(
+        "duplicate element id",
+        static.replace("</svg>", '<rect id="node" x="10" y="10" width="80" height="40"/>'
+                                  '<rect id="node" x="120" y="10" width="80" height="40"/></svg>', 1),
+        "duplicate id 'node' appears 2 times",
+    )
 
     check_fail(
         "executable attribute",
@@ -332,6 +343,18 @@ def main() -> int:
         ("square-cornered rect past the right edge",
          '<rect x="1100" y="20" width="10" height="10" rx="0" ry="0"/>',
          "past the viewBox right edge"),
+        # A text run's ink runs wider than its anchor: a word anchored inside the
+        # viewBox can still paint past its edge, and only the run width shows it.
+        ("text running past the right edge",
+         '<text x="960" y="100" font-size="12">Overflowing label</text>',
+         "paints"),
+        ("end-anchored text running past the left edge",
+         '<text x="10" y="100" font-size="12" text-anchor="end">Overflowing label</text>',
+         "paints"),
+        # A non-finite length must not crash the run; it names a cap instead.
+        ("infinite width does not crash the check",
+         '<rect x="10" y="10" width="1e400" height="40"/>',
+         "past the viewBox right edge"),
     ):
         check_fail(label, static.replace("</svg>", markup + "</svg>", 1), needle)
     for label, markup in (
@@ -382,15 +405,20 @@ def main() -> int:
     else:
         print("OK: every shipped asset stays inside its viewBox")
 
-    # Text fit: a label budgeted wider than the visible box it sits in (0.60em sans,
-    # 0.62em mono per character, style-guide.md) overflows its border.
+    # Text fit: a label whose measured width runs past the visible box it sits in
+    # overflows its border. Widths come from Geist's own advance table
+    # (self_check.GEIST_ASCII_ADVANCES), not a flat em-per-character budget.
+    #
+    # `Astro Origin Server Cluster` measured 158.3px in its 160px box, so it fits;
+    # the old flat 0.60em budget called it 194px and rejected a correct label. Each
+    # case below is a real overflow by the font's own metrics.
     check_mutation_fail("sans node name overflows its box", ">Astro Origin</text>",
-                        ">Astro Origin Server Cluster</text>", "overflows its 160px box")
+                        ">Astro Origin Server Cluster Zone</text>", "overflows its 160px box")
     # The message says how wide the box must be, or how short the label.
     check_mutation_fail("text fit gives the box width and the label length", ">Astro Origin</text>",
-                        ">Astro Origin Server Cluster</text>",
-                        "is about 194px wide and overflows its 160px box by 17px on both sides; "
-                        "widen the box to 212px, or cut the label to 20 characters")
+                        ">Astro Origin Server Cluster Zone</text>",
+                        "is about 190px wide and overflows its 160px box by 15px on both sides; "
+                        "widen the box to 208px, or cut the label to 24 characters")
     check_mutation_fail("mono sublabel overflows its box", ">src/content/*.mdx</text>",
                         ">src/content/blog/posts/*.mdx</text>", "overflows its 144px box")
     check_mutation_fail("end-anchored ghost number flipped to start",
@@ -420,19 +448,19 @@ def main() -> int:
     # A start-anchored label keeps its own inset, here 8px, on both sides of the wider box.
     check_fail("start-anchored overflow keeps its inset",
                fit_svg(box + '<text x="8" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),
-               "overflows its 100px box by 28px on the right; widen the box to 136px, keeping its left edge,"
-               " or cut the label to 14 characters")
-    # CJK glyphs cost 1em and Latin 0.6em: the cut is counted with each glyph's own width,
-    # so applying it fits (7 CJK + 2 Latin = 82px of the 84px room).
+               "overflows its 100px box by 42px on the right; widen the box to 152px, keeping its left edge,"
+               " or cut the label to 12 characters")
+    # CJK glyphs cost 1em and Latin costs its advance: the cut is counted with each
+    # glyph's own width, so applying it fits (8 CJK + 1 Latin = 83px of the 84px room).
     check_fail("mixed CJK and Latin cut is measured per glyph",
                fit_svg(box + '<text x="8" y="32" font-size="10">日本語漢字仮名ABCDEFGH</text>'),
-               "or cut the label to 9 characters")
+               "or cut the label to 8 characters")
     check_source_pass("the suggested cut fits",
                       fit_svg(box + '<text x="8" y="32" font-size="10">日本語漢字仮名AB</text>'))
     # An off-centre middle anchor: only the room on its nearer side counts, twice.
     check_fail("off-centre middle-anchored overflow",
                fit_svg(box + '<text x="10" y="32" font-size="10" text-anchor="middle">ABCDEFGHIJKLMNOPQRST</text>'),
-               "overflows its 100px box by 50px on the left; widen the box to 136px centered on x=10")
+               "overflows its 100px box by 57px on the left; widen the box to 152px centered on x=10")
     check_fail("box painted through inline style",
                fit_svg('<rect x="0" y="12" width="100" height="40" style="fill:#ececec;stroke:#2d3142"/>'
                        '<text x="4" y="32" font-size="10">ABCDEFGHIJKLMNOPQRST</text>'),
@@ -500,6 +528,94 @@ def main() -> int:
         failures.append(f"offline: a system-font file should pass, got {errors}")
     else:
         print("OK: offline mode passes a file without the font link")
+
+    # A text line's width and anchor come from one parser that resolves inherited
+    # style and per-line <tspan> positions. Reading inline attributes instead read
+    # the wrong anchor for inherited `text-anchor="end"` and merged stacked lines.
+    def wrapped(markup: str) -> str:
+        return static.replace("</svg>", markup + "</svg>", 1)
+
+    check_source_pass(
+        "inherited text-anchor=end measures from the right edge",
+        wrapped('<g text-anchor="end"><text x="960" y="200" font-size="12">Fits</text></g>'),
+    )
+    check_source_pass(
+        "two stacked tspans are two lines, not one run",
+        wrapped(
+            '<text x="500" y="60" font-size="12" text-anchor="middle">'
+            '<tspan x="500" dy="0">AAAAAAAA</tspan>'
+            '<tspan x="500" dy="20">AAAAAAAA</tspan></text>'
+        ),
+    )
+    # ...and the same shapes still fail when they genuinely overflow.
+    check_fail(
+        "inherited text-anchor=end still catches real overflow",
+        wrapped('<g text-anchor="end"><text x="1090" y="200" font-size="12">Fits</text></g>'),
+        "past the viewBox right edge",
+    )
+    check_fail(
+        "a stacked tspan line still catches real overflow",
+        wrapped(
+            '<text x="990" y="60" font-size="12">'
+            '<tspan x="990" dy="0">AAAAAAAA</tspan>'
+            '<tspan x="990" dy="20">AAAA</tspan></text>'
+        ),
+        "past the viewBox right edge",
+    )
+
+    # NFD splits a Hangul syllable into jamo, and only the leading consonant is
+    # East Asian Wide; measuring after the split billed `한` at 2.32em, not 1em.
+    check_source_pass(
+        "a Hangul label is measured at one em per syllable",
+        wrapped(
+            '<rect x="20" y="30" width="160" height="60"/>'
+            '<text x="100" y="65" font-size="12" text-anchor="middle">결제 승인</text>'
+        ),
+    )
+    for text, expected in (("한", 1.0), ("한국", 2.0), ("テスト", 3.0), ("Ａ", 1.0)):
+        got = module.text_advance(text, False)
+        if abs(got - expected) > 1e-6:
+            failures.append(f"wide text {text!r}: expected {expected}em, got {got:.3f}em")
+        else:
+            print(f"OK: wide text {text!r} is {got:g}em")
+    # Decomposition must still pay for the accent: Vietnamese is unchanged.
+    if abs(module.text_advance("Phê duyệt và cấp kinh phí", False) * 12 - 148.524) > 0.01:
+        failures.append("Vietnamese label width moved; the Hangul fix regressed NFD")
+    else:
+        print("OK: Vietnamese label width is unchanged by the Hangul fix")
+
+    # Precomposed GEIST_LETTER_ADVANCES entries must be hit before NFD decomposition
+    # (otherwise `Å` falls back to `A`=0.709 and `ư` falls back to `u`=0.597).
+    for ch, expected in (("Å", 0.713), ("Ơ", 0.763), ("Ư", 0.699), ("ơ", 0.603), ("ư", 0.605)):
+        got = module.text_advance(ch, False)
+        if abs(got - expected) > 1e-6:
+            failures.append(f"precomposed glyph {ch!r}: expected {expected}em, got {got:.3f}em")
+        else:
+            print(f"OK: precomposed glyph {ch!r} hits table at {got:g}em")
+
+    # Japanese combining voicing marks (U+3099 / U+309A) are both Mn and East Asian Wide;
+    # they must cost 0em so decomposed kana matches its precomposed equivalent.
+    for text, expected in (("カ\u3099", 1.0), ("ガ", 1.0), ("ハ\u309a", 1.0), ("パ", 1.0)):
+        got = module.text_advance(text, False)
+        if abs(got - expected) > 1e-6:
+            failures.append(f"Japanese kana {text!r}: expected {expected}em, got {got:.3f}em")
+        else:
+            print(f"OK: Japanese kana {text!r} is {got:g}em")
+    check_source_pass(
+        "decomposed Japanese kana with dakuten fits its box",
+        wrapped(
+            '<rect x="20" y="30" width="60" height="40"/>'
+            '<text x="50" y="55" font-size="12" text-anchor="middle">カ\u3099ハ\u309a</text>'
+        ),
+    )
+
+    # A label whose font comes from a stylesheet has unknown width, but its known
+    # anchor (x, y) must still be caught when it sits outside the viewBox.
+    check_fail(
+        "clipped stylesheet-styled label is still caught by viewBox check",
+        styled(".clipped-label { font-size: 12px; }", '<text class="clipped-label" x="1100" y="50">Missing</text>'),
+        "past the viewBox right edge",
+    )
 
     if failures:
         for failure in failures:
