@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -30,111 +31,60 @@ def run_verifier(root: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def replace_in(path: Path, old: str, new: str, missing: str | None = None) -> None:
+    text = path.read_text(encoding="utf-8")
+    if missing is not None and old not in text:
+        raise AssertionError(missing)
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# Each case breaks one thing in its own copy of the repository. None means the
+# pristine copy, which must pass. The verifier takes most of this test's time,
+# and the cases do not share files, so they run at the same time.
+CASES = (
+    ("pristine tree", None, None),
+    ("stale slash command", "slash command", lambda root: replace_in(
+        root / REFERENCE, "/diagram-design:import-plantuml", "/diagram-design:import",
+        "test fixture lacks the valid slash name")),
+    ("command unlinked from its reference", "unlinked", lambda root: replace_in(
+        root / COMMAND, "references/import-plantuml.md", "references/import.md")),
+    ("wrong kinds message", "sequence, class", lambda root: replace_in(
+        root / EXTRACTOR, 'SUPPORTED_KINDS = "sequence, class"', 'SUPPORTED_KINDS = "sequence"')),
+    ("off-preset worked example", "doc-inline viewBox", lambda root: replace_in(
+        root / EXAMPLE, 'viewBox="0 0 960 600"', 'viewBox="0 0 1000 600"',
+        "worked-example fixture lacks the doc-inline viewBox")),
+    ("worked example without its local scroller", "local horizontal scroller",
+     lambda root: replace_in(root / EXAMPLE, '<div class="diagram-container">', "")),
+    ("missing sequence fixture", "missing", lambda root: (root / FIXTURE).unlink()),
+)
+
+
+def run_case(tmp_dir: str, number: int, case) -> str | None:
+    """Return a failure message, or None when the verifier behaved."""
+    label, diagnostic, mutate = case
+    clone = Path(tmp_dir) / f"repo-{number}"
+    shutil.copytree(ROOT, clone, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+    if mutate is not None:
+        mutate(clone)
+    result = run_verifier(clone)
+    if mutate is None:
+        if result.returncode != 0:
+            return f"{label} failed verification:\n{result.stdout}\n{result.stderr}"
+        return None
+    if result.returncode == 0:
+        return f"{label} unexpectedly passed verification"
+    if diagnostic not in result.stderr:
+        return f"{label} lacked a focused diagnostic:\n{result.stderr}"
+    return None
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="diagram-design-plantuml-test-") as tmp_dir:
-        clone = Path(tmp_dir) / "repo"
-        shutil.copytree(
-            ROOT,
-            clone,
-            ignore=shutil.ignore_patterns(".git", "__pycache__"),
-        )
-
-        valid = run_verifier(clone)
-        if valid.returncode != 0:
-            raise AssertionError(
-                f"pristine tree failed verification:\n{valid.stdout}\n{valid.stderr}"
-            )
-
-        reference = clone / REFERENCE
-        stale_name = "/diagram-design:import"
-        valid_name = "/diagram-design:import-plantuml"
-        text = reference.read_text(encoding="utf-8")
-        if valid_name not in text:
-            raise AssertionError("test fixture lacks the valid slash name")
-
-        reference.write_text(text.replace(valid_name, stale_name), encoding="utf-8")
-        stale = run_verifier(clone)
-        if stale.returncode == 0:
-            raise AssertionError("stale slash command unexpectedly passed verification")
-        if "slash command" not in stale.stderr:
-            raise AssertionError(
-                f"stale slash command lacked a focused diagnostic:\n{stale.stderr}"
-            )
-        reference.write_text(text, encoding="utf-8")
-
-        command = clone / COMMAND
-        command_text = command.read_text(encoding="utf-8")
-        command.write_text(
-            command_text.replace("references/import-plantuml.md", "references/import.md"),
-            encoding="utf-8",
-        )
-        unlinked = run_verifier(clone)
-        if unlinked.returncode == 0:
-            raise AssertionError("command unlinked from its reference unexpectedly passed")
-        if "unlinked" not in unlinked.stderr:
-            raise AssertionError(
-                f"unlinked command lacked a focused diagnostic:\n{unlinked.stderr}"
-            )
-        command.write_text(command_text, encoding="utf-8")
-
-        extractor = clone / EXTRACTOR
-        extractor_text = extractor.read_text(encoding="utf-8")
-        extractor.write_text(
-            extractor_text.replace(
-                'SUPPORTED_KINDS = "sequence, class"',
-                'SUPPORTED_KINDS = "sequence"',
-            ),
-            encoding="utf-8",
-        )
-        kinds = run_verifier(clone)
-        if kinds.returncode == 0:
-            raise AssertionError("wrong kinds message unexpectedly passed verification")
-        if "sequence, class" not in kinds.stderr:
-            raise AssertionError(
-                f"wrong kinds message lacked a focused diagnostic:\n{kinds.stderr}"
-            )
-        extractor.write_text(extractor_text, encoding="utf-8")
-
-        example = clone / EXAMPLE
-        example_text = example.read_text(encoding="utf-8")
-        doc_inline = 'viewBox="0 0 960 600"'
-        if doc_inline not in example_text:
-            raise AssertionError("worked-example fixture lacks the doc-inline viewBox")
-        example.write_text(
-            example_text.replace(doc_inline, 'viewBox="0 0 1000 600"'),
-            encoding="utf-8",
-        )
-        resized = run_verifier(clone)
-        if resized.returncode == 0:
-            raise AssertionError("off-preset worked example unexpectedly passed")
-        if "doc-inline viewBox" not in resized.stderr:
-            raise AssertionError(
-                f"off-preset example lacked a focused diagnostic:\n{resized.stderr}"
-            )
-        example.write_text(example_text, encoding="utf-8")
-
-        example.write_text(
-            example_text.replace('<div class="diagram-container">', ""),
-            encoding="utf-8",
-        )
-        overflowing = run_verifier(clone)
-        if overflowing.returncode == 0:
-            raise AssertionError("worked example without its local scroller unexpectedly passed")
-        if "local horizontal scroller" not in overflowing.stderr:
-            raise AssertionError(
-                f"mobile overflow lacked a focused diagnostic:\n{overflowing.stderr}"
-            )
-        example.write_text(example_text, encoding="utf-8")
-
-        fixture = clone / FIXTURE
-        fixture.unlink()
-        missing = run_verifier(clone)
-        if missing.returncode == 0:
-            raise AssertionError("missing sequence fixture unexpectedly passed")
-        if "missing" not in missing.stderr:
-            raise AssertionError(
-                f"missing fixture lacked a focused diagnostic:\n{missing.stderr}"
-            )
+        with ThreadPoolExecutor(max_workers=len(CASES)) as pool:
+            failures = list(pool.map(lambda item: run_case(tmp_dir, *item), enumerate(CASES)))
+    failures = [failure for failure in failures if failure is not None]
+    if failures:
+        raise AssertionError("\n".join(failures))
 
     print(
         "OK: PlantUML verifier rejects stale command names, unlinked commands, "
