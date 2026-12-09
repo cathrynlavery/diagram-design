@@ -13,6 +13,7 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 - `report_issue.py`, a packaged script that drafts a bug report or feature request about the skill with private details scrubbed, and files it with `gh` after the user agrees.
 - Mermaid import redraws `quadrantChart` blocks as Quadrant diagrams.
 - A WCAG contrast gate in CI.
+- Shipped `blueprint`, `mono-print`, and `graphite` skin presets that load like profiles (#497).
 - An MCP server, `skills/diagram-design/scripts/mcp_server.py`, with `check`, `render` and `export` actions on a diagram file. It needs only Python; the README has setup steps for Claude Desktop, Cursor and Claude Code.
 - An offline option that uses system fonts, so generated output works without loading Google Fonts.
 - `CONTRIBUTING.md` now holds the contributor internals that used to live in the README.

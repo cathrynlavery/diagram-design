@@ -15,10 +15,12 @@ verified mark.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import css_property_scan as property_scan
@@ -181,8 +183,44 @@ def run_check(kind: str, page: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def passes_check(kind: str, page: Path) -> bool:
-    return run_check(kind, page).returncode == 0
+class CheckQueue:
+    """Collect verifier runs, then run them in parallel and judge them in order.
+
+    Each run is a separate Python process that spends most of its time starting
+    up, so running a few hundred of them one at a time dominated this test. Every
+    queued fixture gets its own file, and judges run in the order they were
+    queued, so failure output is the same as a serial run.
+    """
+
+    def __init__(self, scratch: str) -> None:
+        self.scratch = Path(scratch)
+        self.jobs: list[tuple[str, Path, object]] = []
+
+    def add(self, kind: str, source: str, judge) -> None:
+        page = self.scratch / f"case-{len(self.jobs)}-{kind}.html"
+        write_fixture(page, source)
+        self.jobs.append((kind, page, judge))
+
+    def run(self) -> list[str]:
+        workers = min(32, (os.cpu_count() or 1) * 2)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda job: run_check(job[0], job[1]), self.jobs))
+        failures: list[str] = []
+        for (_, _, judge), result in zip(self.jobs, results):
+            failures.extend(judge(result))
+        self.jobs = []
+        return failures
+
+
+def expect(passes: bool, subject: str, diagnostic: str | None = None):
+    """Judge one run: it must pass or fail as expected, and a failing run must print diagnostic."""
+    def judge(result: subprocess.CompletedProcess[str]) -> list[str]:
+        if (result.returncode == 0) != passes:
+            return [f"{subject} should {'pass' if passes else 'fail'}"]
+        if not passes and diagnostic is not None and diagnostic not in result.stdout:
+            return [f"{subject} missed the escaped-property diagnostic"]
+        return []
+    return judge
 
 
 # Issue #518 item 2: these verifiers used to accept a browser-active escaped
@@ -382,27 +420,25 @@ def check_fixture_bytes(scratch: str) -> list[str]:
     return failures
 
 
-def check_escaped_properties(scratch: str) -> list[str]:
-    failures = []
+ESCAPED_DIAGNOSTIC = "escaped CSS property names are unsupported"
+
+
+def check_escaped_properties(queue: CheckQueue) -> None:
     for kind in ESCAPED_PROPERTY_TYPES:
         example = sorted(ASSET_DIR.glob(f"example-{kind}*.html"))[0]
         source = example.read_text(encoding="utf-8")
-        page = Path(scratch) / f"{kind}-escaped.html"
         for label, passes, declaration in ESCAPED_DECLARATIONS:
             for where in ("head", "svg", "inline"):
                 css = declaration if where == "inline" else "* { " + declaration + " }"
-                write_fixture(page, place(source, kind, where, css))
                 # Box plot already refuses unquoted inline escapes, independently
                 # of property position. Preserve that stronger existing contract.
                 expected = passes and not (kind == "box-plot" and where == "inline"
                     and label in ("unquoted escape data", "escape in a comment",
                                   "escape in an escaped URL function", "escaped punctuation in data",
                                   "escaped declaration in custom block data"))
-                result = run_check(kind, page)
-                if (result.returncode == 0) != expected:
-                    failures.append(f"{kind}: {label} ({where}) should {'pass' if expected else 'fail'}")
-                elif not passes and "escaped CSS property names are unsupported" not in result.stdout:
-                    failures.append(f"{kind}: {label} ({where}) missed the escaped-property diagnostic")
+                queue.add(kind, place(source, kind, where, css), expect(
+                    expected, f"{kind}: {label} ({where})",
+                    None if passes else ESCAPED_DIAGNOSTIC))
         for label, passes, where, css in (
             ("nested escaped property", False, "head", r"@media screen { * { tr\61nsform: translate(9px) } }"),
             ("escaped property in a nested rule", False, "head", r"* { &:hover { tr\61nsform: translate(9px) } }"),
@@ -418,19 +454,15 @@ def check_escaped_properties(scratch: str) -> list[str]:
             ("decoded escape in SVG", False, "svg", r"* { tr&#92;61nsform: translate(9px) }"),
             ("decoded escape inline", False, "inline", r"tr&#92;61nsform: translate(9px)"),
         ):
-            write_fixture(page, place(source, kind, where, css))
             # Box plot already rejects any escaped selector.
             expected = passes and not (kind == "box-plot" and label in
                 ("escaped selector", "escaped pseudo-class selector", "escaped string in selector"))
-            result = run_check(kind, page)
-            if (result.returncode == 0) != expected:
-                failures.append(f"{kind}: {label} should {'pass' if expected else 'fail'}")
-            elif not passes and "escaped CSS property names are unsupported" not in result.stdout:
-                failures.append(f"{kind}: {label} missed the escaped-property diagnostic")
-    return failures
+            queue.add(kind, place(source, kind, where, css), expect(
+                expected, f"{kind}: {label}",
+                None if passes else ESCAPED_DIAGNOSTIC))
 
 
-def check_review_cli(scratch: str) -> list[str]:
+def check_review_cli(queue: CheckQueue) -> None:
     source = (ASSET_DIR / "example-bump.html").read_text(encoding="utf-8")
     cases = (
         ("textarea text is not CSS", True, r'<textarea><style>* { c\6flor:red }</style></textarea>'),
@@ -440,59 +472,58 @@ def check_review_cli(scratch: str) -> list[str]:
         ("live CSS after text-only data", False,
          r'<textarea><style>* { c\6flor:red }</style></textarea><style>* { tr\61nsform:translate(9px) }</style>'),
     )
-    failures = []
     for label, passes, fragment in cases:
-        page = Path(scratch) / "bump-review-regression.html"
-        write_fixture(page, source.replace('</body>', fragment + '</body>', 1))
-        result = run_check("bump", page)
-        if (result.returncode == 0) != passes:
-            failures.append(f"bump CLI: {label} should {'pass' if passes else 'fail'}")
-        elif not passes and "escaped CSS property names are unsupported" not in result.stdout:
-            failures.append(f"bump CLI: {label} missed the escaped-property diagnostic")
-    return failures
+        queue.add("bump", source.replace('</body>', fragment + '</body>', 1), expect(
+            passes, f"bump CLI: {label}",
+            None if passes else ESCAPED_DIAGNOSTIC))
 
 
 def main() -> int:
     failures: list[str] = check_property_contexts() + check_review_regressions()
     with tempfile.TemporaryDirectory() as scratch:
-        failures.extend(check_review_cli(scratch))
+        queue = CheckQueue(scratch)
+        check_review_cli(queue)
+        failures.extend(queue.run())
         failures.extend(check_fixture_bytes(scratch))
-        failures.extend(check_escaped_properties(scratch))
+        check_escaped_properties(queue)
+        failures.extend(queue.run())
+        bare: dict[str, bool] = {}
         for kind in TYPES:
             example = sorted(ASSET_DIR.glob(f"example-{kind}*.html"))[0]
             source = example.read_text(encoding="utf-8")
-            for number, (label, passes, where, css) in enumerate(CASES):
+            for label, passes, where, css in CASES:
                 # Polar and steps refuse any inline style or <svg> stylesheet in the chart,
                 # and unit grid any inline style on a cell.
                 passes = passes and not (kind in ("polar", "steps") and where != "head")
                 passes = passes and not (kind == "unit-grid" and where == "inline")
-                page = Path(scratch) / f"{kind}-{number}.html"
-                write_fixture(page, place(source, kind, where, css))
-                if passes_check(kind, page) != passes:
-                    failures.append(f"{kind}: {label} should {'pass' if passes else 'fail'}")
+                queue.add(kind, place(source, kind, where, css),
+                          expect(passes, f"{kind}: {label}"))
             attribute = MARKS[kind][1]
-            page = Path(scratch) / f"{kind}-bare.html"
-            write_fixture(page, place(source, kind, "head", BARE_RULE.format(a=attribute)))
-            bare = passes_check(kind, page)
-            for number, (label, rule) in enumerate(SELECTOR_RULES):
-                page = Path(scratch) / f"{kind}-selector-{number}.html"
-                write_fixture(page, place(source, kind, "head", rule.format(a=attribute)))
-                if passes_check(kind, page) != bare:
-                    failures.append(f"{kind}: {label} should {'pass' if bare else 'fail'} like [{attribute}]")
+
+            def record_bare(result, kind=kind):
+                bare[kind] = result.returncode == 0
+                return []
+
+            queue.add(kind, place(source, kind, "head", BARE_RULE.format(a=attribute)), record_bare)
+            for label, rule in SELECTOR_RULES:
+                # Judged after the bare rule above, which was queued first.
+                def like_bare(result, kind=kind, label=label, attribute=attribute):
+                    if (result.returncode == 0) != bare[kind]:
+                        return [f"{kind}: {label} should {'pass' if bare[kind] else 'fail'} like [{attribute}]"]
+                    return []
+
+                queue.add(kind, place(source, kind, "head", rule.format(a=attribute)), like_bare)
         for kind, rules in GUARDED_RULES.items():
             source = sorted(ASSET_DIR.glob(f"example-{kind}*.html"))[0].read_text(encoding="utf-8")
-            for number, rule in enumerate(rules):
+            for rule in rules:
                 for label, wrapper in (("bare", "{rule}"), *WRAPPERS):
-                    page = Path(scratch) / f"{kind}-guarded-{number}.html"
-                    write_fixture(page, place(source, kind, "head", wrapper.format(rule=rule)))
-                    if passes_check(kind, page):
-                        failures.append(f"{kind}: {rule} ({label}) should fail")
+                    queue.add(kind, place(source, kind, "head", wrapper.format(rule=rule)),
+                              expect(False, f"{kind}: {rule} ({label})"))
         source = sorted(ASSET_DIR.glob("example-marimekko*.html"))[0].read_text(encoding="utf-8")
-        for number, rule in enumerate(MARIMEKKO_SELECTOR_CASES):
-            page = Path(scratch) / f"marimekko-segment-{number}.html"
-            write_fixture(page, place(source, "marimekko", "head", rule))
-            if passes_check("marimekko", page):
-                failures.append(f"marimekko: {rule} should fail")
+        for rule in MARIMEKKO_SELECTOR_CASES:
+            queue.add("marimekko", place(source, "marimekko", "head", rule),
+                      expect(False, f"marimekko: {rule}"))
+        failures.extend(queue.run())
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:
