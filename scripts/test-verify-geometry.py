@@ -285,6 +285,16 @@ def main() -> int:
         document(nodes_at_ends + '<path d="M 160 70 L 400 230" fill="none" stroke="none"/>'),
         0,
     )
+    check(
+        "diagonal markerless connector inheriting stroke from parent group is reported",
+        document(nodes_at_ends + '<g stroke="#4f5d75"><path d="M 160 70 L 400 230" fill="none"/></g>'),
+        1,
+    )
+    check(
+        "two disconnected diagonal marks in one multi-subpath path are not a connector",
+        document(nodes_at_ends + '<path d="M 60 55 L 80 75 M 420 215 L 440 235" fill="none" stroke="#4f5d75"/>'),
+        0,
+    )
     # Loop write-back spokes are the documented radial exception.
     check(
         "loop spoke is exempt from the diagonal rule",

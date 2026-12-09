@@ -299,13 +299,14 @@ def arc(
     return out
 
 
-def path_segments(d: str) -> list[Segment] | None:
-    """Flatten a path into straight segments and curve chords, or None if unparseable.
+def path_subpaths(d: str) -> list[list[Segment]] | None:
+    """Flatten a path into continuous subpaths (split at `M`/`m`), or None if unparseable.
 
     Straight commands become one `line` segment each. Curves and arcs become a
     run of short `curve` chords, so overlap checks can follow their shape.
     """
 
+    subpaths: list[list[Segment]] = []
     segments: list[Segment] = []
     x = y = start_x = start_y = 0.0
     previous_control: tuple[str, float, float] | None = None  # for S and T reflection
@@ -340,6 +341,9 @@ def path_segments(d: str) -> list[Segment] | None:
         else:
             nx, ny = args[-2] + ox, args[-1] + oy
         if upper == "M":
+            if segments:
+                subpaths.append(segments)
+                segments = []
             x, y = start_x, start_y = nx, ny
             command = "l" if relative else "L"  # implicit lineto after moveto
             previous_control = None
@@ -368,7 +372,18 @@ def path_segments(d: str) -> list[Segment] | None:
                 segments.append(("curve", px, py, qx, qy))
                 px, py = qx, qy
         x, y = nx, ny
-    return segments
+    if segments:
+        subpaths.append(segments)
+    return subpaths
+
+
+def path_segments(d: str) -> list[Segment] | None:
+    """Flatten a path into straight segments and curve chords, or None if unparseable."""
+
+    subpaths = path_subpaths(d)
+    if subpaths is None:
+        return None
+    return [segment for subpath in subpaths for segment in subpath]
 
 
 Offset = tuple[float, float]
@@ -391,6 +406,46 @@ def translation(attrs: str) -> Offset | None | object:
     return float(match.group(1)), float(match.group(2) or 0.0)
 
 
+def _walk_shapes(source: str):
+    """Yield (tag, attrs, match start, offset, inherited_stroke, inherited_width)."""
+
+    stack: list[object] = []
+    containers: list[str] = []
+    strokes: list[tuple[str | None, float | None]] = []
+    for match in TAG_RE.finditer(source):
+        if match.group("tag") is None:  # Inert comments cannot change paint custody.
+            continue
+        tag, attrs = match.group("tag").lower(), match.group("attrs")
+        if tag in {"g", "svg"} or tag in DEFINITION_TAGS:
+            if match.group("close"):
+                if stack:
+                    stack.pop()
+                    containers.pop()
+                    strokes.pop()
+            elif not match.group("empty"):
+                nested_svg = tag == "svg" and bool(stack)
+                stack.append(UNRESOLVED if nested_svg else translation(attrs))
+                containers.append(tag)
+                prev_stroke, prev_width = strokes[-1] if strokes else (None, None)
+                own_stroke = attribute(attrs, "stroke")
+                own_width = number(attrs, "stroke-width")
+                strokes.append((
+                    own_stroke if own_stroke is not None else prev_stroke,
+                    own_width if own_width is not None else prev_width,
+                ))
+            continue
+        if any(container in DEFINITION_TAGS for container in containers):
+            continue
+        frame: object = (0.0, 0.0)
+        for step in stack + [translation(attrs)]:
+            if step is UNRESOLVED or frame is UNRESOLVED:
+                frame = UNRESOLVED
+                break
+            frame = (frame[0] + step[0], frame[1] + step[1])  # type: ignore[index]
+        inherited_stroke, inherited_width = strokes[-1] if strokes else (None, None)
+        yield tag, attrs, match.start(), frame, inherited_stroke, inherited_width
+
+
 def shapes(source: str):
     """Yield (tag, attrs, match start, offset) for each rect, path, line, and text.
 
@@ -403,31 +458,8 @@ def shapes(source: str):
     coordinates and are left out; this does not resolve referenced <use> instances.
     """
 
-    stack: list[object] = []
-    containers: list[str] = []
-    for match in TAG_RE.finditer(source):
-        if match.group("tag") is None:  # Inert comments cannot change paint custody.
-            continue
-        tag, attrs = match.group("tag").lower(), match.group("attrs")
-        if tag in {"g", "svg"} or tag in DEFINITION_TAGS:
-            if match.group("close"):
-                if stack:
-                    stack.pop()
-                    containers.pop()
-            elif not match.group("empty"):
-                nested_svg = tag == "svg" and bool(stack)
-                stack.append(UNRESOLVED if nested_svg else translation(attrs))
-                containers.append(tag)
-            continue
-        if any(container in DEFINITION_TAGS for container in containers):
-            continue
-        frame: object = (0.0, 0.0)
-        for step in stack + [translation(attrs)]:
-            if step is UNRESOLVED or frame is UNRESOLVED:
-                frame = UNRESOLVED
-                break
-            frame = (frame[0] + step[0], frame[1] + step[1])  # type: ignore[index]
-        yield tag, attrs, match.start(), frame
+    for tag, attrs, start, frame, _stroke, _width in _walk_shapes(source):
+        yield tag, attrs, start, frame
 
 
 def shifted(segments: list[Segment], frame: Offset) -> list[Segment]:
@@ -435,13 +467,20 @@ def shifted(segments: list[Segment], frame: Offset) -> list[Segment]:
     return [(kind, x1 + dx, y1 + dy, x2 + dx, y2 + dy) for kind, x1, y1, x2, y2 in segments]
 
 
-def paints_stroke(attrs: str) -> bool:
+def paints_stroke(
+    attrs: str,
+    inherited_stroke: str | None = None,
+    inherited_width: float | None = None,
+) -> bool:
     """True for a shape that draws a visible stroke, arrow marker or not."""
 
-    stroke = (attribute(attrs, "stroke") or "none").strip().lower()
+    own_stroke = attribute(attrs, "stroke")
+    stroke = (own_stroke if own_stroke is not None else inherited_stroke or "none").strip().lower()
     if stroke in {"none", "transparent", ""}:
         return False
     width = number(attrs, "stroke-width")
+    if width is None:
+        width = inherited_width
     return width is None or width > 0
 
 
@@ -454,12 +493,15 @@ def bare_connectors(source: str) -> list[tuple[int, str, list[Segment], Offset]]
     rules need an arrowhead to name which end points where, so they stay with
     `connectors()`. A shape whose data cannot be read is skipped - it is far more
     likely to be decoration (a hatch, an axis, a silhouette) than a broken arrow.
+    Multi-subpath `<path>` elements (split by `M`/`m`) are checked per subpath so
+    two disconnected decorative marks inside different nodes do not read as one
+    connector joining them.
     """
 
     nodes = stroked_nodes(source)
     found: list[tuple[int, str, list[Segment], Offset]] = []
-    for tag, attrs, start, frame in shapes(source):
-        if tag == "rect" or frame is UNRESOLVED or not paints_stroke(attrs):
+    for tag, attrs, start, frame, inherited_stroke, inherited_width in _walk_shapes(source):
+        if tag == "rect" or frame is UNRESOLVED or not paints_stroke(attrs, inherited_stroke, inherited_width):
             continue
         if attribute(attrs, "marker-end") is not None or attribute(attrs, "marker-start") is not None:
             continue
@@ -470,20 +512,22 @@ def bare_connectors(source: str) -> list[tuple[int, str, list[Segment], Offset]]
             if None in coords:
                 continue
             x1, y1, x2, y2 = coords  # type: ignore[misc]
-            segments: list[Segment] | None = [("line", x1, y1, x2, y2)]
+            subpaths: list[list[Segment]] | None = [[("line", x1, y1, x2, y2)]]
             label = f"<line {x1:g},{y1:g} -> {x2:g},{y2:g}>"
         else:
             d = attribute(attrs, "d") or ""
-            segments = path_segments(d)
+            subpaths = path_subpaths(d)
             label = f'<path d="{d if len(d) <= 48 else d[:45] + "..."}">'
-        if not segments:
+        if not subpaths:
             continue
-        moved = shifted(segments, frame)
-        begins = end_node(moved[0][1], moved[0][2], nodes)
-        ends = end_node(moved[-1][3], moved[-1][4], nodes)
-        if begins is None or ends is None or begins is ends:
-            continue  # a line that leaves one node for open canvas is a leader, not a connector
-        found.append((source.count("\n", 0, start) + 1, label, moved, frame))
+        line_no = source.count("\n", 0, start) + 1
+        for segments in subpaths:
+            moved = shifted(segments, frame)
+            begins = end_node(moved[0][1], moved[0][2], nodes)
+            ends = end_node(moved[-1][3], moved[-1][4], nodes)
+            if begins is None or ends is None or begins is ends:
+                continue  # a line that leaves one node for open canvas is a leader, not a connector
+            found.append((line_no, label, moved, frame))
     return found
 
 
