@@ -14,6 +14,7 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 - Mermaid import redraws `quadrantChart` blocks as Quadrant diagrams.
 - Mermaid import redraws `classDiagram` blocks as UML class diagrams.
 - A WCAG contrast gate in CI.
+- Shipped `blueprint`, `mono-print`, and `graphite` skin presets that load like profiles (#497).
 - An MCP server, `skills/diagram-design/scripts/mcp_server.py`, with `check`, `render` and `export` actions on a diagram file. It needs only Python; the README has setup steps for Claude Desktop, Cursor and Claude Code.
 - An offline option that uses system fonts, so generated output works without loading Google Fonts.
 - `CONTRIBUTING.md` now holds the contributor internals that used to live in the README.
