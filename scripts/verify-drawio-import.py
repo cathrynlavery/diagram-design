@@ -612,6 +612,46 @@ def check_containers(tmp: Path) -> None:
         fail("non-draw.io input must exit 2 with a clear message")
     ok("unsupported input exits 2 with a diagnostic")
 
+    malformed_page = tmp / "malformed-compressed.drawio"
+    malformed_page.write_text(
+        f'<mxfile><diagram>{compress_model("<mxGraphModel><root>")}</diagram></mxfile>',
+        encoding="utf-8",
+    )
+    bad_compressed = invoke([str(malformed_page)])
+    if (
+        bad_compressed.returncode != 2
+        or "page 0: malformed XML" not in bad_compressed.stderr
+        or "Traceback" in bad_compressed.stderr
+        or bad_compressed.stdout
+    ):
+        fail(
+            "malformed compressed page must exit 2 without traceback or stdout; got "
+            f"rc={bad_compressed.returncode} stdout={bad_compressed.stdout!r} "
+            f"stderr={bad_compressed.stderr!r}"
+        )
+
+    empty_compressed_page = tmp / "empty-compressed-page1.drawio"
+    empty_compressed_page.write_text(
+        '<mxfile>'
+        '<diagram id="p0"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram>'
+        f'<diagram id="p1">{compress_model("")}</diagram>'
+        '</mxfile>',
+        encoding="utf-8",
+    )
+    empty_compressed = invoke([str(empty_compressed_page)])
+    if (
+        empty_compressed.returncode != 2
+        or "page 1: malformed XML" not in empty_compressed.stderr
+        or "Traceback" in empty_compressed.stderr
+        or empty_compressed.stdout
+    ):
+        fail(
+            "empty compressed page must exit 2 with page 1 diagnostic; got "
+            f"rc={empty_compressed.returncode} stdout={empty_compressed.stdout!r} "
+            f"stderr={empty_compressed.stderr!r}"
+        )
+    ok("malformed and empty XML inside compressed diagram pages exit 2 with page diagnostics")
+
 
 def check_digest_escaping(tmp: Path) -> None:
     extractor = load_extractor_module()
