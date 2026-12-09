@@ -181,6 +181,7 @@ class DiagramParser(HTMLParser):
         self.ids: Counter[str] = Counter()
         self.unsafe: list[str] = []
         self.references: list[tuple[str, str, str]] = []
+        self.problem_contract = False
         self._svg_depth = 0
         self._current_svg: dict[str, object] | None = None
         self._capture: str | None = None
@@ -209,6 +210,8 @@ class DiagramParser(HTMLParser):
                 self.references.append((tag, data.get("rel", ""), value))
             if key in CSS_REFERENCE_ATTRS:
                 self.css_attributes.append(value)
+            if key.startswith("data-problem-"):
+                self.problem_contract = True
         if "data-motion-root" in data:
             self.roots.append(data)
             if self._motion_root_depth is None:
@@ -1195,7 +1198,7 @@ def verify(path: Path, offline: bool = False) -> list[str]:
     check_text_fit(source, errors)
     check_scripts(parser, errors)
     check_motion(parser, source, errors)
-    if "data-problem-" in source:
+    if parser.problem_contract:
         verifier_path = Path(__file__).with_name("verify_problem_investigation.py")
         spec = importlib.util.spec_from_file_location(
             "diagram_design_verify_problem_investigation", verifier_path

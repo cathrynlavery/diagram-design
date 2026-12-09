@@ -92,6 +92,11 @@ def main() -> int:
     check_mutation_fail("incomplete shell", "</html>", "", "does not end with </html>")
     # Titles and text areas are RCDATA: tag names in them are text, not elements.
     check_mutation_pass("tag names in a page title", "<title>", "<title>Using <span> and <div> labels in ")
+    check_mutation_pass(
+        "problem contract names in a page title",
+        "<title>",
+        "<title>Using data-problem-question in ",
+    )
     check_mutation_pass("tag names in a textarea", "<body>", "<body><textarea>Using <span> labels</textarea>")
     check_mutation_pass("trailing comment after the html end tag", "</html>", "</html>\n<!-- generated -->")
     check_mutation_pass("space before the html end tag's >", "</html>", "</html >")
