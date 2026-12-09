@@ -258,9 +258,32 @@ def main() -> int:
         document("<path d='M 10 10 L 60 40' stroke='#4f5d75' marker-end='url(#arrow)'/>"),
         1,
     )
+    # A marker is not what makes a connector a connector: a tree edge or peer link
+    # between two stroked nodes must be orthogonal even without an arrowhead. The
+    # rule stops at the diagonal test, because the port and stacking rules need an
+    # arrowhead to name which end points where.
+    nodes_at_ends = (
+        '<rect x="40" y="40" width="120" height="60" fill="#eee" stroke="#2d3142" stroke-width="1"/>'
+        '<rect x="400" y="200" width="120" height="60" fill="#eee" stroke="#2d3142" stroke-width="1"/>'
+    )
     check(
-        "diagonal line without a marker is not a connector",
-        document('<line x1="10" y1="10" x2="60" y2="40" stroke="#4f5d75"/>'),
+        "diagonal markerless connector between two nodes is reported",
+        document(nodes_at_ends + '<path d="M 160 70 L 400 230" fill="none" stroke="#4f5d75"/>'),
+        1,
+    )
+    check(
+        "orthogonal markerless connector between two nodes passes",
+        document(nodes_at_ends + '<path d="M 160 70 H 220 V 230 H 400" fill="none" stroke="#4f5d75"/>'),
+        0,
+    )
+    check(
+        "a diagonal leader from one node to open canvas is not a connector",
+        document(nodes_at_ends + '<line x1="160" y1="70" x2="330" y2="230" stroke="#4f5d75"/>'),
+        0,
+    )
+    check(
+        "an unstroked diagonal decoration is not a connector",
+        document(nodes_at_ends + '<path d="M 160 70 L 400 230" fill="none" stroke="none"/>'),
         0,
     )
     # Loop write-back spokes are the documented radial exception.
@@ -375,11 +398,18 @@ def main() -> int:
         document(f'<path d="M 10,50 H 16 V 10" {arrow}/><path d="M 10,50 H 16 V 90" {arrow}/>'),
         "runs on top of",
     )
-    # Coordinates under a rotate are not canvas space; skip rather than misjudge.
+    # Coordinates under a rotate are not canvas space, so the checker cannot judge
+    # the routing. It now says so instead of dropping the arrow silently: an
+    # unverified connector must not read as a passing one.
     check(
-        "connector under a non-translate transform is skipped",
+        "connector under a non-translate transform is reported unverified",
         document(f'<g transform="rotate(45)"><line x1="10" y1="10" x2="60" y2="40" {arrow}/></g>'),
-        0,
+        1,
+    )
+    check_message(
+        "the unverified connector says why it could not be checked",
+        document(f'<g transform="rotate(45)"><line x1="10" y1="10" x2="60" y2="40" {arrow}/></g>'),
+        "sits under a transform the checker cannot resolve",
     )
 
     # Findings name parts by their own label and say how far to move what.
