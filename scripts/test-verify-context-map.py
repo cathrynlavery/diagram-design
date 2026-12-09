@@ -118,6 +118,7 @@ def cml_rules() -> None:
            in_line(SOURCE, R2_REL, 'data-upstream-roles=""', 'data-upstream-roles="OHS"'), "CML rule 6")
     rule7 = in_line(SOURCE, R2_REL, 'data-downstream-roles=""', 'data-downstream-roles="ACL"')
     rule7 = in_line(rule7, R2_DOWN, ">D · CUSTOMER<", ">D · CUSTOMER · ACL<")
+    rule7 = in_line(rule7, R2_DOWN, 'x="560" y="240" width="80"', 'x="544" y="240" width="112"')
     expect("rule 7: ACL in customer-supplier warns but passes", rule7, None, warning="CML rule 7")
     expect("unknown role", in_line(SOURCE, R1_REL, 'data-downstream-roles="CF"', 'data-downstream-roles="SK"'),
            "unknown downstream role")
@@ -160,7 +161,7 @@ def chips() -> None:
            "needs exactly one both chip")
     expect("symmetric chip claims a side", once(SOURCE, 'data-cm-chip="R4" data-cm-end="both"',
                                                 'data-cm-chip="R4" data-cm-end="upstream"'), "data-cm-end=both")
-    expect("chip text drawn at the other end", in_line(SOURCE, R3_DOWN, 'y="249"', 'y="140"'), "outside its pill")
+    expect("chip text drawn at the other end", in_line(SOURCE, R3_DOWN, 'y="249"', 'y="140"'), "not centred in its pill")
     expect("chip text shifted by dy", in_line(SOURCE, R3_DOWN, 'y="249"', 'y="249" dy="-120"'), "dx or dy")
     expect("chip text moved by a positioned tspan",
            in_line(SOURCE, R3_DOWN, ">D · ACL<", '><tspan y="140">D · ACL</tspan><'), "positioned on its own")
@@ -225,8 +226,21 @@ def geometry_and_budget() -> None:
     expect("arrowhead polygon in a relationship",
            in_line(SOURCE, R2_REL, "</g>", '<polygon points="596,250 604,250 600,256"/></g>'), "polygon")
     expect("diagonal connector", in_line(SOURCE, R2_REL, 'x2="600"', 'x2="560"'), "diagonal")
-    expect("curved connector", once(SOURCE, "Q 240,180 248,180", "Q 400,400 248,180"), "not orthogonal")
-    expect("arc in a connector", once(SOURCE, "Q 240,180 248,180", "A 8 8 0 0 0 248,180"), "not orthogonal")
+    expect("curved connector", once(SOURCE, "Q 240,180 248,180", "Q 400,400 248,180"), "not one open orthogonal stroke")
+    expect("arc in a connector", once(SOURCE, "Q 240,180 248,180", "A 8 8 0 0 0 248,180"), "not one open orthogonal stroke")
+    expect("connector broken into two strokes", once(SOURCE, "V 172", "V 120 M 240,172"), "starts a second stroke")
+    expect("connector closed back on itself", once(SOURCE, "V 172", "V 172 Z"), "Z closes the stroke")
+    wide = in_line(SOURCE, R3_DOWN, 'x="856" y="240" width="48"', 'x="500" y="240" width="404"')
+    expect("chip widened over its neighbours", in_line(wide, R3_DOWN, 'x="880" y="249"', 'x="702" y="249"'),
+           "overlap; one paints over the other")
+    anchored = in_line(in_line(SOURCE, R3_DOWN, 'x="880" y="249"', 'x="856" y="249"'), R3_DOWN,
+                       'text-anchor="middle"', 'text-anchor="end"')
+    expect("chip text anchored at the pill edge", anchored, 'text-anchor="middle"')
+    expect("chip text wider than its pill", in_line(SOURCE, R3_DOWN, ">D · ACL<", ">D · ACL · ACL · ACL<"),
+           "wider than its")
+    expect("map clipped by a short viewBox", once(SOURCE, 'viewBox="0 0 1080 544"', 'viewBox="0 0 1080 200"'),
+           "outside the viewBox")
+    expect("map without a viewBox", once(SOURCE, ' viewBox="0 0 1080 544"', ""), "needs a viewBox")
     expect("undeclared line between two contexts",
            once(SOURCE, CHIPS_COMMENT, '<line x1="240" y1="104" x2="240" y2="256" stroke="#4f5d75"/>\n' + CHIPS_COMMENT),
            "undeclared <line> touches")

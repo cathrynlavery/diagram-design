@@ -100,6 +100,8 @@ MAX_ROLES = 3
 # A chip is glued to its context when this close to the box edge.
 MAX_CHIP_GAP = 12.0
 TOLERANCE = 1.0
+# Advance of a monospace glyph in em, used to check that a chip's label fits its pill.
+MONO_ADVANCE = 0.6
 EPS = 1e-6
 
 Box = tuple[float, float, float, float]
@@ -222,9 +224,13 @@ def path_bends(d: str) -> list[str]:
         return []
     bends: list[str] = []
     x = y = 0.0
-    for command, args in commands:
+    for index, (command, args) in enumerate(commands):
         if command == "M":
+            if index:
+                bends.append(f"M {args[0]:g},{args[1]:g} starts a second stroke")
             x, y = args
+        elif command == "Z":
+            bends.append("Z closes the stroke")
         elif command == "H":
             x = args[0]
         elif command == "V":
@@ -593,8 +599,8 @@ def check_map(svg: ET.Element, accents: set[tuple[int, int, int]] = ACCENTS,
                 points = path_vertices(connector.get("d", "")) or []
                 bends = path_bends(connector.get("d", ""))
                 if bends:
-                    errors.append(f"{label}: connector is not orthogonal ({'; '.join(bends)}); use H and V "
-                                  f"segments with corners of at most {MAX_CORNER:g}px")
+                    errors.append(f"{label}: connector is not one open orthogonal stroke ({'; '.join(bends)}); "
+                                  f"use one M, then H and V segments with corners of at most {MAX_CORNER:g}px")
             if len(points) < 2:
                 errors.append(f"{label}: connector must use absolute coordinates")
             else:
@@ -663,10 +669,20 @@ def check_map(svg: ET.Element, accents: set[tuple[int, int, int]] = ACCENTS,
             errors.append(f"{label}: prints its side and roles in exactly one <text>, found {len(texts)}")
         for node in texts:
             x, y = number(node.get("x")), number(node.get("y"))
-            if not (chip_box[0] - TOLERANCE <= x <= chip_box[2] + TOLERANCE
-                    and chip_box[1] - TOLERANCE <= y <= chip_box[3] + TOLERANCE):
-                errors.append(f"{label}: its text is drawn at ({x:g}, {y:g}), outside its pill; "
+            centre = (chip_box[0] + chip_box[2]) / 2
+            if not (abs(x - centre) <= TOLERANCE and chip_box[1] - TOLERANCE <= y <= chip_box[3] + TOLERANCE):
+                errors.append(f"{label}: its text is drawn at ({x:g}, {y:g}), not centred in its pill; "
                               "a reader would read the role where the text lands")
+            if inherited(node, "text-anchor", "start") != "middle":
+                errors.append(f'{label}: its text needs text-anchor="middle", so its letters stay inside the pill')
+            size = number(inherited(node, "font-size", "16").removesuffix("px"))
+            spacing = inherited(node, "letter-spacing", "0")
+            tracking = (number(spacing.removesuffix("em")) if spacing.endswith("em")
+                        else number(spacing.removesuffix("px")) / size if size else 0.0)
+            width = len(text_of(node)) * size * (MONO_ADVANCE + (tracking if math.isfinite(tracking) else 0.0))
+            if math.isfinite(width) and width > chip_box[2] - chip_box[0] + TOLERANCE:
+                errors.append(f"{label}: its text is about {width:.0f}px wide, wider than its "
+                              f"{chip_box[2] - chip_box[0]:g}px pill; widen the pill")
         if relationship.points and not any(segment_hits(a, b, chip_box)
                                            for a, b in zip(relationship.points, relationship.points[1:])):
             errors.append(f"{label}: does not sit on its relationship's connector")
@@ -727,6 +743,29 @@ def check_map(svg: ET.Element, accents: set[tuple[int, int, int]] = ACCENTS,
         return ink not in {"none", "transparent"} and (parsed is None or parsed[1] > 0) and paint_visible(chain(node), "fill")
 
     targets = [(f"context {context.identity}", context.box) for context in contexts.values()] + chip_boxes
+    for index, (name, box) in enumerate(targets):
+        for other, other_box in targets[index + 1:]:
+            if overlaps(box, other_box):
+                errors.append(f"{name} and {other} overlap; one paints over the other")
+
+    view = [number(part) for part in re.split(r"[\s,]+", svg.get("viewBox", "").strip()) if part]
+    if len(view) != 4 or not all(math.isfinite(value) for value in view) or view[2] <= 0 or view[3] <= 0:
+        errors.append("the context map SVG needs a viewBox with a positive width and height")
+    else:
+        frame = (view[0], view[1], view[0] + view[2], view[1] + view[3])
+
+        def inside(point: Point) -> bool:
+            return (frame[0] - EPS <= point[0] <= frame[2] + EPS) and (frame[1] - EPS <= point[1] <= frame[3] + EPS)
+
+        clipped = [name for name, box in targets if not (inside(box[:2]) and inside(box[2:]))]
+        clipped += [f'relationship "{identity}"' for identity, relationship in relationships.items()
+                    if not all(inside(point) for point in relationship.points)]
+        clipped += [f'label "{text_of(node)}"' for node in svg.iter()
+                    if local(node.tag) == "text" and drawn(node) and node.get("x") is not None
+                    and not inside((number(node.get("x")), number(node.get("y"))))]
+        if clipped:
+            errors.append(f"outside the viewBox {' '.join(f'{value:g}' for value in view)}, so clipped away: "
+                          + ", ".join(clipped))
     order = {node: index for index, node in enumerate(svg.iter())}
     first = min((order[node] for node in contract), default=len(order))
     for node in svg.iter():
