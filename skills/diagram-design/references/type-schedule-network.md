@@ -110,10 +110,12 @@ float. The example's durations are illustrative, not a measured project plan.
 
 ## Verification boundary
 
-Run `python3 scripts/verify-schedule-network.py --all` and
-`python3 scripts/test-verify-schedule-network.py`. The common skin, accessibility,
-render and geometry gates still apply. The new checker only claims Schedule
-network files; sibling visual types retain their own checks.
+Run `python3 <repo-root>/scripts/verify-schedule-network.py --all` and
+`python3 <repo-root>/scripts/test-verify-schedule-network.py` from a repository
+checkout; both live in the repo's `scripts/`, not in the installed skill. The
+common skin, accessibility, render and geometry gates still apply. The new
+checker only claims Schedule network files; sibling visual types retain their
+own checks.
 
 Task border strokes must remain visible, including their effective stroke
 opacity. The Schedule network subset has no standalone `<line>` marks; use
