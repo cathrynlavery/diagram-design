@@ -1971,6 +1971,40 @@ def check_sankey(tmp: Path) -> None:
     bad_quote = tmp / "sankey-quote.mmd"
     bad_quote.write_text('sankey-beta\n"A,B,1\n', encoding="utf-8")
     expect_error([str(bad_quote)], "malformed sankey row at line 2")
+    # An open quote that never closes still fails at the row it opened on.
+    bad_quote.write_text('sankey-beta\nA,B,1\n"C\nD,E,2\n', encoding="utf-8")
+    expect_error([str(bad_quote)], "malformed sankey row at line 3")
+
+    # RFC 4180: a quoted field may hold a line break. The record keeps its
+    # first line number, and the digest folds the break.
+    multiline = tmp / "sankey-multiline.mmd"
+    multiline.write_text(
+        'sankey-beta\n"Design\n  research",Build,5\nBuild,Done,5\n"A,\n""B""",Done,abc\n',
+        encoding="utf-8",
+    )
+    expect_error([str(multiline)], "non-numeric sankey value at line 5")
+    multiline.write_text('sankey-beta\n"Design\n  research",Build,5\nBuild,Done,5\n', encoding="utf-8")
+    multi = json.loads(run_extract([str(multiline), "--json"]))["diagrams"][0]
+    if [node["id"] for node in multi["nodes"]] != ["Design\nresearch", "Build", "Done"]:
+        fail(f"a quoted line break did not stay inside one sankey node: {multi['nodes']!r}")
+    multi_lines = run_extract([str(multiline)]).splitlines()
+    if not any(line.startswith("| Design ⏎ research |") for line in multi_lines) or "research\",Build,5" in multi_lines:
+        fail(f"a quoted line break split the sankey digest: {multi_lines!r}")
+
+    # Repeated rows and node totals add exactly, beyond 28 digits.
+    exact = tmp / "sankey-exact.mmd"
+    exact.write_text("sankey-beta\nA,B,1e29\nA,B,1\nB,C,1e29\n", encoding="utf-8")
+    exact_diagram = json.loads(run_extract([str(exact), "--json"]))["diagrams"][0]
+    if exact_diagram["flows"][0]["value_text"] != "100000000000000000000000000001":
+        fail(f"a small repeated quantity was dropped from the sum: {exact_diagram['flows']!r}")
+    exact_nodes = {node["id"]: node for node in exact_diagram["nodes"]}
+    if not any(
+        note.startswith("pass-through B inflow 100000000000000000000000000001 outflow 100000000000000000000000000000;")
+        for note in exact_diagram["notes"]
+    ):
+        fail(f"a small imbalance disappeared from the balance check: {exact_diagram['notes']!r}")
+    if exact_nodes["B"]["inflow"] != 1e29:
+        fail(f"sankey inflow float changed: {exact_nodes['B']!r}")
 
     empty_node = tmp / "sankey-empty-node.mmd"
     empty_node.write_text("sankey-beta\n,B,1\n", encoding="utf-8")

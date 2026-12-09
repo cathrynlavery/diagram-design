@@ -27,7 +27,7 @@ import math
 import re
 import sys
 from dataclasses import asdict, dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, Inexact, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -1655,6 +1655,26 @@ def _sankey_label(value: str, quoted: bool) -> str:
 _SANKEY_FIXED_POINT_MIN_EXPONENT = -28
 
 
+# Every accepted quantity is a finite float above the normal minimum, so its
+# digits sit between 10**-308 and 10**309 plus the token's own digits. This
+# precision holds an exact sum of MAX_EDGES such tokens; Inexact still traps.
+_SANKEY_CONTEXT = Context(
+    prec=MAX_STATEMENT_CHARS + 2 * 330 + 10,
+    Emax=999_999,
+    Emin=-999_999,
+    traps=[InvalidOperation, Inexact],
+)
+
+
+def _sankey_add(left: Decimal, right: Decimal, line_number: int) -> Decimal:
+    """Add two quantities exactly, or exit 2 rather than drop digits."""
+    try:
+        with localcontext(_SANKEY_CONTEXT):
+            return left + right
+    except (Inexact, InvalidOperation):
+        _fail(f"sankey value cannot be summed exactly at line {line_number}")
+
+
 def _sankey_decimal_text(value: Decimal) -> str:
     """Print a summed quantity without binary noise or a trailing `.0`."""
     if value == value.to_integral():
@@ -1706,7 +1726,8 @@ def _sankey_json_float(value: Decimal, line_number: int) -> float:
 def _sankey_csv_fields(text: str, line_number: int) -> list[tuple[str, bool]]:
     """Split one RFC 4180 row. Quoted fields may contain commas; `""` is a quote.
 
-    One physical line is one row, so a quoted newline cannot hide extra rows.
+    ``text`` is one whole record: a quoted field may span physical lines,
+    and the caller joins them first.
     Whitespace around an unquoted field is not part of the token; whitespace
     inside quotes is. The bool is true when the field was quoted.
     """
@@ -1797,12 +1818,32 @@ def _parse_sankey(
 ) -> None:
     """Read `source,target,value` rows into nodes, flows, and stage ranks."""
     records: list[tuple[int, str, str, str, Decimal]] = []
+    # A quoted field may hold a line break (RFC 4180), so a record runs until
+    # its quotes balance. Mermaid trims each physical line, so the parts are
+    # trimmed too. The record keeps its first line number and the size cap.
+    pending: list[str] = []
+    start = 0
     for line_number, raw in lines[header_position + 1 :]:
-        text = raw.strip()
-        if not text:
-            continue
-        if len(text) > MAX_STATEMENT_CHARS:
-            _statement_too_long(line_number)
+        part = raw.strip()
+        if pending:
+            pending.append(part)
+            text = "\n".join(pending)
+            if len(text) > MAX_STATEMENT_CHARS:
+                _statement_too_long(start)
+            if text.count('"') % 2:
+                continue
+            pending = []
+            line_number = start
+        else:
+            text = part
+            if not text:
+                continue
+            if len(text) > MAX_STATEMENT_CHARS:
+                _statement_too_long(line_number)
+            if text.count('"') % 2:
+                pending = [text]
+                start = line_number
+                continue
         fields = _sankey_csv_fields(text, line_number)
         if len(fields) != 3:
             _fail(f"wrong field count at line {line_number}")
@@ -1817,6 +1858,8 @@ def _parse_sankey(
         if len(records) >= MAX_EDGES:
             _fail(f"sankey row limit exceeded (max {MAX_EDGES})")
         records.append((line_number, source, target, token, quantity))
+    if pending:
+        _fail(f"malformed sankey row at line {start}")
 
     first_seen: dict[str, int] = {}
     merged: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1840,7 +1883,7 @@ def _parse_sankey(
             continue
         found["rows"] += 1
         found["line"] = line_number
-        found["value"] = found["value"] + quantity
+        found["value"] = _sankey_add(found["value"], quantity, line_number)
         try:
             merged_float = float(found["value"])
         except (OverflowError, ValueError):
@@ -1875,8 +1918,8 @@ def _parse_sankey(
         # The row that pushes a node total past the float range, not a later
         # row that only mentions the same node.
         line_number = item["line"]
-        outflow[source] += value
-        inflow[target] += value
+        outflow[source] = _sankey_add(outflow[source], value, line_number)
+        inflow[target] = _sankey_add(inflow[target], value, line_number)
         line_of[source] = line_number
         line_of[target] = line_number
         _sankey_json_float(outflow[source], line_number)
@@ -1894,12 +1937,13 @@ def _parse_sankey(
     stage_count = (max(ranks.values()) + 1) if ranks else 0
     diagram.sankey_stages = stage_count
     diagram.sankey_repeats = repeats
-    source_total = sum(
-        (outflow[name] for name in first_seen if inflow[name] == 0), Decimal(0)
-    )
-    sink_total = sum(
-        (inflow[name] for name in first_seen if outflow[name] == 0), Decimal(0)
-    )
+    source_total = Decimal(0)
+    sink_total = Decimal(0)
+    for name in first_seen:
+        if inflow[name] == 0:
+            source_total = _sankey_add(source_total, outflow[name], line_of[name])
+        if outflow[name] == 0:
+            sink_total = _sankey_add(sink_total, inflow[name], line_of[name])
     diagram.sankey_source_total = _sankey_decimal_text(source_total)
     diagram.sankey_sink_total = _sankey_decimal_text(sink_total)
     if stage_count != SANKEY_COLUMNS:
@@ -2314,7 +2358,7 @@ def digest(
             output.append(f"- autonumber: {numbering}")
         if diagram.notes:
             output.append(
-                f"- notes: {'; '.join(_escape_markdown(note) for note in diagram.notes[:6])}"
+                f"- notes: {'; '.join(_escape_table(note) for note in diagram.notes[:6])}"
             )
         if info["hubs"]:
             output.append(
