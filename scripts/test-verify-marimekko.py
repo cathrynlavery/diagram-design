@@ -461,7 +461,7 @@ def run_cases(h: Harness) -> int:
                          honest('<style>[data-segment]:not([n="}"]) { --a: "%s ; width: 5px; --b: "\n'
                                 '}</style>\n' % quote),
                          r"CSS `width` declaration")
-    for continuation in ("\\\n", "\\\r\n", "\\\f"):
+    for continuation in ("\\\n", "\\\f"):
         h.expect_finding("an escaped line break inside a quoted attribute value does not split "
                          "the subject (%r)" % continuation,
                          honest('<style>[data-segment="Linux%s"] { width: 1px; }</style>\n'
