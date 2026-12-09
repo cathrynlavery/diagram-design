@@ -254,6 +254,28 @@ class ContractTests(unittest.TestCase):
                          'CSS must not hide')
             self.rejects(GOOD.replace('</style>', f'[data-x="a b"] {{width:1px}}{tail}</style>'), 'CSS geometry')
 
+    def test_quoted_size_text_is_not_a_size_declaration(self):
+        # A `width` quoted in a declaration whether or not the browser decodes `&amp;` is
+        # a value (Greptile r4831559102); a live `width` beside it still counts.
+        for tail in ('', ' /* &amp; */'):
+            self.clean(GOOD.replace(
+                '</style>', f'[data-x="}}.missing"] {{--notes:"x; width:1px"}}{tail}</style>'))
+            self.rejects(GOOD.replace(
+                '</style>', f'[data-x="}}.missing"] {{--notes:"x"; width:1px}}{tail}</style>'), 'CSS geometry')
+
+    def test_quoted_size_text_is_masked_only_when_every_reading_quotes_it(self):
+        # Inside <svg> the browser decodes references, keeps `&#1;` and reads markup as
+        # nodes, so each of these `width` declarations is live there.
+        root = '<svg data-diagram="architecture-delta" viewBox="0 0 760 180">'
+        for css in (
+            '[data-role] {--a:"&quot; ; width:1px; --b: &quot;"}',
+            '[data-role] {--a: url&#1;(a&quot; ) " ) ; width: 1px; --z: " ; }',
+            '[data-role] {--a: <!-- " --> ; width: 1px; --b: " } /* &amp; */',
+            '[data-role] { --q: 1; &bsol;"a;/**/width:1px; " }',
+        ):
+            with self.subTest(css=css):
+                self.rejects(GOOD.replace(root, f'{root}<style>{css}</style>', 1), 'CSS geometry')
+
     def test_quotes_the_browser_does_not_read_as_quotes_hide_no_rule(self):
         # Inside <svg> the browser decodes `&quot;` and reads markup as nodes, so these raw
         # quotes open no string around the rule between them.

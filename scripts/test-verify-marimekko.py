@@ -479,6 +479,30 @@ def run_cases(h: Harness) -> int:
                      honest('<style>[data-segment] { fill: red; /* \\ "} .card-dot { */ width: 1px; }'
                             ' .x /* " */ {}</style>\n'),
                      r"CSS `width` declaration")
+    # Text that is quoted in a declaration whether or not the browser decodes the
+    # character references is a value, never a declaration (Greptile r4831559102).
+    h.expect_clean("a quoted `width` in a custom property beside an inert character reference "
+                   "is not a geometry move",
+                   honest('<style>[data-segment]:not([n="}"]) { --notes: "text; width: 1px;"; }'
+                          ' /* &amp; */</style>\n'))
+    h.expect_finding("a live `width` after quoted notes beside an inert character reference is "
+                     "still reported",
+                     honest('<style>[data-segment]:not([n="}"]) { --notes: "text; width: 1px;";'
+                            ' width: 1px; } /* &amp; */</style>\n'),
+                     r"CSS `width` declaration")
+    h.expect_finding("a `width` that only the decoded stylesheet reads as quoted is still reported",
+                     honest('<style>[data-segment] { --a: &quot;; width: 1px; --b: &quot; }</style>\n'),
+                     r"CSS `width` declaration")
+    for css in ('[data-segment] { --a: url&#1;(a&quot; ) " ) ; width: 1px; --z: " ; }',
+                '[data-segment] { --a: /&#1;* &quot; */ " ; width: 1px; " ; }',
+                '[data-segment] { /&ast; *&#1;/ --n: " */; width: 1px; --m: " }',
+                '[data-segment] { --a: <!-- " --> ; width: 1px; --b: " } /* &amp; */',
+                '[data-segment] { --x: a\\ b; /**/width: 2px; } /* &amp; */',
+                '[data-segment] { --q: 1; &bsol;"a;/**/width:1px; " }'):
+        h.expect_finding("a live `width` is still reported when a reference the browser keeps, "
+                         "markup or a backslash can move the quotes (%s)" % css,
+                         honest('<style>%s</style>\n' % css),
+                         r"CSS `width` declaration")
 
     # ── A CSS comment is whitespace to the browser, so it is here too ─────
     h.expect_finding("a `/**/`-prefixed inline transform on a segment is refused",
