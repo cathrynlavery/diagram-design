@@ -1,6 +1,6 @@
 # ADR 0021 — Optional connection exploration controller
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-05
 
 ## Context
