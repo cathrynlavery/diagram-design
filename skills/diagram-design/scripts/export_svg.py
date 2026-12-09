@@ -30,8 +30,9 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable, Iterator
+from urllib.parse import urlparse
 
-GOOGLE_FONTS_HOST_RE = re.compile(r"fonts\.googleapis\.com", re.IGNORECASE)
+GOOGLE_FONTS_HOST = "fonts.googleapis.com"
 GOOGLE_FONTS_IMPORT = (
     "@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1"
     "&amp;family=Geist:wght@400;500;600"
@@ -1107,16 +1108,24 @@ def _decode_attr_value(raw: str) -> str:
         return raw
 
 
+def _is_google_fonts_url(href: str) -> bool:
+    try:
+        parsed = urlparse(href.strip())
+    except ValueError:
+        return False
+    return parsed.hostname is not None and parsed.hostname.casefold() == GOOGLE_FONTS_HOST
+
+
 def active_font_links(html: str) -> bool:
     """True when the document has a live Google Fonts stylesheet `<link>`.
 
-    Searching raw HTML or matching partial attribute names with regexes fails in
-    both directions: comments, CDATA, or prose mentioning the host would turn
-    webfonts on, while `data-href` / `data-rel` attributes on a `<link>` tag
-    could shadow the real `href` / `rel`. Reusing `HTML_TOKEN_RE` + `TAG_ATTR_RE`
-    skips comments/CDATA, reads exact attribute names, and decodes values safely.
+    Iterating `html_tokens()` skips comments, CDATA, and opaque text elements
+    (`<script>`, `<style>`, `<textarea>`, etc.); `TAG_ATTR_RE` reads exact
+    attribute names so `data-href`/`data-rel` cannot shadow `href`/`rel`; and
+    `urlparse()` checks the URL hostname rather than substring-matching a local
+    filename like `./fonts.googleapis.com.css`.
     """
-    for token in HTML_TOKEN_RE.finditer(html):
+    for token, _, _, _ in html_tokens(html):
         raw = token.group(0)
         if raw.upper().startswith("<!--") or raw.upper().startswith("<![CDATA["):
             continue
@@ -1134,7 +1143,7 @@ def active_font_links(html: str) -> bool:
         rel_tokens = {tok.casefold() for tok in _decode_attr_value(attr_map["rel"]).split()}
         if "stylesheet" not in rel_tokens:
             continue
-        if GOOGLE_FONTS_HOST_RE.search(_decode_attr_value(attr_map["href"])):
+        if _is_google_fonts_url(_decode_attr_value(attr_map["href"])):
             return True
     return False
 
