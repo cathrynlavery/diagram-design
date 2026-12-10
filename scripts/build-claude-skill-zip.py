@@ -47,6 +47,10 @@ import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
+sys.dont_write_bytecode = True
+
+from git_index import index_entries  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_PREFIX = "skills/diagram-design/"
 OUTPUT_NAME = "diagram-design-claude-skill.zip"
@@ -94,37 +98,6 @@ def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
             f"{result.stderr.decode('utf-8', 'replace').strip()}"
         )
     return result.stdout
-
-
-def index_entries(root: Path, pathspecs: list[str], errors: list[str]) -> dict[str, str]:
-    """Map each staged path under *pathspecs* to its blob id in the index."""
-    raw = git(root, "ls-files", "-s", "-z", "--", *pathspecs)
-    entries: dict[str, str] = {}
-    unmerged: set[str] = set()
-    for record in raw.split(b"\0"):
-        if not record:
-            continue
-        meta, path_bytes = record.split(b"\t", 1)
-        mode, blob, stage = meta.split()
-        path = path_bytes.decode("utf-8")
-        if stage != b"0":
-            unmerged.add(path)
-            continue
-        if mode == b"160000":  # submodule, not a file
-            continue
-        if mode == b"120000":  # a symlink's blob is its target path, not content
-            errors.append(f"{path} is a symlink; commit the file itself")
-            continue
-        entries[path] = blob.decode("ascii")
-    for path in sorted(unmerged):
-        errors.append(f"{path} has an unresolved merge conflict in the index")
-    pending = git(root, "diff", "--name-only", "-z", "--diff-filter=A", "--", *pathspecs)
-    for path_bytes in pending.split(b"\0"):
-        if path_bytes:
-            path = path_bytes.decode("utf-8")
-            entries.pop(path, None)
-            errors.append(f"{path} is intent-to-add with no staged content; stage it or remove it")
-    return entries
 
 
 def read_blobs(root: Path, blobs: list[str]) -> list[bytes]:
@@ -360,7 +333,7 @@ def main() -> int:
 
     errors: list[str] = []
     skill_md = SKILL_PREFIX + "SKILL.md"
-    tracked = index_entries(root, [SKILL_PREFIX], errors)
+    tracked = index_entries(git, root, [SKILL_PREFIX], errors)
     if skill_md not in tracked:
         return fail(errors + [f"{skill_md} is not staged under {root}"])
 
