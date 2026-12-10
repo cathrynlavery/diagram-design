@@ -12,6 +12,7 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 - A builder that packages a Claude Desktop skill ZIP under the upload file limit (#525).
 - `report_issue.py`, a packaged script that drafts a bug report or feature request about the skill with private details scrubbed, and files it with `gh` after the user agrees.
 - Mermaid import redraws `quadrantChart` blocks as Quadrant diagrams.
+- Mermaid import redraws `sankey-beta` blocks as Sankey diagrams.
 - A WCAG contrast gate in CI.
 - Shipped `blueprint`, `mono-print`, and `graphite` skin presets that load like profiles (#497).
 - An MCP server, `skills/diagram-design/scripts/mcp_server.py`, with `check`, `render` and `export` actions on a diagram file. It needs only Python; the README has setup steps for Claude Desktop, Cursor and Claude Code.

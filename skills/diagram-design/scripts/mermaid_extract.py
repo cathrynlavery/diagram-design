@@ -7,8 +7,9 @@ Every label and directive value is untrusted data. Click targets and styling are
 counted and discarded; retained labels are emitted only as inert text.
 
 Supported grammars are flowchart/graph, sequenceDiagram, stateDiagram-v2 (or
-its older stateDiagram header), erDiagram, and quadrantChart. Inputs may be
-.mmd, .mermaid, or Markdown files containing fenced ``mermaid`` blocks.
+its older stateDiagram header), erDiagram, quadrantChart, and sankey-beta
+(the ``sankey`` header is the same grammar). Inputs may be .mmd, .mermaid, or
+Markdown files containing fenced ``mermaid`` blocks.
 
 Usage:
     python3 mermaid_extract.py <file> [--diagram N|all] [--json]
@@ -22,9 +23,11 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import re
 import sys
 from dataclasses import asdict, dataclass, field
+from decimal import Context, Decimal, Inexact, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -37,6 +40,11 @@ MAX_EDGES = 5000
 # the lower recommended count below; extras are kept and noted, not truncated.
 MAX_POINTS = 2000
 RECOMMENDED_QUADRANT_POINTS = 12
+# Sankey type budget (references/type-sankey.md). Extract keeps a larger chart
+# and the digest marks it OVER; the type splits rather than the extractor.
+RECOMMENDED_SANKEY_NODES = 8
+RECOMMENDED_SANKEY_FLOWS = 12
+SANKEY_COLUMNS = 3
 # One logical flowchart statement, whether it spans lines or shares a line
 # with others. Real statements are a few hundred characters at most; the cap
 # keeps per-statement parsing work bounded.
@@ -46,7 +54,8 @@ MAX_STATEMENT_CHARS = 4096
 # error the same on Pythons with and without an int-from-string digit limit.
 MAX_AUTONUMBER_DIGITS = 15
 SUPPORTED_KINDS = (
-    "flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, quadrantChart"
+    "flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, quadrantChart, "
+    "sankey-beta"
 )
 UNSUPPORTED_KINDS = {
     "pie",
@@ -54,8 +63,6 @@ UNSUPPORTED_KINDS = {
     "gitgraph",
     "timeline",
     "c4context",
-    "sankey",
-    "sankey-beta",
     "gantt",
     "journey",
     "classdiagram",
@@ -212,6 +219,13 @@ class Diagram:
         default_factory=lambda: {"1": "", "2": "", "3": "", "4": ""}
     )
     points: list[dict[str, Any]] = field(default_factory=list)
+    # Sankey IR. Empty on the other grammars; JSON omits flows then.
+    flows: list[dict[str, Any]] = field(default_factory=list)
+    sankey_metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
+    sankey_stages: int = 0
+    sankey_repeats: int = 0
+    sankey_source_total: str = "0"
+    sankey_sink_total: str = "0"
     discarded: dict[str, int] = field(
         default_factory=lambda: {"style_directives": 0, "click_handlers": 0, "config_directives": 0}
     )
@@ -480,6 +494,9 @@ def _kind_and_direction(
             return "erDiagram", "TD", position
         if re.match(r"^quadrantChart\b", text, re.I):
             return "quadrant", "TD", position
+        # Mermaid 11+ accepts `sankey` as well as the original `sankey-beta`.
+        if re.match(r"^sankey(?:-beta)?(?![\w-])", text, re.I):
+            return "sankey", "LR", position
         token = text.split(maxsplit=1)[0]
         if token.casefold() in UNSUPPORTED_KINDS:
             _fail(
@@ -1610,6 +1627,391 @@ def _parse_quadrant(
         diagram.notes.append(f"{styling} discarded styling")
 
 
+# A sankey value keeps its source token. Float() would also accept `inf`,
+# `nan`, and `1_000`, which are not numeric tokens in the diagram text.
+_SANKEY_NUMBER = re.compile(
+    r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+)
+
+
+def _sankey_label(value: str, quoted: bool) -> str:
+    """Normalize a CSV field to inert node text. Tags stay literal.
+
+    A quoted leading or trailing space is part of the node. Stripping it
+    collapses distinct nodes, and an acyclic chain of those nodes exits 2
+    as a cycle. Surrounding whitespace on an unquoted field is not part of
+    the token.
+    """
+    if not quoted:
+        value = value.strip()
+    text = html.unescape(_mermaid_entity_references(value))
+    if not quoted:
+        text = text.strip()
+    return text
+
+
+# Fixed-point text for a smaller quantity would print one zero per exponent
+# digit, so a six-character token could become a several-hundred-digit label.
+_SANKEY_FIXED_POINT_MIN_EXPONENT = -28
+
+
+# Every accepted quantity is a finite float above the normal minimum, so its
+# digits sit between 10**-308 and 10**309 plus the token's own digits. This
+# precision holds an exact sum of MAX_EDGES such tokens; Inexact still traps.
+_SANKEY_CONTEXT = Context(
+    prec=MAX_STATEMENT_CHARS + 2 * 330 + 10,
+    Emax=999_999,
+    Emin=-999_999,
+    traps=[InvalidOperation, Inexact],
+)
+
+
+def _sankey_add(left: Decimal, right: Decimal, line_number: int) -> Decimal:
+    """Add two quantities exactly, or exit 2 rather than drop digits."""
+    try:
+        with localcontext(_SANKEY_CONTEXT):
+            return left + right
+    except (Inexact, InvalidOperation):
+        _fail(f"sankey value cannot be summed exactly at line {line_number}")
+
+
+def _sankey_decimal_text(value: Decimal) -> str:
+    """Print a summed quantity without binary noise or a trailing `.0`."""
+    if value == value.to_integral():
+        return str(value.to_integral())
+    if value.adjusted() < _SANKEY_FIXED_POINT_MIN_EXPONENT:
+        return str(value.normalize())
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _sankey_quantity(token: str, line_number: int) -> tuple[float, Decimal]:
+    """Return the float IR value and the exact decimal, or exit 2."""
+    if _SANKEY_NUMBER.fullmatch(token) is None:
+        _fail(f"non-numeric sankey value at line {line_number}")
+    try:
+        quantity = Decimal(token)
+    except InvalidOperation:
+        _fail(f"non-numeric sankey value at line {line_number}")
+    try:
+        number = float(quantity)
+    except (OverflowError, ValueError):
+        _fail(f"non-finite sankey value at line {line_number}")
+    if not quantity.is_finite() or not math.isfinite(number):
+        _fail(f"non-finite sankey value at line {line_number}")
+    # A positive token below the normal float range (1e-400, 1e-310) would
+    # reach the IR as 0.0 or a denormal and pass as a real flow.
+    if quantity <= 0 or number < sys.float_info.min:
+        _fail(f"zero or negative sankey value at line {line_number}")
+    return number, quantity
+
+
+def _sankey_json_float(value: Decimal, line_number: int) -> float:
+    """Cast a summed quantity for the JSON IR, or exit 2 if it overflows.
+
+    Each row is already a finite float. Two of those near ``1e308`` still
+    sum past the float range and would be emitted as Infinity.
+    """
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        _fail(f"non-finite sankey value at line {line_number}")
+    if not value.is_finite() or not math.isfinite(number):
+        _fail(f"non-finite sankey value at line {line_number}")
+    return number
+
+
+def _sankey_csv_fields(text: str, line_number: int) -> list[tuple[str, bool]]:
+    """Split one RFC 4180 row. Quoted fields may contain commas; `""` is a quote.
+
+    ``text`` is one whole record: a quoted field may span physical lines,
+    and the caller joins them first.
+    Whitespace around an unquoted field is not part of the token; whitespace
+    inside quotes is. The bool is true when the field was quoted.
+    """
+    fields: list[tuple[str, bool]] = []
+    current: list[str] = []
+    state = "start"
+    quoted_field = False
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if state == "quoted":
+            if char == '"':
+                if index + 1 < length and text[index + 1] == '"':
+                    current.append('"')
+                    index += 2
+                    continue
+                state = "after"
+                index += 1
+                continue
+            current.append(char)
+            index += 1
+            continue
+        if state == "after":
+            if char == ",":
+                fields.append(("".join(current), quoted_field))
+                current = []
+                quoted_field = False
+                state = "start"
+                index += 1
+                continue
+            if char.isspace():
+                index += 1
+                continue
+            _fail(f"malformed sankey row at line {line_number}")
+        if char == '"':
+            if state == "unquoted":
+                _fail(f"malformed sankey row at line {line_number}")
+            state = "quoted"
+            quoted_field = True
+            index += 1
+            continue
+        if char == ",":
+            fields.append(("".join(current), quoted_field))
+            current = []
+            quoted_field = False
+            state = "start"
+            index += 1
+            continue
+        if state == "start" and char.isspace():
+            index += 1
+            continue
+        current.append(char)
+        state = "unquoted"
+        index += 1
+    if state == "quoted":
+        _fail(f"malformed sankey row at line {line_number}")
+    fields.append(("".join(current), quoted_field))
+    return fields
+
+
+def _sankey_stages(nodes: list[Node], edges: list[Edge]) -> dict[str, int]:
+    """Longest-path layer from sources. The caller has already rejected cycles."""
+    outgoing: dict[str, list[str]] = {node.id: [] for node in nodes}
+    indegree = {node.id: 0 for node in nodes}
+    for edge in edges:
+        outgoing[edge.source].append(edge.target)
+        indegree[edge.target] = indegree.get(edge.target, 0) + 1
+    rank = {node.id: 0 for node in nodes}
+    queue = [node.id for node in nodes if indegree.get(node.id, 0) == 0]
+    head = 0
+    while head < len(queue):
+        node_id = queue[head]
+        head += 1
+        for target in outgoing.get(node_id, []):
+            if rank[node_id] + 1 > rank.get(target, 0):
+                rank[target] = rank[node_id] + 1
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                queue.append(target)
+    if len(queue) != len(nodes):
+        _fail("sankey cycle")
+    return rank
+
+
+def _parse_sankey(
+    diagram: Diagram, lines: list[tuple[int, str]], header_position: int
+) -> None:
+    """Read `source,target,value` rows into nodes, flows, and stage ranks."""
+    records: list[tuple[int, str, str, str, Decimal]] = []
+    # A quoted field may hold a line break (RFC 4180), so a record runs until
+    # its quotes balance. Mermaid trims each physical line, so the parts are
+    # trimmed too. The record keeps its first line number and the size cap.
+    pending: list[str] = []
+    start = 0
+    for line_number, raw in lines[header_position + 1 :]:
+        part = raw.strip()
+        if pending:
+            pending.append(part)
+            text = "\n".join(pending)
+            if len(text) > MAX_STATEMENT_CHARS:
+                _statement_too_long(start)
+            if text.count('"') % 2:
+                continue
+            pending = []
+            line_number = start
+        else:
+            text = part
+            if not text:
+                continue
+            if len(text) > MAX_STATEMENT_CHARS:
+                _statement_too_long(line_number)
+            if text.count('"') % 2:
+                pending = [text]
+                start = line_number
+                continue
+        fields = _sankey_csv_fields(text, line_number)
+        if len(fields) != 3:
+            _fail(f"wrong field count at line {line_number}")
+        source = _sankey_label(fields[0][0], fields[0][1])
+        target = _sankey_label(fields[1][0], fields[1][1])
+        token = fields[2][0].strip()
+        if not source or not target:
+            _fail(f"empty sankey node at line {line_number}")
+        if source == target:
+            _fail(f"sankey self-loop at line {line_number}")
+        _, quantity = _sankey_quantity(token, line_number)
+        if len(records) >= MAX_EDGES:
+            _fail(f"sankey row limit exceeded (max {MAX_EDGES})")
+        records.append((line_number, source, target, token, quantity))
+    if pending:
+        _fail(f"malformed sankey row at line {start}")
+
+    first_seen: dict[str, int] = {}
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    flow_order: list[tuple[str, str]] = []
+    repeats = 0
+    for line_number, source, target, token, quantity in records:
+        if source not in first_seen:
+            first_seen[source] = len(first_seen)
+        if target not in first_seen:
+            first_seen[target] = len(first_seen)
+        key = (source, target)
+        found = merged.get(key)
+        if found is None:
+            merged[key] = {
+                "text": token,
+                "value": quantity,
+                "rows": 1,
+                "line": line_number,
+            }
+            flow_order.append(key)
+            continue
+        found["rows"] += 1
+        found["line"] = line_number
+        found["value"] = _sankey_add(found["value"], quantity, line_number)
+        try:
+            merged_float = float(found["value"])
+        except (OverflowError, ValueError):
+            _fail(f"non-finite sankey value at line {line_number}")
+        if not found["value"].is_finite() or not math.isfinite(merged_float):
+            _fail(f"non-finite sankey value at line {line_number}")
+        found["text"] = _sankey_decimal_text(found["value"])
+        repeats += 1
+
+    for name in first_seen:
+        diagram.add_node(name, name)
+    for source, target in flow_order:
+        item = merged[(source, target)]
+        diagram.flows.append(
+            {
+                "source": source,
+                "target": target,
+                "value": float(item["value"]),
+                "value_text": item["text"],
+            }
+        )
+        diagram.add_edge(source, target, label=item["text"])
+    if diagram.edges and _has_cycle(diagram.nodes, diagram.edges):
+        _fail("sankey cycle")
+    ranks = _sankey_stages(diagram.nodes, diagram.edges) if diagram.nodes else {}
+    inflow = {name: Decimal(0) for name in first_seen}
+    outflow = {name: Decimal(0) for name in first_seen}
+    line_of: dict[str, int] = {}
+    for source, target in flow_order:
+        item = merged[(source, target)]
+        value = item["value"]
+        # The row that pushes a node total past the float range, not a later
+        # row that only mentions the same node.
+        line_number = item["line"]
+        outflow[source] = _sankey_add(outflow[source], value, line_number)
+        inflow[target] = _sankey_add(inflow[target], value, line_number)
+        line_of[source] = line_number
+        line_of[target] = line_number
+        _sankey_json_float(outflow[source], line_number)
+        _sankey_json_float(inflow[target], line_number)
+
+    def throughput(name: str) -> Decimal:
+        incoming = inflow[name]
+        outgoing_value = outflow[name]
+        if incoming == 0:
+            return outgoing_value
+        if outgoing_value == 0:
+            return incoming
+        return max(incoming, outgoing_value)
+
+    stage_count = (max(ranks.values()) + 1) if ranks else 0
+    diagram.sankey_stages = stage_count
+    diagram.sankey_repeats = repeats
+    source_total = Decimal(0)
+    sink_total = Decimal(0)
+    for name in first_seen:
+        if inflow[name] == 0:
+            source_total = _sankey_add(source_total, outflow[name], line_of[name])
+        if outflow[name] == 0:
+            sink_total = _sankey_add(sink_total, inflow[name], line_of[name])
+    diagram.sankey_source_total = _sankey_decimal_text(source_total)
+    diagram.sankey_sink_total = _sankey_decimal_text(sink_total)
+    if stage_count != SANKEY_COLUMNS:
+        diagram.notes.append(
+            f"stages: {stage_count}; the Sankey type is 3 columns, "
+            "split into two linked diagrams"
+        )
+    for name in sorted(first_seen, key=first_seen.get):
+        if inflow[name] > 0 and outflow[name] > 0 and inflow[name] != outflow[name]:
+            diagram.notes.append(
+                f"pass-through {name} inflow {_sankey_decimal_text(inflow[name])} "
+                f"outflow {_sankey_decimal_text(outflow[name])}; "
+                "print both, do not rebalance"
+            )
+    if repeats:
+        noun = "row" if repeats == 1 else "rows"
+        diagram.notes.append(f"{repeats} repeated source,target {noun} summed")
+    for name in first_seen:
+        line_number = line_of[name]
+        diagram.sankey_metrics[name] = {
+            "inflow": _sankey_json_float(inflow[name], line_number),
+            "outflow": _sankey_json_float(outflow[name], line_number),
+            "throughput": _sankey_json_float(throughput(name), line_number),
+            "stage": ranks.get(name, 0),
+            "inflow_text": _sankey_decimal_text(inflow[name]),
+            "outflow_text": _sankey_decimal_text(outflow[name]),
+            "throughput_text": _sankey_decimal_text(throughput(name)),
+        }
+    diagram.nodes.sort(key=lambda node: (ranks.get(node.id, 0), first_seen[node.id]))
+
+
+def _sankey_header_tail(text: str) -> tuple[str, int]:
+    """Return the CSV row on a sankey header, and how many directives it held.
+
+    `_prepared_lines` blanks a `%%` comment only when the line starts with it.
+    A comment or `%%{...}%%` directive sharing the header line has to be
+    removed before that tail is reinserted, or the comment is parsed as a
+    CSV row. Quoted `%%` stays label text.
+    """
+    kept: list[str] = []
+    directives = 0
+    quoted = False
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] == '"':
+            if quoted and index + 1 < length and text[index + 1] == '"':
+                kept.append('""')
+                index += 2
+                continue
+            quoted = not quoted
+            kept.append('"')
+            index += 1
+            continue
+        if not quoted and text.startswith("%%{", index):
+            end = text.find("}%%", index + 3)
+            if end == -1:
+                break
+            directives += 1
+            index = end + 3
+            continue
+        if not quoted and text.startswith("%%", index):
+            break
+        kept.append(text[index])
+        index += 1
+    return "".join(kept).strip(), directives
+
+
 def parse_block(block: SourceBlock) -> Diagram:
     lines, config_directives = _prepared_lines(block)
     kind, direction, header_position = _kind_and_direction(lines)
@@ -1631,6 +2033,14 @@ def parse_block(block: SourceBlock) -> Diagram:
         if tail:
             lines[header_position] = (line_number, header[: rest.end()] if rest else header)
             lines.insert(header_position + 1, (line_number, tail))
+    if kind == "sankey":
+        line_number, header = lines[header_position]
+        rest = re.match(r"^\s*sankey(?:-beta)?(?![\w-])", header, re.I)
+        tail, directives = _sankey_header_tail(header[rest.end() :] if rest else "")
+        config_directives += directives
+        if tail:
+            lines[header_position] = (line_number, header[: rest.end()] if rest else header)
+            lines.insert(header_position + 1, (line_number, tail))
     diagram = Diagram(block.index, kind, block.source_line, direction=direction)
     diagram.discarded["config_directives"] = config_directives
     if kind == "flowchart":
@@ -1641,6 +2051,8 @@ def parse_block(block: SourceBlock) -> Diagram:
         _parse_state(diagram, lines, header_position)
     elif kind == "quadrant":
         _parse_quadrant(diagram, lines, header_position)
+    elif kind == "sankey":
+        _parse_sankey(diagram, lines, header_position)
     else:
         _parse_er(diagram, lines, header_position)
     _finalize_degrees(diagram)
@@ -1717,6 +2129,29 @@ def analyze(diagram: Diagram) -> dict[str, Any]:
             "collapsible_groups": [],
             "over_node_budget": count > RECOMMENDED_QUADRANT_POINTS,
             "over_edge_budget": False,
+        }
+    if diagram.kind == "sankey":
+        count = len(diagram.nodes)
+        flows = len(diagram.flows)
+        return {
+            "nodes_total": count,
+            "nodes_drawable": count,
+            "containers": 0,
+            "leaves": count,
+            "edges_total": flows,
+            "edges_labeled": flows,
+            "edges_dangling": 0,
+            "max_depth": 0,
+            "shapes": {"sankey": count} if count else {},
+            "has_cycle": False,
+            "hubs": [],
+            "entry_points": [],
+            "terminals": [],
+            "orphans": [],
+            "type_candidates": ["sankey"],
+            "collapsible_groups": [],
+            "over_node_budget": count > RECOMMENDED_SANKEY_NODES,
+            "over_edge_budget": flows > RECOMMENDED_SANKEY_FLOWS,
         }
     containers = [node for node in diagram.nodes if node.container or node.children]
     leaves = [node for node in diagram.nodes if not (node.container or node.children)]
@@ -1826,6 +2261,33 @@ def _axis_digest(axis: dict[str, str]) -> str:
     return f"{low} → {high}"
 
 
+def _sankey_digest_header(diagram: Diagram, info: dict[str, Any]) -> list[str]:
+    """Stages, conserved totals, and the flags the drawing step must not 'fix'."""
+    flags = [
+        note
+        for note in diagram.notes
+        if note.startswith("stages:") or note.startswith("pass-through ")
+    ]
+    flag_text = (
+        "; ".join(_escape_markdown(flag) for flag in flags) if flags else "none"
+    )
+    return [
+        "- source layout: none (Mermaid is layout-free); kind: sankey",
+        f"- stages: {diagram.sankey_stages}",
+        f"- nodes: {info['nodes_total']}",
+        f"- flows: {info['edges_total']}",
+        f"- repeated rows summed: {diagram.sankey_repeats}",
+        f"- source total: {diagram.sankey_source_total}",
+        f"- sink total: {diagram.sankey_sink_total}",
+        f"- flags: {flag_text}",
+        f"- type candidates: {', '.join(info['type_candidates'])}",
+        f"- budget: nodes {'OVER' if info['over_node_budget'] else 'ok'} "
+        f"(max {RECOMMENDED_SANKEY_NODES}), "
+        f"flows {'OVER' if info['over_edge_budget'] else 'ok'} "
+        f"(max {RECOMMENDED_SANKEY_FLOWS})",
+    ]
+
+
 def _quadrant_digest_header(diagram: Diagram, info: dict[str, Any]) -> list[str]:
     cells = "; ".join(
         f"{index}={_escape_markdown(diagram.quadrants.get(index) or '') or '—'}"
@@ -1861,6 +2323,8 @@ def digest(
         output.extend(["", f"## Diagram {diagram.index} — {diagram.kind}", ""])
         if diagram.kind == "quadrant":
             output.extend(_quadrant_digest_header(diagram, info))
+        elif diagram.kind == "sankey":
+            output.extend(_sankey_digest_header(diagram, info))
         else:
             output.extend(
                 [
@@ -1894,7 +2358,7 @@ def digest(
             output.append(f"- autonumber: {numbering}")
         if diagram.notes:
             output.append(
-                f"- notes: {'; '.join(_escape_markdown(note) for note in diagram.notes[:6])}"
+                f"- notes: {'; '.join(_escape_table(note) for note in diagram.notes[:6])}"
             )
         if info["hubs"]:
             output.append(
@@ -1941,6 +2405,47 @@ def digest(
             if len(diagram.points) > max_rows:
                 output.append(
                     f"| … | +{len(diagram.points) - max_rows} more (use --json) | |"
+                )
+            continue
+
+        if diagram.kind == "sankey":
+            output.extend(
+                [
+                    "",
+                    "### Nodes",
+                    "",
+                    "| label | stage | inflow | outflow | throughput |",
+                    "|---|---|---|---|---|",
+                ]
+            )
+            for node in diagram.nodes[:max_rows]:
+                item = diagram.sankey_metrics[node.id]
+                output.append(
+                    f"| {_escape_table(node.label)} | {item['stage']} | "
+                    f"{item['inflow_text']} | {item['outflow_text']} | "
+                    f"{item['throughput_text']} |"
+                )
+            if len(diagram.nodes) > max_rows:
+                output.append(
+                    f"| … | +{len(diagram.nodes) - max_rows} more (use --json) | | | |"
+                )
+            output.extend(
+                [
+                    "",
+                    "### Flows",
+                    "",
+                    "| source | target | value_text | value |",
+                    "|---|---|---|---|",
+                ]
+            )
+            for flow in diagram.flows[:max_rows]:
+                output.append(
+                    f"| {_escape_table(flow['source'])} | {_escape_table(flow['target'])} | "
+                    f"{_escape_table(flow['value_text'])} | {flow['value']} |"
+                )
+            if len(diagram.flows) > max_rows:
+                output.append(
+                    f"| … | +{len(diagram.flows) - max_rows} more (use --json) | | |"
                 )
             continue
 
@@ -2013,6 +2518,14 @@ def _diagram_json(diagram: Diagram) -> dict[str, Any]:
         payload["y_axis"] = dict(diagram.y_axis)
         payload["quadrants"] = dict(diagram.quadrants)
         payload["points"] = [dict(point) for point in diagram.points]
+    if diagram.kind == "sankey":
+        for node in payload["nodes"]:
+            metrics = diagram.sankey_metrics.get(node["id"], {})
+            node["inflow"] = metrics.get("inflow", 0.0)
+            node["outflow"] = metrics.get("outflow", 0.0)
+            node["throughput"] = metrics.get("throughput", 0.0)
+            node["stage"] = metrics.get("stage", 0)
+        payload["flows"] = [dict(item) for item in diagram.flows]
     return payload
 
 
