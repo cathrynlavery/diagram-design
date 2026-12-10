@@ -1720,6 +1720,24 @@ def _class_generics(text: str) -> str:
     return "".join(output)
 
 
+# Mermaid's ClassMember splits an operation into visibility, name, parameters,
+# and return type, and rewrites generics in each part on its own. Running the
+# whole member through one pass would pair `List~int~`'s first tilde with
+# `List~string~`'s last one.
+_CLASS_METHOD = re.compile(r"^([#+~-])?(.+)\((.*)\)(.*)$", re.S)
+
+
+def _class_member_generics(text: str) -> str:
+    method = _CLASS_METHOD.match(text)
+    if not method:
+        return _class_generics(text)
+    visibility, name, parameters, tail = method.groups()
+    return (
+        f"{visibility or ''}{_class_generics(name)}"
+        f"({_class_generics(parameters)}){_class_generics(tail)}"
+    )
+
+
 def _class_generic_set(text: str) -> str:
     tilde_count = text.count("~")
     if tilde_count <= 1:
@@ -2261,7 +2279,7 @@ def _add_class_member(node: Node, text: str) -> None:
     if annotation:
         _apply_class_stereotype(node, annotation.group(1))
         return
-    label = _class_generics(_class_plain(raw))
+    label = _class_member_generics(_class_plain(raw))
     if label:
         node.fields.append(label)
 

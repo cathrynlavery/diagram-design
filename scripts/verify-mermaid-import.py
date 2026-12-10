@@ -2234,6 +2234,34 @@ def check_class_diagram(tmp: Path) -> None:
     ]:
         fail(f"generic member merge drifted: {generic_nodes['Duck']!r}")
 
+    members = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "generic-members.mmd",
+                        "classDiagram\nclass Mapper {\n"
+                        "  +convert(List~int~) List~string~\n"
+                        "  +merge(Map~K,V~ a, List~List~int~~ b) Set~K~$\n"
+                        "  ~find(Id~T~ key) Optional~T~\n"
+                        "  +List~Array~int~~ rows\n"
+                        "}\n",
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    mapper = {node["id"]: node for node in members["nodes"]}["Mapper"]
+    if mapper["fields"] != [
+        "+convert(List<int>) List<string>",
+        "+merge(Map<K,V> a, List<List<int>> b) Set<K>$",
+        "~find(Id<T> key) Optional<T>",
+        "+List<Array<int>> rows",
+    ]:
+        fail(f"separate generic types in one member were paired together: {mapper['fields']!r}")
+
     plain = json.loads(
         run_extract(
             [str(_write_mmd(tmp, "plain.mmd", "classDiagram\nclass A\n")), "--json"]
