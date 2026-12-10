@@ -326,6 +326,27 @@ class _Styles(TokenizerComments, HTMLParser):
             self.handle_endtag("style")
 
 
+def scan_css_string(css: str, start: int) -> int:
+    """Scan a CSS string starting at quote index *start*; unescaped newline ends a bad-string."""
+    quote = css[start]
+    i = start + 1
+    n = len(css)
+    while i < n:
+        ch = css[i]
+        if ch == "\\":
+            if i + 2 < n and css[i + 1 : i + 3] == "\r\n":
+                i += 3
+            else:
+                i = min(n, i + 2)
+        elif ch == quote:
+            return i + 1
+        elif ch in "\n\r\f":
+            return i
+        else:
+            i += 1
+    return n
+
+
 def scan_unquoted_url(css: str, open_paren: int) -> int | None:
     """If *open_paren* starts an unquoted url(...), return the index past its end; else None."""
     n = len(css)
