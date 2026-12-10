@@ -29,7 +29,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from css_property_scan import escaped_property_findings
+from css_property_scan import escaped_property_findings, scan_unquoted_url
 from html_comments import COMMENT_RE, TokenizerComments
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -95,27 +95,6 @@ def _decode_svg_style(text: str) -> str:
     return "".join(parts)
 
 
-def _scan_unquoted_url(css: str, open_paren: int) -> int | None:
-    """If *open_paren* starts an unquoted url(...), return the index past its end; else None."""
-    n = len(css)
-    j = open_paren + 1
-    while j < n and css[j] in " \t\n\r\f":
-        j += 1
-    if j < n and css[j] in "\"'":
-        return None
-    while j < n:
-        ch = css[j]
-        if ch == "\\":
-            j = min(n, j + 2)
-        elif ch == ")":
-            return j + 1
-        elif ch in "\n\r\f":
-            return j
-        else:
-            j += 1
-    return n
-
-
 def style_declares_transform(style: str) -> bool:
     nesting = []
     property_text = []
@@ -146,7 +125,7 @@ def style_declares_transform(style: str) -> bool:
             and _URL_PREFIX_RE.match(style, index)
             and (index == 0 or not _IDENT_CHAR_RE.match(style[index - 1]))
         ):
-            url_end = _scan_unquoted_url(style, index + 3)
+            url_end = scan_unquoted_url(style, index + 3)
             if url_end is not None:
                 index = url_end
                 continue
@@ -201,7 +180,7 @@ def _css_declaration_blocks(css: str) -> list[str]:
             and _URL_PREFIX_RE.match(css, i)
             and (i == 0 or not _IDENT_CHAR_RE.match(css[i - 1]))
         ):
-            url_end = _scan_unquoted_url(css, i + 3)
+            url_end = scan_unquoted_url(css, i + 3)
             if url_end is not None:
                 if stack:
                     stack[-1][0].append(css[i:url_end])
