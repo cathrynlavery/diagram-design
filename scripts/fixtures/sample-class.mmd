@@ -1,0 +1,51 @@
+%% Billing model. Styling and click targets are discarded on import.
+classDiagram
+direction LR
+class Document {
+    <<interface>>
+    +id string
+    +save() bool
+}
+class Invoice~T~ {
+    +total() Money
+    +add(line) bool
+    +draft()$
+}
+class Line {
+    +amount int
+    +label string
+}
+class Account {
+    +owner string
+    +charge()*
+}
+class Ledger["General ledger"]
+<<service>> Ledger
+<<enumeration>> Status
+namespace billing {
+    class Entry {
+        +post() bool
+        +tags List~string~
+    }
+}
+namespace audit {
+    class Entry {
+        +token string
+    }
+}
+Document <|-- Invoice
+Invoice *-- Line : lines
+Account o-- Invoice : holds
+Ledger "1" --> "*" Account : books
+Invoice ..> Ledger : posts
+Account ..|> Document
+Invoice -- Status : marked
+billing.Entry .. audit.Entry : mirrors
+note for Invoice "open invoice"
+style Invoice fill:#fa1e1e
+classDef muted fill:#eeeeee
+cssClass "Status" muted
+Status:::muted
+click Ledger href "https://example.invalid/ledger-click" "open"
+callback Ledger "onOpen"
+link Ledger "https://example.invalid/ledger-link"
