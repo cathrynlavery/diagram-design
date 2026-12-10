@@ -631,7 +631,10 @@ jobs:
       - name: Verify exploded examples match their builder
         if: always()
         id: exploded_build
-        run: python scripts/build-exploded-examples.py --check
+        shell: bash
+        run: |
+          python scripts/build-exploded-examples.py --check
+          python scripts/test-build-exploded-examples.py
 
       - name: Verify exploded axonometric geometry
         if: always()
