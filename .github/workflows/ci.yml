@@ -641,6 +641,7 @@ jobs:
       - name: Verify axonometric plan examples match their builder
         if: always()
         id: axo_plan_build
+        shell: bash
         run: |
           python scripts/build-axonometric-plan-examples.py --check
           python scripts/test-build-axonometric-plan-examples.py
