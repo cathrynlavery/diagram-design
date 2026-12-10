@@ -1948,7 +1948,8 @@ def _git_preamble(text: str) -> str:
 
     A ``gitGraph:`` key inside leading frontmatter or inside a ``%%{ ... }%%``
     directive that spans lines is config, not the header, so lines in those
-    blocks never end the scan.
+    blocks never end the scan. Directives open and close as in
+    ``_prepared_lines``.
     """
     lines = text.splitlines()
     end = _frontmatter_end(lines)
@@ -1962,22 +1963,15 @@ def _git_preamble(text: str) -> str:
         kept.append(line)
         if index <= end:
             continue
-        # Track whether this line leaves a `%%{` open: pair each opener with
-        # the next `}%%`, the same way _git_main_config reads the blocks.
-        cursor = 0
-        while True:
-            if in_directive:
-                closer = line.find("}%%", cursor)
-                if closer < 0:
-                    break
+        # Open and close directives exactly as _prepared_lines does: only a
+        # line that starts with `%%{` opens one, and the first `}%%` closes it.
+        # A `%%{` inside an ordinary `%%` comment is comment text.
+        stripped = line.strip()
+        if in_directive:
+            if "}%%" in stripped:
                 in_directive = False
-                cursor = closer + 3
-            else:
-                opener = line.find("%%{", cursor)
-                if opener < 0:
-                    break
-                in_directive = True
-                cursor = opener + 3
+        elif stripped.startswith("%%{") and "}%%" not in stripped:
+            in_directive = True
     return "\n".join(kept)
 
 

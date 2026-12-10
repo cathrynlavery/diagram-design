@@ -3100,6 +3100,23 @@ def check_gitgraph(tmp: Path) -> None:
     if multiline_lanes != [("dev", 0), ("trunk", 1)]:
         fail(f"a multiline init directive's gitGraph key was read as the header: {multiline_lanes!r}")
 
+    comment_opener = tmp / "git-comment-opener.mmd"
+    comment_opener.write_text(
+        "%% Example directive opener: %%{\n"
+        "gitGraph\n"
+        'commit id: "a"\n'
+        '%%{init: {"gitGraph": {"mainBranchName": "Metro"}}}%%\n'
+        "checkout main\n"
+        'commit id: "b"\n',
+        encoding="utf-8",
+    )
+    comment_lanes = [
+        lane["id"]
+        for lane in json.loads(run_extract([str(comment_opener), "--json"]))["diagrams"][0]["lanes"]
+    ]
+    if comment_lanes != ["main"]:
+        fail(f"a %%{{ inside a comment opened a directive and renamed main: {comment_lanes!r}")
+
     huge_order = tmp / "git-huge-order.mmd"
     huge_order.write_text(
         '%%{init: {"gitGraph": {"mainBranchOrder": ' + ("1" * 16) + "}}}%%\n"
