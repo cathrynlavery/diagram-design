@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 verify = __import__("verify-git-graph")
+import css_amount  # noqa: E402
 
 ASSETS = ROOT / "skills/diagram-design/assets"
 SHIPPED = [ASSETS / name for name in (
@@ -838,6 +839,22 @@ def run_cases(h: Harness) -> int:
     finally:
         if not existed and sentinel.exists():
             sentinel.unlink()
+
+    arc = __import__("verify-arc-diagram")
+    h.check(
+        "both verifiers read amounts through the shared css_amount helper",
+        verify.invisible_amount is css_amount.invisible_amount
+        and arc.invisible_amount is css_amount.invisible_amount,
+    )
+    for value, expected in (
+        ("0", True), (0, True), ("-1", True), ("0%", True), ("0 !important", True),
+        (" 0.0 ", True), ("-0", True), ("1", False), ("0.01", False), ("1%", False),
+        ("none", False), ("", False), ("nan", False), ("-inf", False), ("0px", False),
+    ):
+        h.check(
+            "css_amount.invisible_amount(%r) is %s" % (value, expected),
+            css_amount.invisible_amount(value) is expected,
+        )
 
     h.check(
         "fixtures are written outside the repository",

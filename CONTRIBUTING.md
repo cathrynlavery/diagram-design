@@ -60,7 +60,7 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Sequence-oauth verifier behaves (pass + adversarial cases) | `python3 scripts/test-verify-sequence-oauth.py` |
 | draw.io import path (real extractor vs fixtures + docs sync) | `python3 scripts/verify-drawio-import.py && python3 scripts/test-verify-drawio-import.py` |
 | Mermaid import path (grammars, adversarial input, caps, docs sync) | `python3 scripts/verify-mermaid-import.py` |
-| Excalidraw import path (scenes, adversarial input, caps, docs sync) | `python3 scripts/verify-excalidraw-import.py && python3 scripts/test-verify-excalidraw-import.py` |
+| Excalidraw import path (scenes, adversarial input, caps, docs sync) | `python3 scripts/verify-excalidraw-import.py && python3 scripts/test-verify-excalidraw-import.py && python3 scripts/test-excalidraw-extract.py` |
 | PlantUML import path (sequence/class, adversarial input, caps, docs sync) | `python3 scripts/verify-plantuml-import.py && python3 scripts/test-verify-plantuml-import.py` |
 | Optional motion contract (fallbacks, controls, budgets, determinism) | `python3 scripts/test-verify-motion.py` |
 | Doctor diagnostics contract (env checks, script presence, routing wiring) | `python3 scripts/verify-doctor.py` |
@@ -80,10 +80,10 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Architecture delta checker behaves (pass + adversarial cases) | `python3 scripts/test-verify-architecture-delta.py` |
 | Architecture containment IDs, parents, geometry, PaaS placement, and peerings | `python3 scripts/verify-architecture-containment.py --all` |
 | Architecture containment checker behaves (pass + adversarial cases) | `python3 scripts/test-verify-architecture-containment.py` |
-| Exploded examples are what the builder produces | `python3 scripts/build-exploded-examples.py --check` |
+| Exploded examples are what the builder produces, and its leader, label-collision, gap-raise and `--check` guards fire | `python3 scripts/build-exploded-examples.py --check && python3 scripts/test-build-exploded-examples.py` |
 | Exploded axonometric silhouettes match their declared boxes, gaps are equal, and labels sit in one clear column | `python3 scripts/verify-exploded.py --all` |
 | Exploded axonometric checker behaves (pass + adversarial cases) | `python3 scripts/test-verify-exploded.py` |
-| Axonometric plan examples are what the builder produces | `python3 scripts/build-axonometric-plan-examples.py --check` |
+| Axonometric plan examples are what the builder produces, and its depth-sort, phase-order and `--check` guards fire | `python3 scripts/build-axonometric-plan-examples.py --check && python3 scripts/test-build-axonometric-plan-examples.py` |
 | Axonometric plan boxes match their declared footprints, paint back to front, never overlap, and carry one clear tag each | `python3 scripts/verify-axonometric-plan.py --all` |
 | Axonometric plan checker behaves (pass + adversarial cases) | `python3 scripts/test-verify-axonometric-plan.py` |
 | SBGN maps are bipartite, compartment-contained, and under the Bruno ceiling | `python3 scripts/verify-sbgn.py --all` |
@@ -193,6 +193,7 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/verify-mermaid-import.py \
   && python3 scripts/verify-excalidraw-import.py \
   && python3 scripts/test-verify-excalidraw-import.py \
+  && python3 scripts/test-excalidraw-extract.py \
   && python3 scripts/verify-plantuml-import.py \
   && python3 scripts/test-verify-plantuml-import.py \
   && python3 scripts/test-verify-motion.py \
@@ -216,9 +217,11 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/verify-architecture-containment.py --all \
   && python3 scripts/test-verify-architecture-containment.py \
   && python3 scripts/build-exploded-examples.py --check \
+  && python3 scripts/test-build-exploded-examples.py \
   && python3 scripts/verify-exploded.py --all \
   && python3 scripts/test-verify-exploded.py \
   && python3 scripts/build-axonometric-plan-examples.py --check \
+  && python3 scripts/test-build-axonometric-plan-examples.py \
   && python3 scripts/verify-axonometric-plan.py --all \
   && python3 scripts/test-verify-axonometric-plan.py \
   && python3 scripts/verify-sbgn.py --all \

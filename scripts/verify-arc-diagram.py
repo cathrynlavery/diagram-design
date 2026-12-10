@@ -77,6 +77,7 @@ Exit: 0 clean, 1 findings, 2 usage.
 
 from __future__ import annotations
 
+from css_amount import invisible_amount
 from css_property_scan import escaped_property_findings
 
 import argparse
@@ -390,18 +391,6 @@ def transform_carrier(attrs: dict):
                 style, found.group("prop").lower()
             )
     return None
-
-
-def invisible_amount(value) -> bool:
-    text = str(value).split("!")[0].strip().lower()
-    scale = 1.0
-    if text.endswith("%"):
-        text, scale = text[:-1], 0.01
-    try:
-        amount = float(text) * scale
-    except ValueError:
-        return False
-    return math.isfinite(amount) and amount <= 0
 
 
 def hidden_carrier(attrs: dict):

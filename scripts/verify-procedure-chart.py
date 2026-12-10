@@ -47,7 +47,7 @@ import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 
-from css_property_scan import escaped_property_findings
+from css_property_scan import escaped_property_findings, scan_css_string, scan_unquoted_url
 from html_comments import COMMENT_RE, TokenizerComments
 from verify_static_svg_visibility import (
     CSS_COMMENT_RE,
@@ -915,48 +915,6 @@ class _StyleCollector(TokenizerComments, HTMLParser):
             self._buf.append(data)
 
 
-def _scan_css_string(css: str, start: int) -> int:
-    """Scan a CSS string starting at quote index *start*; unescaped newline ends a bad-string."""
-    quote = css[start]
-    i = start + 1
-    n = len(css)
-    while i < n:
-        ch = css[i]
-        if ch == "\\":
-            if i + 2 < n and css[i + 1 : i + 3] == "\r\n":
-                i += 3
-            else:
-                i = min(n, i + 2)
-        elif ch == quote:
-            return i + 1
-        elif ch in "\n\r\f":
-            return i
-        else:
-            i += 1
-    return n
-
-
-def _scan_unquoted_url(css: str, open_paren: int) -> int | None:
-    """If *open_paren* starts an unquoted url(...), return the index past its end; else None."""
-    n = len(css)
-    j = open_paren + 1
-    while j < n and css[j] in " \t\n\r\f":
-        j += 1
-    if j < n and css[j] in "\"'":
-        return None
-    while j < n:
-        ch = css[j]
-        if ch == "\\":
-            j = min(n, j + 2)
-        elif ch == ")":
-            return j + 1
-        elif ch in "\n\r\f":
-            return j
-        else:
-            j += 1
-    return n
-
-
 def _css_declaration_blocks(css: str) -> list[str]:
     """Return every CSS block's own declaration text, handling nesting, strings, URLs, escapes, and unclosed blocks."""
     blocks: list[str] = []
@@ -973,7 +931,7 @@ def _css_declaration_blocks(css: str) -> list[str]:
             i += step
             continue
         if ch in "\"'":
-            end = _scan_css_string(css, i)
+            end = scan_css_string(css, i)
             if stack:
                 stack[-1][0].append(css[i:end])
             i = end
@@ -989,7 +947,7 @@ def _css_declaration_blocks(css: str) -> list[str]:
             and _URL_PREFIX_RE.match(css, i)
             and (i == 0 or not _IDENT_CHAR_RE.match(css[i - 1]))
         ):
-            url_end = _scan_unquoted_url(css, i + 3)
+            url_end = scan_unquoted_url(css, i + 3)
             if url_end is not None:
                 if stack:
                     stack[-1][0].append(css[i:url_end])
@@ -1075,7 +1033,7 @@ def _css_declarations(decls: str) -> list[tuple[str, str]]:
             i += step
             continue
         if ch in "\"'":
-            end = _scan_css_string(decls, i)
+            end = scan_css_string(decls, i)
             buf.append(decls[i:end])
             i = end
             continue
@@ -1084,7 +1042,7 @@ def _css_declarations(decls: str) -> list[tuple[str, str]]:
             and _URL_PREFIX_RE.match(decls, i)
             and (i == 0 or not _IDENT_CHAR_RE.match(decls[i - 1]))
         ):
-            url_end = _scan_unquoted_url(decls, i + 3)
+            url_end = scan_unquoted_url(decls, i + 3)
             if url_end is not None:
                 buf.append(decls[i:url_end])
                 i = url_end

@@ -42,7 +42,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -146,6 +146,11 @@ jobs:
         python-version: ["3.11", "3.12"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # Windows runners default to PowerShell, which only fails a step on its
+    # last command. Bash stops at the first failing line on every OS.
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout repository
@@ -164,7 +169,7 @@ jobs:
 
       - name: Set up uv
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: latest-known
           enable-cache: false
@@ -285,6 +290,7 @@ jobs:
         run: |
           python scripts/verify-excalidraw-import.py
           python scripts/test-verify-excalidraw-import.py
+          python scripts/test-excalidraw-extract.py
 
       - name: Verify PlantUML import script
         if: always()
@@ -625,7 +631,10 @@ jobs:
       - name: Verify exploded examples match their builder
         if: always()
         id: exploded_build
-        run: python scripts/build-exploded-examples.py --check
+        shell: bash
+        run: |
+          python scripts/build-exploded-examples.py --check
+          python scripts/test-build-exploded-examples.py
 
       - name: Verify exploded axonometric geometry
         if: always()
@@ -640,7 +649,10 @@ jobs:
       - name: Verify axonometric plan examples match their builder
         if: always()
         id: axo_plan_build
-        run: python scripts/build-axonometric-plan-examples.py --check
+        shell: bash
+        run: |
+          python scripts/build-axonometric-plan-examples.py --check
+          python scripts/test-build-axonometric-plan-examples.py
 
       - name: Verify axonometric plan geometry and tags
         if: always()
