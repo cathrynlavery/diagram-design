@@ -3,24 +3,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import re
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-ROOT = Path(__file__).resolve().parent.parent
-BUILD = ROOT / "scripts" / "build-icons.py"
-
-
-def load_build_module():
-    sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location("diagram_design_build_icons", BUILD)
-    if spec is None or spec.loader is None:
-        raise AssertionError("could not load build-icons.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from build_icons_module import load_build_module  # noqa: E402
 
 
 def main() -> int:
