@@ -3086,6 +3086,20 @@ def check_gitgraph(tmp: Path) -> None:
     if ordered_diagram["discarded"]["config_directives"] < 1:
         fail("gitGraph init config was not counted")
 
+    multiline = tmp / "git-multiline-init.mmd"
+    multiline.write_text(
+        "%%{init: {\n"
+        "  gitGraph: {mainBranchName: 'trunk', mainBranchOrder: 1}\n"
+        "}}%%\n"
+        "gitGraph\ncommit id: \"a\"\nbranch dev order: 0\ncommit id: \"b\"\n"
+        "checkout trunk\nmerge dev id: \"m\"\n",
+        encoding="utf-8",
+    )
+    multiline_diagram = json.loads(run_extract([str(multiline), "--json"]))["diagrams"][0]
+    multiline_lanes = [(lane["id"], lane["order"]) for lane in multiline_diagram["lanes"]]
+    if multiline_lanes != [("dev", 0), ("trunk", 1)]:
+        fail(f"a multiline init directive's gitGraph key was read as the header: {multiline_lanes!r}")
+
     huge_order = tmp / "git-huge-order.mmd"
     huge_order.write_text(
         '%%{init: {"gitGraph": {"mainBranchOrder": ' + ("1" * 16) + "}}}%%\n"
