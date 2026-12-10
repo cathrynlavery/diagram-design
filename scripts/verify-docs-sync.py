@@ -141,6 +141,7 @@ REQUIRED_PACKAGED_RUNTIME_FILES = frozenset(
         "scripts/report_issue.py",
         "assets/template.html",
         "assets/template-dark.html",
+        "assets/template-explore.html",
         "assets/template-full.html",
         "assets/template-motion.html",
         "assets/template-terminal.html",
@@ -363,23 +364,30 @@ def check_description(errors: list[str]) -> None:
             )
 
 
-def gallery_types(source: str) -> list[str]:
-    return re.findall(r'data-type="([^"]+)"', source)
-
-
 def check_gallery(errors: list[str]) -> None:
     source = GALLERY.read_text(encoding="utf-8")
-    types = gallery_types(source)
-    if not types:
+    reachable: set[str] = set()
+    for tag in re.findall(r"<button[^>]*>", source):
+        match = re.search(r'data-type="([^"]*)"', tag)
+        if not match:
+            continue
+        name = match.group(1)
+        if not re.fullmatch(r"[a-z0-9-]+", name):
+            errors.append(f"gallery tab has an invalid data-type: {name!r}")
+            continue
+        prefix = "template" if "data-template" in tag else "example"
+        variants = ("",) if "data-single" in tag else VARIANTS
+        for variant in variants:
+            filename = f"{prefix}-{name}{variant}.html"
+            reachable.add(filename)
+            if not (ASSET_DIR / filename).is_file():
+                errors.append(f"gallery tab {name!r} is missing {filename}")
+    if not reachable:
         errors.append("gallery has no data-type tabs")
         return
-    reachable = {f"example-{name}{variant}.html" for name in types for variant in VARIANTS}
     on_disk = {path.name for path in ASSET_DIR.glob("example-*.html")}
     for name in sorted(on_disk - reachable):
         errors.append(f"gallery cannot reach shipped example {name}; add a tab to assets/index.html")
-    for name in sorted(types):
-        if f"example-{name}.html" not in on_disk:
-            errors.append(f"gallery tab {name!r} points at a missing example-{name}.html")
     # Parse eyebrow numbers and parent-type bindings from tab buttons.
     # Independent tabs carry a bare number and form a contiguous ascending
     # 01..N sequence in document order. A variant (data-parent-type) carries
@@ -466,25 +474,6 @@ def check_gallery(errors: list[str]) -> None:
                 f"the next variant of {parent!r} must be {tab_eyebrows[parent] + next_letter!r}"
             )
         next_letter = chr(ord(tab_suffixes[t] or next_letter) + 1)
-    # Detect data-single types so we can skip the three-variant check for them.
-    single_types: set[str] = set()
-    for btn in re.finditer(r"<button[^>]+>", source):
-        tag = btn.group(0)
-        if "data-single" in tag:
-            tm = re.search(r'data-type="([^"]+)"', tag)
-            if tm:
-                single_types.add(tm.group(1))
-    # Verify that every non-single gallery tab has dark and full variants on disk.
-    for name in sorted(types):
-        if name in single_types:
-            continue
-        for variant in ("-dark", "-full"):
-            fname = f"example-{name}{variant}.html"
-            if fname not in on_disk:
-                errors.append(
-                    f"gallery tab {name!r} is missing {fname}; "
-                    "add the variant or mark the tab data-single"
-                )
 
 
 def check_gallery_type_parity(errors: list[str], gallery: Path, references: Path) -> None:
