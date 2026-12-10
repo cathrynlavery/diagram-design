@@ -384,6 +384,8 @@ New examples should be added to the gallery (`assets/index.html`) so they stay b
 
 Motion is opt-in. Start from `skills/diagram-design/assets/template-motion.html`, follow `references/animation.md`, and run `python3 scripts/verify-motion.py <file>` plus `python3 scripts/test-verify-motion.py`. A motion file must preserve complete no-JavaScript, reduced-motion, print, screenshot, and export states. Keep the controller byte-for-byte identical to the template; changes require updating the canonical template, example, documentation, and adversarial tests together.
 
+Interactive topology documents also require exactly one in-root `data-detail` entry per node, with a readable description (the service name alone is insufficient). Keep exactly one in-root `data-status` element with `role="status"`, `data-explore-ui`, and nonempty `data-overview` and `data-none` announcements. Both the installed self-check and `verify-motion.py` enforce this contract.
+
 ## Design decisions (ADRs)
 
 Settled policies live as short records in `docs/adr/` — one pinned motion controller, semantic patterns never expanding the visual-type taxonomy, the reveal-only autoplay rule, the SKILL.md byte cap with its trigger-rich description requirement, geometric label placement being verified rather than reviewed, and plugin versions being bumped on `main` after merge rather than in PRs. Read the relevant ADR before proposing a change that touches one; when a PR settles a new policy, add an ADR in the same PR.

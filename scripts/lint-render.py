@@ -1622,7 +1622,7 @@ def self_test(context):
     with tempfile.TemporaryDirectory() as directory:
         broken_gallery = Path(directory) / "index.html"
         gallery_source = (ASSET_DIR / "index.html").read_text(encoding="utf-8")
-        route_line = "const src = `example-${state.type}${state.variant}.html`;"
+        route_line = "const src = `${prefix}-${state.type}${state.variant}.html`;"
         if gallery_source.count(route_line) != 1:
             failures.append("gallery-mobile-routing-fixture: route source changed unexpectedly")
         else:
