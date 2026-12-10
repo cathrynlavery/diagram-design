@@ -106,6 +106,7 @@
       "python3 scripts/verify-exploded.py --all",
       "python3 scripts/test-verify-exploded.py",
       "python3 scripts/build-axonometric-plan-examples.py --check",
+      "python3 scripts/test-build-axonometric-plan-examples.py",
       "python3 scripts/verify-axonometric-plan.py --all",
       "python3 scripts/test-verify-axonometric-plan.py",
       "python3 scripts/verify-sbgn.py --all",
