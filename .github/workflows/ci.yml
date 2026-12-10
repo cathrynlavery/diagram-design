@@ -285,6 +285,7 @@ jobs:
         run: |
           python scripts/verify-excalidraw-import.py
           python scripts/test-verify-excalidraw-import.py
+          python scripts/test-excalidraw-extract.py
 
       - name: Verify PlantUML import script
         if: always()

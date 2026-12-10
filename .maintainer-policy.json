@@ -71,6 +71,7 @@
       "python3 scripts/verify-mermaid-import.py",
       "python3 scripts/verify-excalidraw-import.py",
       "python3 scripts/test-verify-excalidraw-import.py",
+      "python3 scripts/test-excalidraw-extract.py",
       "python3 scripts/verify-plantuml-import.py",
       "python3 scripts/test-verify-plantuml-import.py",
       "python3 scripts/test-verify-motion.py",
