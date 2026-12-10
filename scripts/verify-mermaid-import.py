@@ -2929,6 +2929,29 @@ def _git_view(commit: dict) -> dict:
 
 
 def check_gitgraph(tmp: Path) -> None:
+    commented = json.loads(
+        run_extract(
+            [
+                str(
+                    _write_mmd(
+                        tmp,
+                        "gitgraph-comments.mmd",
+                        "gitGraph %% header note\n"
+                        'commit id: "a" %% first commit\n'
+                        'branch dev %% side work\n'
+                        'commit id: "b %% kept" tag: "v1 %% kept" %% trailing\n'
+                        "checkout main %% back\n"
+                        'merge dev id: "m" %% join\n',
+                    )
+                ),
+                "--json",
+            ]
+        )
+    )["diagrams"][0]
+    seen = [(commit["id"], commit["lane"], commit.get("tag")) for commit in commented["commits"]]
+    if seen != [("a", "main", None), ("b %% kept", "dev", "v1 %% kept"), ("m", "main", None)]:
+        fail(f"trailing %% comments changed the gitGraph history: {seen!r}")
+
     payload = json.loads(run_extract([str(GITGRAPH), "--json"]))
     diagram = payload["diagrams"][0]
     if diagram["kind"] != "gitGraph" or diagram["direction"] != "LR":

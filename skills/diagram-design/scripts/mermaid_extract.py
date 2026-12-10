@@ -538,6 +538,8 @@ def _split_git_header(text: str) -> tuple[str, str, int] | None:
         return None
     direction = (match.group("dir") or "LR").upper()
     tail = match.group("tail").strip()
+    if tail.startswith("%%") and not tail.startswith("%%{"):
+        tail = ""
     if tail and _GIT_STATEMENT_START.match(tail) is None:
         return None
     return direction, tail, match.start("tail")
@@ -1900,6 +1902,11 @@ def _parse_git_statements(text: str, line_number: int) -> tuple[list[_GitStateme
     statements: list[_GitStatement] = []
     rest = text.strip()
     while rest:
+        # Mermaid's lexer drops `%%` to the end of the line outside strings.
+        # Quoted names and option values are consumed before we get here, so
+        # a `%%` that reaches this point is a trailing comment.
+        if rest.startswith("%%") and not rest.startswith("%%{"):
+            break
         keyword = _git_keyword_at(rest, 0)
         if keyword is None:
             _fail(f"malformed gitGraph statement at line {line_number}")
