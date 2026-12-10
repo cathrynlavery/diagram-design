@@ -29,7 +29,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from css_property_scan import escaped_property_findings, scan_unquoted_url
+from css_property_scan import escaped_property_findings, scan_css_string, scan_unquoted_url
 from html_comments import COMMENT_RE, TokenizerComments
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,27 +51,6 @@ def decode_css_escape(match: re.Match) -> str:
         return token
     value = int(token.strip(), 16)
     return chr(value) if 0 < value <= 0x10ffff and not 0xd800 <= value <= 0xdfff else "\ufffd"
-
-
-def _scan_css_string(css: str, start: int) -> int:
-    """Scan a CSS string starting at quote index *start*; unescaped newline ends a bad-string."""
-    quote = css[start]
-    i = start + 1
-    n = len(css)
-    while i < n:
-        ch = css[i]
-        if ch == "\\":
-            if i + 2 < n and css[i + 1 : i + 3] == "\r\n":
-                i += 3
-            else:
-                i = min(n, i + 2)
-        elif ch == quote:
-            return i + 1
-        elif ch in "\n\r\f":
-            return i
-        else:
-            i += 1
-    return n
 
 
 _SVG_STYLE_TOKEN_RE = re.compile(
@@ -118,7 +97,7 @@ def style_declares_transform(style: str) -> bool:
         if char in "\"'":
             if not in_value:
                 property_text.append(char)  # A string cannot be a property name.
-            index = _scan_css_string(style, index)
+            index = scan_css_string(style, index)
             continue
         if (
             (char == "u" or char == "U")
@@ -164,7 +143,7 @@ def _css_declaration_blocks(css: str) -> list[str]:
             i += step
             continue
         if ch in "\"'":
-            end = _scan_css_string(css, i)
+            end = scan_css_string(css, i)
             if stack:
                 stack[-1][0].append(css[i:end])
             i = end
