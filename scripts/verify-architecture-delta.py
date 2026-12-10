@@ -107,6 +107,72 @@ def blank_comments_outside_strings(css: str) -> str:
     )
 
 
+def mask_css_strings(css: str) -> str:
+    """CSS with the inside of every complete quoted string turned to `_`, same length and lines.
+
+    Rules and selectors are split on this copy, so a `{`, `}`, `,` or space inside a
+    quoted attribute value cannot move a rule or compound boundary. Nothing here reads
+    attribute values. Comments, escapes, unquoted url()s and unclosed strings are
+    tokenized as CSS_STRING_RE reads them and kept as written.
+
+    A raw quote is not always a quote to the browser (inside <svg> it decodes `&quot;`,
+    and markup such as `<!-- " -->` is not stylesheet text), so callers read the rules
+    of both this copy and the CSS as written, and report what either one finds.
+    """
+    def mask(found):
+        text = found.group()
+        if found.group("string") is None:
+            return text
+        return text[0] + re.sub(r"[^\n]", "_", text[1:-1]) + text[-1]
+
+    return CSS_STRING_RE.sub(mask, css)
+
+
+# html.unescape's own reference pattern, so each piece decodes as it does there.
+HTML_REFERENCE_RE = re.compile(r"(&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?))")
+
+
+def mask_quoted_declarations(raw: str, css: str) -> str:
+    """`css` with the text a declaration quotes in every reading of `raw` turned to `_`.
+
+    blank_css_strings keeps a stylesheet with a character reference as written, since
+    inside <svg> the browser decodes it and may pair quotes differently (`&quot;`), so
+    a quoted `width:` in a custom property is searched as a declaration. Text that
+    blank_css_strings blanks both in the CSS as written and in the CSS with its
+    references decoded is a quoted value in either reading, so it is masked here.
+    `_` can be part of no declaration match, so a search finds nothing new in the
+    copy. Markup (`<` as written), a backslash in either reading, or a reference that
+    html.unescape drops (`&#1;`: the browser keeps that character) masks nothing.
+    `raw` is the stylesheet as written and `css` the same-length copy searched.
+    """
+    unescaped = html.unescape(raw)
+    if "<" in raw or "\\" in unescaped or unescaped == raw:
+        return css
+    decoded, spans = "", []  # spans[i]: where the text raw[i] decodes to sits in `decoded`
+    for index, piece in enumerate(HTML_REFERENCE_RE.split(raw)):
+        if index % 2:
+            text = html.unescape(piece)
+            spans += [(len(decoded), len(decoded) + len(text))] * len(piece)
+        else:
+            text = piece
+            spans += [(len(decoded) + offset, len(decoded) + offset + 1) for offset in range(len(piece))]
+        decoded += text
+    if decoded != unescaped or any(first == last for first, last in spans):
+        return css
+
+    def quoted(text):
+        # A bare `&` is a delimiter to CSS; `$` reads the same and keeps
+        # blank_css_strings off its character-reference fallback.
+        text = text.replace("&", "$")
+        return [kept != written for kept, written in zip(blank_css_strings(text), text)]
+
+    as_written, after_decoding = quoted(raw), quoted(decoded)
+    return "".join(
+        "_" if char != "\n" and as_written[at] and all(after_decoding[first:last]) else char
+        for at, (char, (first, last)) in enumerate(zip(css, spans))
+    )
+
+
 @dataclass(eq=False)
 class Node:
     tag: str
@@ -404,20 +470,26 @@ def check_source(path: Path, source: str) -> list[str]:
             fail(node, "CSS geometry overrides are unsupported on bounds")
     for style in [node for node in scanner.nodes if node.tag == "style"]:
         css = clean_css(style.text())
+        unquoted = mask_quoted_declarations(style.text(), css)
         # CSS escapes could disguise transform or geometry property names.
         if "\\" in css or CSS_MOVES.search(clean_css(blank_css_strings(style.text()))):
             fail(style, "CSS geometry overrides or escaped CSS are unsupported")
-        for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-            if css_hides(declarations) and any(
-                selector_may_match(selector, node)
-                for selector in selectors.split(",") for node in visible
-            ):
-                fail(style, "CSS must not hide snapshot objects or ledger")
-            if CSS_SIZE.search(declarations) and any(
-                selector_may_match(selector, bound)
-                for selector in selectors.split(",") for bound in bounds_nodes
-            ):
-                fail(style, "CSS geometry overrides are unsupported on bounds")
+        hides = resizes = False
+        for split in (css, mask_css_strings(css)):
+            for rule in re.finditer(r"([^{}]+)\{([^{}]*)\}", split):
+                selectors, declarations = rule.group(1), css[rule.start(2):rule.end(2)]
+                hides = hides or (css_hides(declarations) and any(
+                    selector_may_match(selector, node)
+                    for selector in selectors.split(",") for node in visible
+                ))
+                resizes = resizes or (bool(CSS_SIZE.search(unquoted[rule.start(2):rule.end(2)])) and any(
+                    selector_may_match(selector, bound)
+                    for selector in selectors.split(",") for bound in bounds_nodes
+                ))
+        if hides:
+            fail(style, "CSS must not hide snapshot objects or ledger")
+        if resizes:
+            fail(style, "CSS geometry overrides are unsupported on bounds")
 
     objects = []
     for node in scanner.nodes:
