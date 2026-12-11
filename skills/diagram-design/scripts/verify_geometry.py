@@ -1049,7 +1049,20 @@ def targets(args: argparse.Namespace) -> list[Path]:
     return [Path(p) for p in args.files]
 
 
+def _configure_stdout_errors() -> None:
+    """Escape label text a legacy Windows codepage cannot encode (#610).
+
+    Keeps the console's own encoding and only swaps the ``strict`` handler for
+    ``backslashreplace``, so an emoji in a finding prints as ``\\U0001f4f1``
+    instead of raising ``UnicodeEncodeError`` before the summary.
+    """
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def main() -> int:
+    _configure_stdout_errors()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", help="HTML diagrams to check")
     parser.add_argument("--all", action="store_true", help="check every shipped asset")
