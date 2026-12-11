@@ -274,13 +274,39 @@ def main() -> int:
         1,
     )
     # A fork shares the port and stacks its first 20px: both rules fire.
+    def fork(attrs: str) -> str:
+        return (
+            f'<path d="M 260,84 H 300" {attrs}/>'
+            f'<path d="M 260,84 H 280 Q 288,84 288,92 V 120" {attrs}/>'
+        )
+
+    direct = document(fork(arrow) + stroked)
+    check("two connectors forking from one port", direct, 2)
+    # Inheriting a marker must trigger the same port and stacking checks (#609).
+    candidate = Path("fork.html")
+    grouped = document(f'<g {arrow}><g>{fork("")}</g></g>' + stroked)
+    expected = module.check_connectors(candidate, direct)
+    actual = module.check_connectors(candidate, grouped)
+    if actual != expected:
+        failures.append(f"inherited fork markers: direct {expected}, grouped {actual}")
+
+    diagonal = '<line x1="10" y1="10" x2="60" y2="40"/>'
+    check_message(
+        "group marker applies to a diagonal line but not its sibling outside",
+        document(f'<g {arrow}><g marker-end="none">{diagonal}</g>{diagonal}</g>{diagonal}'),
+        "diagonal segment",
+    )
     check(
-        "two connectors forking from one port",
-        document(
-            f'<path d="M 260,84 H 300" {arrow}/>'
-            f'<path d="M 260,84 H 280 Q 288,84 288,92 V 120" {arrow}/>' + stroked
-        ),
-        2,
+        "child and group can each cancel an inherited marker",
+        document(f'<g {arrow}><g marker-end="none">{diagonal}</g>'
+                 '<path marker-end="none" d="M 10 10 L 60 40"/></g>'),
+        0,
+    )
+    check_message(
+        "an SVG start marker survives an end marker override",
+        document(f'<g marker-end="none">{diagonal}</g><g marker-start="none">{diagonal}</g>').replace(
+            "<svg ", '<svg marker-start="url(#arrow)" '),
+        "diagonal segment",
     )
     # One arrow lands where the next leaves: a chain the reader follows in order.
     check(
