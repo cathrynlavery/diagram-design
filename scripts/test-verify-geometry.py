@@ -609,6 +609,8 @@ def main() -> int:
          "HTTPS"),
         ("literal > in text content",
          '<text x="176" y="261" font-size="8">a > b</text>', "a > b"),
+        ("comment holding a quote",
+         '<text x="176" y="261" font-size="8">HTTPS<!-- don\'t rename --></text>', "HTTPS"),
     )
     for label, body, expect in label_cases:
         found = module.texts(document(body))

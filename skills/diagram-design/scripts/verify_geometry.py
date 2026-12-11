@@ -130,8 +130,10 @@ def parse_rects(source: str) -> list[Rect]:
 
 NAME_MAX = 40  # longer labels are cut so a message stays one readable line
 TEXT_END_RE = re.compile(r"</text\s*>", re.IGNORECASE)
-# A tag inside a label (`<tspan>`), skipping `>` inside quoted attribute values.
-INNER_TAG_RE = re.compile(r"""<(?:"[^"]*"|'[^']*'|[^'">])*>""")
+# A comment or tag inside a label (`<tspan>`), skipping `>` inside quoted
+# attribute values. Comments match first so a stray quote in one is not read
+# as the start of an attribute value.
+INNER_TAG_RE = re.compile(r"""<!--[\s\S]*?-->|<(?:"[^"]*"|'[^']*'|[^'">])*>""")
 
 
 def texts(source: str) -> list[tuple[float, float, int, str]]:
