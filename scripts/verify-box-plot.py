@@ -1276,8 +1276,8 @@ def keyframe_visibility(source: str, document) -> dict:
                         continue
                     values = frames.setdefault(position, {})
                     values.update(terminal_visibility(declarations))
-            if frames:
-                found[animation_name(match.group(1))] = frames
+            # The last definition controls even when it has no explicit endpoint.
+            found[animation_name(match.group(1))] = frames
     return found
 
 
@@ -1343,8 +1343,7 @@ def declares_hidden_animation(css: str, keyframes: dict) -> bool:
                                 for part in parts], important)
 
     names = state["name"]
-    if not names:
-        return False
+    retained = {}
     for index, name in enumerate(names):
         fill = state["fill-mode"][index % len(state["fill-mode"])] if state["fill-mode"] else "none"
         if not name or name not in keyframes or fill not in {"forwards", "both"}:
@@ -1352,9 +1351,10 @@ def declares_hidden_animation(css: str, keyframes: dict) -> bool:
         direction = state["direction"][index % len(state["direction"])] if state["direction"] else "normal"
         count = state["iteration-count"][index % len(state["iteration-count"])] if state["iteration-count"] else "1"
         endpoint = animation_terminal_direction(direction, count)
-        if endpoint is not None and any(keyframes[name].get(endpoint, {}).values()):
-            return True
-    return False
+        if endpoint is not None:
+            # Later animations replace the values of properties they also animate.
+            retained.update(keyframes[name].get(endpoint, {}))
+    return any(retained.values())
 
 
 def animation_selector_rules(source: str, keyframes: dict, document=None) -> list:

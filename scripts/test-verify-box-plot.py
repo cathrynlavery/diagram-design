@@ -1390,6 +1390,30 @@ def run_cases(h: Harness) -> int:
             + median_selector + "{animation: vanish 1s forwards}"
         )), 1, "never drawn",
     )
+    h.expect_clean(
+        "a later animation's visible opacity replaces an earlier hidden opacity",
+        shipped_with(styled(
+            "@keyframes vanish { to { opacity: 0 } } "
+            "@keyframes appear { to { opacity: 1 } } "
+            + median_selector + "{animation: vanish 1s forwards, appear 1s forwards}"
+        )),
+    )
+    h.expect_findings(
+        "a later opacity animation leaves a retained visibility value in effect",
+        shipped_with(styled(
+            "@keyframes vanish { to { opacity: 0; visibility: hidden } } "
+            "@keyframes appear { to { opacity: 1 } } "
+            + median_selector + "{animation: vanish 1s forwards, appear 1s forwards}"
+        )), 1, "never drawn",
+    )
+    h.expect_clean(
+        "a later keyframe definition replaces an earlier hidden endpoint",
+        shipped_with(styled(
+            "@keyframes vanish { to { opacity: 0 } } "
+            "@keyframes vanish { 50% { opacity: 1 } } "
+            + median_selector + "{animation: vanish 1s forwards}"
+        )),
+    )
     h.expect_findings(
         "a bound mark hidden by an inline animation is one finding",
         shipped_with(vanish, (AUTH_MEDIAN, AUTH_MEDIAN.replace(
