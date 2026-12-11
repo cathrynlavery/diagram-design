@@ -133,7 +133,7 @@ TEXT_END_RE = re.compile(r"</text\s*>", re.IGNORECASE)
 # A comment or tag inside a label (`<tspan>`), skipping `>` inside quoted
 # attribute values. Comments match first so a stray quote in one is not read
 # as the start of an attribute value.
-INNER_TAG_RE = re.compile(r"""<!--[\s\S]*?-->|<(?:"[^"]*"|'[^']*'|[^'">])*>""")
+INNER_TAG_RE = re.compile(r"""<!--(?:-?>|[\s\S]*?--!?>)|<(?:"[^"]*"|'[^']*'|[^'">])*>""")
 
 
 def texts(source: str) -> list[tuple[float, float, int, str]]:
