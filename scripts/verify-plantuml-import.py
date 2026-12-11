@@ -22,6 +22,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+from mobile_example import check_mobile_example  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills/diagram-design/SKILL.md"
 EXTRACT = ROOT / "skills/diagram-design/scripts/plantuml_extract.py"
@@ -258,6 +260,49 @@ def check_review_regressions(tmp: Path) -> None:
     if set(nodes) != {"A", "B"} or nodes["A"]["fields"] != ["+id: int"]:
         fail(f"inline class body became an id or lost its member: {diagram['nodes']}")
     expect_error([str(write_puml(tmp, "tail-junk.puml", "participant A extra\nA -> A : x"))], "malformed statement at line 2")
+
+    # Relationship direction drives entry_points, terminals, and cycle detection.
+    seq_oneway = extract_json(write_puml(tmp, "dir-seq-oneway.puml", "participant A\nparticipant B\nA -> B : go"))
+    if (
+        seq_oneway["analysis"]["entry_points"] != ["A"]
+        or seq_oneway["analysis"]["terminals"] != ["B"]
+        or seq_oneway["analysis"]["has_cycle"] is not False
+    ):
+        fail(f"one-way sequence direction analysis drifted: {seq_oneway['analysis']}")
+
+    seq_bidir = extract_json(write_puml(tmp, "dir-seq-bidir.puml", "participant A\nparticipant B\nA <-> B : sync"))
+    if (
+        seq_bidir["analysis"]["entry_points"] != []
+        or seq_bidir["analysis"]["terminals"] != []
+        or seq_bidir["analysis"]["has_cycle"] is not True
+    ):
+        fail(f"bidirectional sequence direction analysis drifted: {seq_bidir['analysis']}")
+
+    cls_bidir = extract_json(write_puml(tmp, "dir-cls-bidir.puml", "class A\nclass B\nA <--> B"))
+    if (
+        cls_bidir["analysis"]["entry_points"] != []
+        or cls_bidir["analysis"]["terminals"] != []
+        or cls_bidir["analysis"]["has_cycle"] is not True
+    ):
+        fail(f"bidirectional class direction analysis drifted: {cls_bidir['analysis']}")
+
+    cls_undir = extract_json(write_puml(tmp, "dir-cls-undir.puml", "class A\nclass B\nA -- B"))
+    if (
+        cls_undir["analysis"]["entry_points"] != []
+        or cls_undir["analysis"]["terminals"] != []
+        or cls_undir["analysis"]["has_cycle"] is not False
+    ):
+        fail(f"undirected class direction analysis drifted: {cls_undir['analysis']}")
+
+    for name, body in (
+        ("dir-tri-ca.puml", "class A\nclass B\nclass C\nA -- B\nB -- C\nC -- A"),
+        ("dir-tri-ac.puml", "class A\nclass B\nclass C\nA -- B\nB -- C\nA -- C"),
+        ("dir-mixed-cycle.puml", "class A\nclass B\nclass C\nA --> B\nB -- C\nC --> A"),
+    ):
+        tri = extract_json(write_puml(tmp, name, body))
+        if tri["analysis"]["has_cycle"] is not True:
+            fail(f"expected cycle in {name}: {tri['analysis']}")
+    ok("relationship direction analysis honors one-way, bidirectional, undirected, and mixed cycles")
     expect_error([str(write_puml(tmp, "class-junk.puml", "class A extends B\nA --> C"))], "malformed statement at line 2")
 
     # Exact ids are case-sensitive.
@@ -1415,45 +1460,6 @@ def check_docs_and_wiring() -> None:
     ok("reference, SKILL.md, command, prompt, and example stay in sync")
 
 
-def check_mobile_example() -> None:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        ok("worked example has the static mobile-containment contract (browser check runs in lint-render)")
-        return
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        context = browser.new_context(viewport={"width": 390, "height": 844})
-        context.route("http*", lambda route: route.abort())
-        page = context.new_page()
-        page.goto(EXAMPLE.resolve().as_uri(), wait_until="load")
-        facts = page.evaluate(
-            """
-            () => {
-              const documentElement = document.documentElement;
-              const svg = document.querySelector('svg');
-              const scroller = svg && svg.parentElement;
-              const overflow = scroller && getComputedStyle(scroller).overflowX;
-              return {
-                pageOverflow: documentElement.scrollWidth - documentElement.clientWidth,
-                svgWidth: svg ? svg.getBoundingClientRect().width : 0,
-                localScroller: Boolean(scroller &&
-                  (overflow === 'auto' || overflow === 'scroll') &&
-                  scroller.scrollWidth > scroller.clientWidth + 1),
-              };
-            }
-            """
-        )
-        browser.close()
-    if facts["pageOverflow"] > 1:
-        fail(f"worked example overflows the 390px page by {facts['pageOverflow']:.1f}px")
-    if facts["svgWidth"] < 900:
-        fail("worked example shrinks its labeled SVG below the 900px legibility floor")
-    if not facts["localScroller"]:
-        fail("worked example lacks a functioning local horizontal scroller at 390px")
-    ok("worked example is contained and locally scrollable at 390px")
-
-
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="diagram-design-plantuml-") as directory:
         tmp = Path(directory)
@@ -1496,7 +1502,7 @@ def main() -> int:
         check_legacy_stdout_encoding(tmp)
         check_detection_matches_parsers(tmp)
         check_docs_and_wiring()
-        check_mobile_example()
+        check_mobile_example(EXAMPLE, ok, fail)
     print("\nAll PlantUML import gates passed.")
     return 0
 

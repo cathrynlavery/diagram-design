@@ -141,6 +141,7 @@ REQUIRED_PACKAGED_RUNTIME_FILES = frozenset(
         "scripts/report_issue.py",
         "assets/template.html",
         "assets/template-dark.html",
+        "assets/template-explore.html",
         "assets/template-full.html",
         "assets/template-motion.html",
         "assets/template-terminal.html",
@@ -204,6 +205,57 @@ def check_onboarding_user_verification(errors: list[str], markdown: str) -> None
     if not (identifies_output and tasks_user and stays_pending):
         errors.append(
             "onboarding.md does not require user verification of the output document"
+        )
+
+
+def check_unattended_style_gate(
+    errors: list[str], skill_markdown: str, onboarding_markdown: str
+) -> None:
+    """Unattended runs take an explicit, never-silent default through §0 (ADR 0022)."""
+    gate = skill_markdown.split("## 0.", 1)[-1].split("\n## ", 1)[0]
+    skill = normalized(gate)
+    skill_ok = (
+        "**unattended runs**" in skill
+        and "take **(e)** without writing a marker or editing `style-guide.md`" in skill
+        and "state beside the deliverable that it uses the shipped default skin" in skill
+        and "can be restyled on request" in skill
+        and "never ship it silently" in skill
+        and "if a user can answer, ask" in skill
+        and "(references/onboarding.md#unattended-runs)" in skill
+    )
+    if not skill_ok:
+        errors.append(
+            "SKILL.md §0 lost the unattended-runs branch of the style gate "
+            "(explicit, never-silent default; ADR 0022)"
+        )
+
+    # One case-insensitive match both finds the section and proves it exists, so a
+    # case-only heading edit (same `#unattended-runs` anchor) cannot crash the check.
+    heading = re.search(
+        r"^##[ \t]+unattended runs[ \t]*#*[ \t]*$",
+        onboarding_markdown,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    if heading is None:
+        errors.append("onboarding.md has no '## Unattended runs' section")
+        return
+    section = onboarding_markdown[heading.end():].split("\n## ", 1)[0]
+    text = normalized(section)
+    onboarding_ok = (
+        "resolve any `.diagram-design` marker first" in text
+        and "never substitute the default skin for a named profile" in text
+        and "take **(e) default** without asking" in text
+        and "do not write a `.diagram-design` marker and do not edit `style-guide.md`" in text
+        and "state beside the deliverable" in text
+        and "can be restyled on request" in text
+        and "never ship the default skin silently" in text
+        and "when a user can answer, the gate asks as usual" in text
+    )
+    if not onboarding_ok:
+        errors.append(
+            "onboarding.md 'Unattended runs' lost a rule: marker first, no default "
+            "for a named profile, (e) without asking, no marker or style-guide writes, "
+            "a stated default with its restyle offer, or asking when a user can answer"
         )
 
 
@@ -312,23 +364,30 @@ def check_description(errors: list[str]) -> None:
             )
 
 
-def gallery_types(source: str) -> list[str]:
-    return re.findall(r'data-type="([^"]+)"', source)
-
-
 def check_gallery(errors: list[str]) -> None:
     source = GALLERY.read_text(encoding="utf-8")
-    types = gallery_types(source)
-    if not types:
+    reachable: set[str] = set()
+    for tag in re.findall(r"<button[^>]*>", source):
+        match = re.search(r'data-type="([^"]*)"', tag)
+        if not match:
+            continue
+        name = match.group(1)
+        if not re.fullmatch(r"[a-z0-9-]+", name):
+            errors.append(f"gallery tab has an invalid data-type: {name!r}")
+            continue
+        prefix = "template" if "data-template" in tag else "example"
+        variants = ("",) if "data-single" in tag else VARIANTS
+        for variant in variants:
+            filename = f"{prefix}-{name}{variant}.html"
+            reachable.add(filename)
+            if not (ASSET_DIR / filename).is_file():
+                errors.append(f"gallery tab {name!r} is missing {filename}")
+    if not reachable:
         errors.append("gallery has no data-type tabs")
         return
-    reachable = {f"example-{name}{variant}.html" for name in types for variant in VARIANTS}
     on_disk = {path.name for path in ASSET_DIR.glob("example-*.html")}
     for name in sorted(on_disk - reachable):
         errors.append(f"gallery cannot reach shipped example {name}; add a tab to assets/index.html")
-    for name in sorted(types):
-        if f"example-{name}.html" not in on_disk:
-            errors.append(f"gallery tab {name!r} points at a missing example-{name}.html")
     # Parse eyebrow numbers and parent-type bindings from tab buttons.
     # Independent tabs carry a bare number and form a contiguous ascending
     # 01..N sequence in document order. A variant (data-parent-type) carries
@@ -415,25 +474,6 @@ def check_gallery(errors: list[str]) -> None:
                 f"the next variant of {parent!r} must be {tab_eyebrows[parent] + next_letter!r}"
             )
         next_letter = chr(ord(tab_suffixes[t] or next_letter) + 1)
-    # Detect data-single types so we can skip the three-variant check for them.
-    single_types: set[str] = set()
-    for btn in re.finditer(r"<button[^>]+>", source):
-        tag = btn.group(0)
-        if "data-single" in tag:
-            tm = re.search(r'data-type="([^"]+)"', tag)
-            if tm:
-                single_types.add(tm.group(1))
-    # Verify that every non-single gallery tab has dark and full variants on disk.
-    for name in sorted(types):
-        if name in single_types:
-            continue
-        for variant in ("-dark", "-full"):
-            fname = f"example-{name}{variant}.html"
-            if fname not in on_disk:
-                errors.append(
-                    f"gallery tab {name!r} is missing {fname}; "
-                    "add the variant or mark the tab data-single"
-                )
 
 
 def check_gallery_type_parity(errors: list[str], gallery: Path, references: Path) -> None:
@@ -1845,6 +1885,11 @@ def main() -> int:
     check_onboarding_user_verification(
         errors, ONBOARDING_REFERENCE.read_text(encoding="utf-8")
     )
+    check_unattended_style_gate(
+        errors,
+        SKILL.read_text(encoding="utf-8"),
+        ONBOARDING_REFERENCE.read_text(encoding="utf-8"),
+    )
     check_line_dark_skin(errors, LINE_DARK_EXAMPLE.read_text(encoding="utf-8"))
     check_loop_station_origin(
         errors,
@@ -1874,7 +1919,8 @@ def main() -> int:
         "reference links and style-guide anchors, asset citations, packaged support "
         "files, routing surfaces, size-preset surfaces, "
         "manifest descriptions, Factory install contract, type-count routing, "
-        "High-Level invariants, onboarding trust boundary, Line dark-skin contract, "
+        "High-Level invariants, onboarding trust boundary, unattended style gate, "
+        "Line dark-skin contract, "
         "Loop station origin, "
         "font-link parity, title fallback order, type-ramp contract, registered legacy "
         "type sizes, split routing, export surface parity"

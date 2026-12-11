@@ -49,7 +49,9 @@ Ten invariants:
    since paint inherits. Hex may carry alpha; rgb() counts as rgba();
    hsl()/hsla() is converted and held to the accent within whole-number
    rounding; var() resolves through every custom property the document
-   declares, unscoped. A rule counts on an element its selector matches:
+   declares, unscoped; CSS `color` combined with `currentColor` in fill or
+   stroke (including across `<g>`, `<a>`, `<switch>`, `<svg>` and page
+   ancestors) counts too. A rule counts on an element its selector matches:
    the subject by type, class, id and attribute, every other compound on
    a strict ancestor, in order. A type-only rule reaches every element of
    that type.
@@ -178,6 +180,23 @@ PAINT_DECL_RE = re.compile(
     r"(?:^|[{;])\s*(?:fill|stroke)\s*:\s*([^;}{]+)",
     re.IGNORECASE,
 )
+COLOR_DECL_RE = re.compile(
+    r"(?:^|[{;])\s*color\s*:\s*([^;}{]+)",
+    re.IGNORECASE,
+)
+CURRENTCOLOR_RE = re.compile(
+    r"(?<![\w#-])currentcolor(?![\w-])",
+    re.IGNORECASE,
+)
+CSS_ESCAPE_RE = re.compile(r"\\([0-9a-fA-F]{1,6}[ \t\r\n\f]?|[^\r\n\f])")
+CONTAINER_OPEN_RE = re.compile(
+    r"<(?P<tag>g|a|switch)\b(?P<attrs>" + TAG_BODY + r"*?)(?P<selfclose>/?)>",
+    re.IGNORECASE,
+)
+CONTAINER_CLOSE_RE = re.compile(
+    r"</(?P<tag>g|a|switch)\s*>",
+    re.IGNORECASE,
+)
 STROKE_DECL_RE = re.compile(r"(?:^|[{;])\s*stroke\s*:\s*([^;}{]+)", re.IGNORECASE)
 PAINT_PAIR_RE = re.compile(
     r"(?:^|[{;])\s*(fill|stroke)\s*:\s*([^;}{]+)", re.IGNORECASE)
@@ -226,7 +245,7 @@ HUE_DEGREES = {"deg": 1.0, "grad": 0.9, "rad": 180 / math.pi, "turn": 360.0}
 # or down) converts to within 4.1 of it on a 0-255 channel.
 HSL_TOLERANCE = 4.5
 VAR_REF_RE = re.compile(r"var\(\s*(--[\w-]+)", re.IGNORECASE)
-CUSTOM_PROP_RE = re.compile(r"(?<![\w-])(--[\w-]+)\s*:\s*([^;{}<>\"']*)")
+CUSTOM_PROP_RE = re.compile(r"(?<![\w-])(--[\w-]+)\s*:\s*([^;{}]*)")
 COMPOUND_RE = re.compile(r"(?:\[[^\]]*\]|\([^)]*\)|[^\s>+~\[\]()])+")
 ATTR_SELECTOR_RE = re.compile(
     r"\[\s*([\w:-]+)\s*(?:([~|^$*]?=)\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\]\"']+)))?"
@@ -302,6 +321,47 @@ def groups_of(source: str) -> list:
         found.append(GroupMatch(opened.start(), opened.group("attrs"),
                                 source[opened.end():], opened.end()))
     found.sort(key=lambda group: group.start())
+    return found
+
+
+def svg_containers_of(source: str) -> list:
+    """Every <g>, and every <a>/<switch> from the first <svg> onward, matched to its close.
+
+    Returns (tag, start, attrs_str, body_at, body_end) tuples in document order.
+    """
+    svg_found = re.search(r"<svg\b", source, re.IGNORECASE)
+    svg_start = svg_found.start() if svg_found is not None else 0
+    events = []
+    for match in CONTAINER_OPEN_RE.finditer(source):
+        tag = match.group("tag").lower()
+        if tag != "g" and match.start() < svg_start:
+            continue
+        events.append((match.start(), 0, tag, match))
+    for match in CONTAINER_CLOSE_RE.finditer(source):
+        tag = match.group("tag").lower()
+        if tag != "g" and match.start() < svg_start:
+            continue
+        events.append((match.start(), 1, tag, match))
+    events.sort(key=lambda event: (event[0], event[1]))
+    stack, found = [], []
+    for _position, kind, tag, match in events:
+        if kind == 0:
+            if match.group("selfclose"):
+                found.append((tag, match.start(), match.group("attrs"),
+                              match.end(), match.end()))
+            else:
+                stack.append((tag, match))
+        else:
+            for index in range(len(stack) - 1, -1, -1):
+                if stack[index][0] == tag:
+                    opened_tag, opened = stack.pop(index)
+                    found.append((opened_tag, opened.start(), opened.group("attrs"),
+                                  opened.end(), match.start()))
+                    break
+    for opened_tag, opened in stack:
+        found.append((opened_tag, opened.start(), opened.group("attrs"),
+                      opened.end(), len(source)))
+    found.sort(key=lambda entry: entry[1])
     return found
 
 
@@ -694,9 +754,44 @@ def bound_mark_draws(tag: str, attrs: dict) -> bool:
     return True
 
 
+def decode_css_escapes(text: str) -> str:
+    """Decode CSS Syntax Level 3 backslash escapes in a CSS value or declaration."""
+    if "\\" not in text:
+        return text
+
+    def replace(match) -> str:
+        token = match.group(1)
+        if token[0] in "0123456789abcdefABCDEF":
+            code = int(token.strip(), 16)
+            if code == 0 or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+                return "\uFFFD"
+            return chr(code)
+        return token
+
+    return CSS_ESCAPE_RE.sub(replace, text)
+
+
+def clean_css_value(value: str) -> str:
+    """Strip CSS comments and decode CSS backslash escapes in a value."""
+    return decode_css_escapes(blank_comments_outside_strings(value))
+
+
 def declared_paints(style: str) -> list:
-    return [match.group(1).strip()
-            for match in PAINT_DECL_RE.finditer(blank_css_comments(style))]
+    values = [match.group(1).strip()
+              for match in PAINT_DECL_RE.finditer(blank_css_comments(style))]
+    if "\\" in style or html.unescape(style) != style:
+        values.extend(match.group(1).strip()
+                      for match in PAINT_DECL_RE.finditer(blank_comments_outside_strings(style)))
+    return values
+
+
+def declared_colors(style: str) -> list:
+    values = [match.group(1).strip()
+              for match in COLOR_DECL_RE.finditer(blank_css_comments(style))]
+    if "\\" in style or html.unescape(style) != style:
+        values.extend(match.group(1).strip()
+                      for match in COLOR_DECL_RE.finditer(blank_comments_outside_strings(style)))
+    return values
 
 
 NEGATION_RE = re.compile(r":not\([^()]*\)", re.IGNORECASE)
@@ -720,33 +815,95 @@ def literal_accent(value: str) -> bool:
     return False
 
 
-def accent_properties(source: str) -> set:
-    """Custom properties whose value is, or refers on to, the accent.
+CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)(?:\]\]>|\Z)", re.DOTALL)
 
-    Declarations are read from the whole document, stylesheet and inline
-    style alike, with no scoping: a name set to the accent anywhere counts
-    everywhere it is used. A var() fallback is part of the value, so it is
-    read too.
+
+def decode_svg_text(text: str) -> str:
+    """Decode HTML character references in SVG foreign-content text outside CDATA."""
+    if "<![CDATA[" not in text:
+        return html.unescape(text)
+    parts = []
+    cursor = 0
+    for found in CDATA_RE.finditer(text):
+        parts.append(html.unescape(text[cursor:found.start()]))
+        parts.append(found.group(1))
+        cursor = found.end()
+    parts.append(html.unescape(text[cursor:]))
+    return "".join(parts)
+
+
+def style_body(match, document) -> str:
+    """CSS text a browser parses from one <style> block.
+
+    In HTML5, <style> inside SVG foreign content parses character references
+    outside CDATA sections before handing the text to CSS, whereas an HTML
+    <style> is raw text and keeps them literal.
     """
-    accent, used_by = set(), {}
-    for found in CUSTOM_PROP_RE.finditer(source):
-        name, value = found.group(1), found.group(2)
-        if literal_accent(value):
-            accent.add(name)
-        for used in VAR_REF_RE.findall(value):
-            used_by.setdefault(used, []).append(name)
-    queue = list(accent)
+    body = match.group("body")
+    if document is not None and match.start() in document.svg_scope:
+        return decode_svg_text(body)
+    return body
+
+
+def css_sources(source: str, document=None) -> list:
+    """Cleaned CSS from every <style> block and every element's inline style."""
+    if document is None and STYLE_RE.search(source):
+        document = SelectorDocument(source)
+    chunks = [clean_css_value(style_body(match, document))
+              for match in STYLE_RE.finditer(source)]
+    for match in OPEN_TAG_RE.finditer(source):
+        style = attrs_of(match.group("attrs")).get("style", "")
+        if style:
+            chunks.append(clean_css_value(style))
+    return chunks
+
+
+def matching_properties(source: str, matcher, document=None) -> set:
+    """Custom properties whose value matches, or refers on to a match.
+
+    Declarations are read from every <style> block and inline style in the
+    document, with comments stripped and CSS escapes decoded, unscoped: a
+    name set to a matching value anywhere counts everywhere it is used. A
+    var() fallback is part of the value, so it is read too.
+    """
+    matched, used_by = set(), {}
+    for chunk in css_sources(source, document):
+        for found in CUSTOM_PROP_RE.finditer(chunk):
+            name, value = found.group(1), found.group(2)
+            if matcher(value):
+                matched.add(name)
+            for used in VAR_REF_RE.findall(value):
+                used_by.setdefault(used, []).append(name)
+    queue = list(matched)
     while queue:
         for name in used_by.get(queue.pop(), ()):
-            if name not in accent:
-                accent.add(name)
+            if name not in matched:
+                matched.add(name)
                 queue.append(name)
-    return accent
+    return matched
+
+
+def accent_properties(source: str, document=None) -> set:
+    """Custom properties whose value is, or refers on to, the accent."""
+    return matching_properties(source, literal_accent, document)
+
+
+def currentcolor_properties(source: str, document=None) -> set:
+    """Custom properties whose value is, or refers on to, currentColor."""
+    return matching_properties(
+        source, lambda value: bool(CURRENTCOLOR_RE.search(value)), document)
 
 
 def is_accent(value: str, accent_vars: set) -> bool:
-    return literal_accent(value) or any(
-        name in accent_vars for name in VAR_REF_RE.findall(value))
+    cleaned = clean_css_value(value)
+    return literal_accent(cleaned) or any(
+        name in accent_vars for name in VAR_REF_RE.findall(cleaned))
+
+
+def is_currentcolor(value: str, cc_vars: set) -> bool:
+    cleaned = clean_css_value(value)
+    return bool(CURRENTCOLOR_RE.search(cleaned)) or any(
+        name in cc_vars for name in VAR_REF_RE.findall(cleaned))
 
 
 def compound_requirement(compound: str):
@@ -806,8 +963,10 @@ def selector_paints(source: str, document=None) -> list:
     ((property, value), ...)) entry per accepted rule alternative.
     """
     rules = []
+    if document is None and STYLE_RE.search(source):
+        document = SelectorDocument(source)
     for match in STYLE_RE.finditer(source):
-        css = blank_css_comments(match.group("body"))
+        css = blank_css_comments(style_body(match, document))
         for rule in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
             declared = [(property.lower(), value.strip().lower())
                         for property, value in PAINT_PAIR_RE.findall(rule.group(2))]
@@ -872,6 +1031,13 @@ def element_paints(attrs: dict) -> list:
     return values
 
 
+def element_colors(attrs: dict) -> list:
+    """CSS color values an element states itself, by attribute or inline style."""
+    values = [attrs["color"]] if "color" in attrs else []
+    values.extend(declared_colors(attrs.get("style", "")))
+    return values
+
+
 def stroke_paints(attrs: dict) -> list:
     """Stroke values an element states itself (attribute or inline style)."""
     values = [attrs["stroke"]] if "stroke" in attrs else []
@@ -884,6 +1050,20 @@ def wears_accent(tag: str, attrs: dict, chain: list, accent_vars: set, rules: li
                  at=None) -> bool:
     """Accent from the element's own attribute or inline style, or a <style> rule selecting it."""
     return any(is_accent(value, accent_vars) for value in element_paints(attrs)) \
+        or css_matches(tag, element_tokens(attrs), chain, rules, at)
+
+
+def wears_accent_color(tag: str, attrs: dict, chain: list, accent_vars: set,
+                       rules: list, at=None) -> bool:
+    """CSS color set to the accent on the element itself or via a matching <style> rule."""
+    return any(is_accent(value, accent_vars) for value in element_colors(attrs)) \
+        or css_matches(tag, element_tokens(attrs), chain, rules, at)
+
+
+def wears_currentcolor(tag: str, attrs: dict, chain: list, cc_vars: set,
+                       rules: list, at=None) -> bool:
+    """Fill or stroke referencing currentColor on the element itself or via a matching <style> rule."""
+    return any(is_currentcolor(value, cc_vars) for value in element_paints(attrs)) \
         or css_matches(tag, element_tokens(attrs), chain, rules, at)
 
 
@@ -942,7 +1122,7 @@ def mask_css_tokens(css: str) -> str:
 
 def css_blocks(css: str):
     """Yield top-level CSS (prelude, body) blocks, retaining nested blocks."""
-    css = blank_css_comments(css)
+    css = blank_comments_outside_strings(css)
     scanned = mask_css_tokens(css)
     start = 0
     depth = 0
@@ -962,7 +1142,15 @@ def css_blocks(css: str):
                 start = index + 1
 
 
-KEYFRAME_RE = re.compile(r"^@(?:-webkit-)?keyframes\s+([-\w]+)\b", re.IGNORECASE)
+CSS_QUOTED_NAME = r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')'''
+KEYFRAME_RE = re.compile(
+    r"^@(?:-webkit-)?keyframes\s+(" + CSS_QUOTED_NAME + r"|[-\w]+)\s*$",
+    re.IGNORECASE,
+)
+CSS_IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
+ANIMATION_TOKEN_RE = re.compile(
+    CSS_QUOTED_NAME + r"|[-+]?(?:\d*\.\d+|\d+)(?:[a-zA-Z%]+)?|[-\w]+",
+)
 KEYFRAME_LABEL_RE = re.compile(r"^(?:from|to|(?:100|0)(?:\.0*)?%)$", re.IGNORECASE)
 KEYFRAME_OPEN_RE = re.compile(
     r"(?:^|(?<=[{;}]))\s*(@(?:-(?:webkit|moz)-)?keyframes(?![-\w\x80-\U0010ffff])[^{};]*\{)",
@@ -994,15 +1182,26 @@ def mask_keyframes(css: str) -> str:
     return "".join(masked)
 
 
+def css_declarations(css: str):
+    """Read declaration values without splitting quoted strings at semicolons."""
+    css = blank_comments_outside_strings(css)
+    for part in re.finditer(r"[^;]+", mask_css_tokens(css)):
+        declaration = css[part.start():part.end()]
+        name, separator, value = declaration.partition(":")
+        if separator:
+            important = CSS_IMPORTANT_RE.search(value)
+            if important:
+                value = value[:important.start()]
+            yield name.strip().lower(), value.strip(), bool(important)
+
+
 def terminal_visibility(css: str):
     """Return terminal visibility for each independently animated property."""
     state = {}
-    for declaration in css.split(";"):
-        name, separator, value = declaration.partition(":")
-        if not separator:
+    for name, value, important in css_declarations(css):
+        if important:
             continue
-        name = name.strip().lower()
-        value = value.split("!", 1)[0].strip().lower()
+        value = value.lower()
         if name == "display":
             state["display"] = value == "none"
         elif name == "visibility":
@@ -1049,11 +1248,19 @@ def split_css_list(value: str) -> list:
     return [part for part in parts if part]
 
 
-def keyframe_visibility(source: str) -> dict:
+def animation_name(token: str) -> str:
+    if token.startswith(("'", '"')):
+        return token[1:-1]
+    if token.lower() in {"none", "initial", "inherit", "unset", "revert", "revert-layer"}:
+        return ""
+    return token
+
+
+def keyframe_visibility(source: str, document) -> dict:
     """Return explicit 0% and 100% visibility states for CSS keyframes."""
     found = {}
     for style in STYLE_RE.finditer(source):
-        for prelude, body in nested_css_blocks(style.group("body")):
+        for prelude, body in nested_css_blocks(style_body(style, document)):
             match = KEYFRAME_RE.match(prelude)
             if not match:
                 continue
@@ -1070,7 +1277,7 @@ def keyframe_visibility(source: str) -> dict:
                     values = frames.setdefault(position, {})
                     values.update(terminal_visibility(declarations))
             if frames:
-                found[match.group(1)] = frames
+                found[animation_name(match.group(1))] = frames
     return found
 
 
@@ -1096,47 +1303,51 @@ def animation_terminal_direction(direction: str, iterations: str):
 
 
 def declares_hidden_animation(css: str, keyframes: dict) -> bool:
-    """Whether a rule retains a definitely hidden terminal keyframe value."""
+    """Whether cascaded declarations retain a hidden terminal keyframe value."""
     state = {"name": [], "fill-mode": [], "direction": [], "iteration-count": []}
+    important_properties = set()
 
-    def set_list(prop, value):
-        parts = split_css_list(value)
-        state[prop] = [part.strip() if prop == "name" else part.strip().lower()
-                       for part in parts]
+    def remember(prop, values, important):
+        if important or prop not in important_properties:
+            state[prop] = values
+        if important:
+            important_properties.add(prop)
 
-    def shorthand_parts(value):
+    def shorthand_parts(value, important):
         names, fills, directions, counts = [], [], [], []
         for spec in split_css_list(value):
-            token_spec = re.sub(r"[\w-]+\([^)]*\)", " ", spec)
-            tokens = re.findall(r"[-+]?(?:\d*\.\d+|\d+)(?:[a-zA-Z%]+)?|[-\w]+",
-                                token_spec)
-            lowered = [token.lower() for token in tokens]
-            names.append(next((token for token in tokens if token in keyframes), ""))
+            token_spec = re.sub(
+                CSS_QUOTED_NAME + r"|[\w-]+\([^)]*\)",
+                lambda match: match.group() if match.group().startswith(("'", '"')) else " ",
+                spec,
+            )
+            tokens = ANIMATION_TOKEN_RE.findall(token_spec)
+            lowered = [token.lower() for token in tokens if not token.startswith(("'", '"'))]
+            names.append(next((name for name in map(animation_name, tokens) if name and name in keyframes), ""))
             fills.append(next((token for token in lowered
                                if token in {"forwards", "backwards", "both", "none"}), "none"))
             directions.append(next((token for token in lowered
                                     if token in {"normal", "reverse", "alternate", "alternate-reverse"}), "normal"))
             counts.append(next((token for token in lowered
                                 if token == "infinite" or re.fullmatch(r"\d+(?:\.\d+)?", token)), "1"))
-        state["name"], state["fill-mode"], state["direction"], state["iteration-count"] = (
-            names, fills, directions, counts)
+        for prop, values in zip(state, (names, fills, directions, counts)):
+            remember(prop, values, important)
 
-    for match in ANIMATION_DECL_RE.finditer(blank_css_comments(css)):
-        prop = match.group(1).lower().removeprefix("-webkit-")
-        value = match.group(2).strip()
+    for prop, value, important in css_declarations(css):
+        prop = prop.removeprefix("-webkit-")
         if prop == "animation":
-            shorthand_parts(value)
-        else:
-            longhand = prop.removeprefix("animation-")
-            if longhand in state:
-                set_list(longhand, value)
+            shorthand_parts(value, important)
+        elif prop.startswith("animation-") and (longhand := prop.removeprefix("animation-")) in state:
+            parts = split_css_list(value)
+            remember(longhand, [animation_name(part) if longhand == "name" else part.lower()
+                                for part in parts], important)
 
     names = state["name"]
     if not names:
         return False
     for index, name in enumerate(names):
         fill = state["fill-mode"][index % len(state["fill-mode"])] if state["fill-mode"] else "none"
-        if name not in keyframes or fill not in {"forwards", "both"}:
+        if not name or name not in keyframes or fill not in {"forwards", "both"}:
             continue
         direction = state["direction"][index % len(state["direction"])] if state["direction"] else "normal"
         count = state["iteration-count"][index % len(state["iteration-count"])] if state["iteration-count"] else "1"
@@ -1147,16 +1358,12 @@ def declares_hidden_animation(css: str, keyframes: dict) -> bool:
 
 
 def animation_selector_rules(source: str, keyframes: dict, document=None) -> list:
-    """Rules retaining a hidden animation endpoint, including nested blocks."""
+    """Animation declarations and matching selectors, ordered by specificity."""
     if not keyframes:
         return []
-    return selector_rules(
-        source,
-        lambda body: declares_hidden_animation(body, keyframes),
-        document,
-        lambda css: ((prelude, body) for prelude, body in nested_css_blocks(css)
-                     if not prelude.lstrip().startswith("@")),
-    )
+    rules = selector_rules(source, lambda body: ANIMATION_DECL_RE.search(blank_css_comments(body)),
+                           document, with_declarations=True)
+    return sorted(rules, key=lambda rule: rule[-2])
 
 
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
@@ -1383,13 +1590,12 @@ def sibling_positions(compounds: list, relations: list, document) -> set:
 
 
 def style_rule_blocks(css: str):
-    css = mask_keyframes(blank_css_comments(css))
+    css = mask_keyframes(css)
     for rule in re.finditer(r"([^{};]+)\{([^{}]*)\}", mask_css_tokens(css)):
         yield css[rule.start(1):rule.end(1)], css[rule.start(2):rule.end(2)]
 
 
-def selector_rules(source: str, wanted, document=None,
-                   blocks_of=style_rule_blocks) -> list:
+def selector_rules(source: str, wanted, document=None, *, with_declarations=False) -> list:
     """(type, subject tokens, ancestors, sibling positions) for accepted rules.
 
     The subject compound must match the element itself, by type when it
@@ -1400,28 +1606,44 @@ def selector_rules(source: str, wanted, document=None,
     HTML where implicit end tags can change the parsed structure.
     """
     rules = []
+    if document is None and STYLE_RE.search(source):
+        document = SelectorDocument(source)
     for match in STYLE_RE.finditer(source):
-        for prelude, body in blocks_of(match.group("body")):
-            if not wanted(body):
-                continue
-            for compounds, relations in selector_steps(prelude):
-                kinds = [compound_kind(compound) for compound in compounds]
-                if not kinds:
+        body = style_body(match, document)
+        if with_declarations:
+            variants = [blank_comments_outside_strings(body)]
+        else:
+            variants = [blank_css_comments(body)]
+        if not with_declarations and ("\\" in body or html.unescape(body) != body):
+            variants.append(blank_comments_outside_strings(body))
+        for css in variants:
+            for prelude, declarations in style_rule_blocks(css):
+                if not wanted(declarations):
                     continue
-                if any(relation in ("+", "~") for relation in relations):
-                    if document is None:
-                        document = SelectorDocument(source)
-                    positions = sibling_positions(compounds, relations, document)
-                    last_sibling = max(index for index, relation in enumerate(relations)
-                                       if relation in ("+", "~"))
-                    suffix = [sibling_kind(compound)
-                              for compound in compounds[last_sibling + 1:-1]]
-                    rules.append(sibling_kind(compounds[-1])
-                                 + (suffix, (positions, document.nodes)))
-                    continue
-                ancestors = [
-                    kind for kind in kinds[:-1] if kind != (None, frozenset())]
-                rules.append(kinds[-1] + (ancestors, None))
+                for compounds, relations in selector_steps(prelude):
+                    kinds = [compound_kind(compound) for compound in compounds]
+                    if not kinds:
+                        continue
+                    extra = ()
+                    if with_declarations:
+                        tokens = [token for _, required in kinds for token in required]
+                        ids = sum(token.startswith("#") for token in tokens)
+                        elements = sum(kind is not None for kind, _ in kinds)
+                        extra = ((ids, len(tokens) - ids, elements), declarations)
+                    if any(relation in ("+", "~") for relation in relations):
+                        if document is None:
+                            document = SelectorDocument(source)
+                        positions = sibling_positions(compounds, relations, document)
+                        last_sibling = max(index for index, relation in enumerate(relations)
+                                           if relation in ("+", "~"))
+                        suffix = [sibling_kind(compound)
+                                  for compound in compounds[last_sibling + 1:-1]]
+                        rules.append(sibling_kind(compounds[-1])
+                                     + (suffix, (positions, document.nodes)) + extra)
+                        continue
+                    ancestors = [
+                        kind for kind in kinds[:-1] if kind != (None, frozenset())]
+                    rules.append(kinds[-1] + (ancestors, None) + extra)
     return rules
 
 
@@ -1508,30 +1730,39 @@ def view_x_span(source: str) -> tuple:
 
 
 def parse_series(source: str, findings: list, name: str) -> list:
-    accent_vars = accent_properties(source)
+    document = SelectorDocument(source)
+    accent_vars = accent_properties(source, document)
+    cc_vars = currentcolor_properties(source, document)
     paper = figure_paper(source)
     hidden = nonrendering_spans(source)
     series = []
     groups = groups_of(source)
-    document = SelectorDocument(source)
+    containers = svg_containers_of(source)
     paint_rules = selector_paints(source, document)
     # fail closed: no cascade, so a later rule that restores visibility does not clear a hide
     hide_rules = selector_rules(source, lambda css: declares_hidden(css, ("opacity",)), document)
-    keyframes = keyframe_visibility(source)
-    animation_hide_rules = animation_selector_rules(source, keyframes, document)
+    keyframes = keyframe_visibility(source, document)
+    animation_rules = animation_selector_rules(source, keyframes, document)
 
     def hides_mark(tag, attrs, chain, at=None):
         tokens = element_tokens(attrs)
-        inline = blank_css_comments(attrs.get("style", ""))
-        return (hides(attrs, ("opacity",))
-                or (bool(keyframes) and declares_hidden_animation(inline, keyframes))
-                or css_matches(tag, tokens, chain, hide_rules, at)
-                or css_matches(tag, tokens, chain, animation_hide_rules, at))
+        if hides(attrs, ("opacity",)) or css_matches(tag, tokens, chain, hide_rules, at):
+            return True
+        if not keyframes:
+            return False
+        declarations = [css for kind, subject, ancestors, positions, _, css in animation_rules
+                        if rule_selects(kind, subject, ancestors, positions, tag, tokens, chain, at)]
+        declarations.append(attrs.get("style", ""))
+        return declares_hidden_animation(";".join(declarations), keyframes)
 
     label_hide_rules = selector_rules(
         source, lambda css: declares_hidden(css, ("opacity", "fill-opacity")), document)
     accent_rules = selector_rules(source, lambda css: any(
         is_accent(value, accent_vars) for value in declared_paints(css)), document)
+    accent_color_rules = selector_rules(source, lambda css: any(
+        is_accent(value, accent_vars) for value in declared_colors(css)), document)
+    cc_rules = selector_rules(source, lambda css: any(
+        is_currentcolor(value, cc_vars) for value in declared_paints(css)), document)
     page = svg_ancestors(source)
     outer = [(tag, element_tokens(attrs)) for tag, attrs in page]
     page_positions = []
@@ -1542,6 +1773,20 @@ def parse_series(source: str, findings: list, name: str) -> list:
     page_positions.reverse()
     if len(page_positions) != len(page):
         page_positions = [None] * len(page)
+    # HTML always implies <html> and <body> around <svg> when omitted, so
+    # rules like `body { color: #bf4520 }` reach the figure even in fragments.
+    explicit_page_tags = {tag for tag, _attrs in page}
+    implied = []
+    if page and "html" not in explicit_page_tags:
+        implied.append(("html", {}))
+    if page and "body" not in explicit_page_tags:
+        implied.append(("body", {}))
+    if implied:
+        insert_at = 1 if page and page[0][0] == "html" else 0
+        page = page[:insert_at] + implied + page[insert_at:]
+        outer = outer[:insert_at] + [(tag, set()) for tag, _attrs in implied] + outer[insert_at:]
+        page_positions = (page_positions[:insert_at] + [None] * len(implied)
+                          + page_positions[insert_at:])
     # Hiding or painting the <svg> or a page element around it reaches every
     # series. Only whole-element opacity counts: a box with fill-opacity 0
     # still draws its stroke.
@@ -1550,18 +1795,38 @@ def parse_series(source: str, findings: list, name: str) -> list:
     page_accent = any(wears_accent(tag, attrs, outer[:index], accent_vars, accent_rules,
                                   page_positions[index])
                       for index, (tag, attrs) in enumerate(page))
-    # Each group's strict ancestors, outermost first, and whether it or one
-    # of them wears the accent, which every series inside inherits.
-    around, accented, stack = {}, {}, []
-    for group in groups:
-        while stack and stack[-1][0] <= group.start():
+    page_accent_color = any(
+        wears_accent_color(tag, attrs, outer[:index], accent_vars, accent_color_rules,
+                           page_positions[index])
+        for index, (tag, attrs) in enumerate(page))
+    page_cc = any(
+        wears_currentcolor(tag, attrs, outer[:index], cc_vars, cc_rules,
+                           page_positions[index])
+        for index, (tag, attrs) in enumerate(page))
+    # Each SVG container's (<g>, <a>, <switch>) strict ancestors, outermost
+    # first, and whether it or one of them wears the accent (or inherits
+    # accent `color` / `currentColor` paint), which every series inside inherits.
+    around, accented, accent_colored, currentcolored, stack = {}, {}, {}, {}, []
+    for ctag, cstart, cattrs_raw, _cbody_at, cbody_end in containers:
+        while stack and stack[-1][0] <= cstart:
             stack.pop()
-        gattrs = attrs_of(group.group("attrs"))
-        around[group.start()] = outer + [entry for _end, entry, _accent in stack]
-        accented[group.start()] = (stack[-1][2] if stack else page_accent) or wears_accent(
-            "g", gattrs, around[group.start()], accent_vars, accent_rules, group.start())
-        stack.append((group.body_at() + len(group.group("body")),
-                      ("g", element_tokens(gattrs)), accented[group.start()]))
+        cattrs = attrs_of(cattrs_raw)
+        around[cstart] = outer + [entry for _end, entry, *_flags in stack]
+        accented[cstart] = (stack[-1][2] if stack else page_accent) or wears_accent(
+            ctag, cattrs, around[cstart], accent_vars, accent_rules, cstart)
+        accent_colored[cstart] = (
+            stack[-1][3] if stack else page_accent_color
+        ) or wears_accent_color(
+            ctag, cattrs, around[cstart], accent_vars, accent_color_rules, cstart)
+        currentcolored[cstart] = (
+            stack[-1][4] if stack else page_cc
+        ) or wears_currentcolor(
+            ctag, cattrs, around[cstart], cc_vars, cc_rules, cstart)
+        stack.append((cbody_end,
+                      (ctag, element_tokens(cattrs)),
+                      accented[cstart],
+                      accent_colored[cstart],
+                      currentcolored[cstart]))
     # Groups that stop everything inside them drawing.
     hiding = [(group.body_at(), group.body_at() + len(group.group("body")))
               for group in groups
@@ -1660,13 +1925,38 @@ def parse_series(source: str, findings: list, name: str) -> list:
         drawn = True
         body_end = body_at + len(body)
         series_chain = around[match.start()] + [("g", element_tokens(attrs))]
-        inner = [(group.body_at(), group.body_at() + len(group.group("body")),
-                  ("g", element_tokens(attrs_of(group.group("attrs")))))
-                 for group in groups if body_at <= group.start() < body_end]
+        inner = [(cbody_at, cbody_end,
+                  (ctag, element_tokens(attrs_of(cattrs_raw))),
+                  cstart)
+                 for ctag, cstart, cattrs_raw, cbody_at, cbody_end in containers
+                 if body_at <= cstart < body_end]
 
         def chain_at(offset: int) -> list:
             """Strict ancestors of the element starting at `offset`, outermost first."""
-            return series_chain + [entry for start, end, entry in inner if start <= offset < end]
+            return series_chain + [entry for start, end, entry, _gstart in inner
+                                   if start <= offset < end]
+
+        def mark_wears_accent(mark) -> bool:
+            tag = mark.group("tag").lower()
+            mattrs = attrs_of(mark.group("attrs"))
+            at = body_at + mark.start()
+            chain = chain_at(at)
+            if wears_accent(tag, mattrs, chain, accent_vars, accent_rules, at):
+                return True
+            has_accent_color = (
+                accent_colored[match.start()]
+                or any(accent_colored[gstart] for start, end, _entry, gstart in inner
+                       if start <= at < end)
+                or wears_accent_color(tag, mattrs, chain, accent_vars, accent_color_rules, at)
+            )
+            if not has_accent_color:
+                return False
+            return (
+                currentcolored[match.start()]
+                or any(currentcolored[gstart] for start, end, _entry, gstart in inner
+                       if start <= at < end)
+                or wears_currentcolor(tag, mattrs, chain, cc_vars, cc_rules, at)
+            )
 
         for mark in OPEN_TAG_RE.finditer(body):
             mattrs = attrs_of(mark.group("attrs"))
@@ -1728,9 +2018,7 @@ def parse_series(source: str, findings: list, name: str) -> list:
         # around it and any nested group count, and so does any shape the
         # series draws, not only the rect/line/circle marks bound above.
         accent = accented[match.start()] or any(
-            wears_accent(mark.group("tag").lower(), attrs_of(mark.group("attrs")),
-                         chain_at(body_at + mark.start()), accent_vars, accent_rules,
-                         body_at + mark.start())
+            mark_wears_accent(mark)
             for mark in OPEN_TAG_RE.finditer(body)
             if mark.group("tag").lower() not in NON_MARK_TAGS
         )

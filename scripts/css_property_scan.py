@@ -11,6 +11,8 @@ from html import unescape
 from html.parser import HTMLParser
 import re
 
+from html_comments import TokenizerComments
+
 
 ESCAPE = r"\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?|[^\r\n\f])"
 ESCAPE_RE = re.compile(ESCAPE)
@@ -152,7 +154,7 @@ def has_escaped_property(css: str, *, inline: bool = False) -> bool:
     return False
 
 
-class _Styles(HTMLParser):
+class _Styles(TokenizerComments, HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
         self.elements: list[tuple[str, str, bool]] = []
@@ -322,6 +324,48 @@ class _Styles(HTMLParser):
         self.close()
         if self.style is not None:
             self.handle_endtag("style")
+
+
+def scan_css_string(css: str, start: int) -> int:
+    """Scan a CSS string starting at quote index *start*; unescaped newline ends a bad-string."""
+    quote = css[start]
+    i = start + 1
+    n = len(css)
+    while i < n:
+        ch = css[i]
+        if ch == "\\":
+            if i + 2 < n and css[i + 1 : i + 3] == "\r\n":
+                i += 3
+            else:
+                i = min(n, i + 2)
+        elif ch == quote:
+            return i + 1
+        elif ch in "\n\r\f":
+            return i
+        else:
+            i += 1
+    return n
+
+
+def scan_unquoted_url(css: str, open_paren: int) -> int | None:
+    """If *open_paren* starts an unquoted url(...), return the index past its end; else None."""
+    n = len(css)
+    j = open_paren + 1
+    while j < n and css[j] in " \t\n\r\f":
+        j += 1
+    if j < n and css[j] in "\"'":
+        return None
+    while j < n:
+        ch = css[j]
+        if ch == "\\":
+            j = min(n, j + 2)
+        elif ch == ")":
+            return j + 1
+        elif ch in "\n\r\f":
+            return j
+        else:
+            j += 1
+    return n
 
 
 def escaped_property_findings(source: str) -> list[str]:

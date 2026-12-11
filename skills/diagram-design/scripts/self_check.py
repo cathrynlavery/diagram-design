@@ -7,7 +7,7 @@ Ships inside the skill so an installed agent can verify its own output:
 
 Checks the accessible-SVG contract, the single-file safety rules (no remote
 assets beyond the approved Google Fonts stylesheet, no executable attributes,
-no scripts other than the one canonical motion controller), document
+at most one canonical motion or exploration controller), document
 completeness (a truncated or mojibake file is rejected rather than passed),
 painted content
 staying inside each SVG's viewBox, text inside a visible box staying within
@@ -32,6 +32,10 @@ from urllib.parse import urlparse
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 MOTION_TEMPLATE = SKILL_DIR / "assets" / "template-motion.html"
+CONTROLLER_TEMPLATES = {
+    "data-diagram-controls": MOTION_TEMPLATE,
+    "data-diagram-explore": SKILL_DIR / "assets" / "template-explore.html",
+}
 MODES = {"none", "reveal", "step", "loop"}
 ACTIONS = {"play", "pause", "replay", "prev", "next"}
 ASCII_DECIMAL_RE = re.compile(r"^[0-9]+$")
@@ -168,6 +172,16 @@ class DiagramParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.roots: list[dict[str, str]] = []
+        self.explore_roots = 0
+        self.explore_svgs = 0
+        self.explore_details: list[dict[str, str]] = []
+        self.explore_statuses: list[dict[str, str]] = []
+        self._detail_captures: list[tuple[int, dict[str, str]]] = []
+        self._unreadable_depths: list[int] = []
+        self.explore_nodes: list[str] = []
+        self.explore_filters: list[str] = []
+        self.explore_edges: list[dict[str, str]] = []
+        self._explore_root_depth: int | None = None
         self.items: list[dict[str, str]] = []
         self.actions: set[str] = set()
         self.controls = 0
@@ -208,6 +222,29 @@ class DiagramParser(HTMLParser):
                 self.references.append((tag, data.get("rel", ""), value))
             if key in CSS_REFERENCE_ATTRS:
                 self.css_attributes.append(value)
+        if tag in {"dt", "dd"}:
+            self._close_open_term()
+        if "data-explore-root" in data:
+            self.explore_roots += 1
+            self._explore_root_depth = len(self._element_stack)
+        if self._explore_root_depth is not None:
+            if "hidden" in data or data.get("aria-hidden") == "true" or tag in {"script", "style", "dt"}:
+                self._unreadable_depths.append(len(self._element_stack))
+            if "data-detail" in data:
+                detail = {"node": data["data-detail"], "text": ""}
+                self.explore_details.append(detail)
+                self._detail_captures.append((len(self._element_stack), detail))
+            if "data-status" in data:
+                self.explore_statuses.append(data)
+            if tag == "input" and data.get("type", "").lower() == "checkbox" and "data-filter" in data:
+                self.explore_filters.append(data["data-filter"])
+            if tag == "svg" and self._svg_depth == 0:
+                self.explore_svgs += 1
+            if tag == "g" and self._svg_depth:
+                if "data-node" in data:
+                    self.explore_nodes.append(data["data-node"])
+                if any(key in data for key in ("data-from", "data-to", "data-kind")):
+                    self.explore_edges.append(data)
         if "data-motion-root" in data:
             self.roots.append(data)
             if self._motion_root_depth is None:
@@ -265,8 +302,28 @@ class DiagramParser(HTMLParser):
                 self._current_svg = None
         for index in range(len(self._element_stack) - 1, -1, -1):
             if self._element_stack[index] == tag:
-                del self._element_stack[index:]
+                self._truncate_stack(index)
                 break
+
+    def _close_open_term(self) -> None:
+        for index in range(len(self._element_stack) - 1, -1, -1):
+            if self._element_stack[index] == "dl":
+                return
+            if self._element_stack[index] == "dt":
+                self._truncate_stack(index)
+                return
+
+    def _truncate_stack(self, index: int) -> None:
+        del self._element_stack[index:]
+        self._detail_captures = [
+            (depth, detail) for depth, detail in self._detail_captures
+            if depth < len(self._element_stack)
+        ]
+        self._unreadable_depths = [
+            depth for depth in self._unreadable_depths if depth < len(self._element_stack)
+        ]
+        if self._explore_root_depth is not None and len(self._element_stack) <= self._explore_root_depth:
+            self._explore_root_depth = None
         if (
             self._motion_root_depth is not None
             and len(self._element_stack) <= self._motion_root_depth
@@ -279,6 +336,9 @@ class DiagramParser(HTMLParser):
             self._controls_depth = None
 
     def handle_data(self, data: str) -> None:
+        if not self._unreadable_depths:
+            for _depth, detail in self._detail_captures:
+                detail["text"] += data
         if self._current_script is not None:
             body = self._current_script["body"]
             assert isinstance(body, list)
@@ -536,15 +596,15 @@ def check_css_references(parser: DiagramParser, errors: list[str]) -> None:
         errors.append("remote reference in CSS is not allowed")
 
 
-def canonical_controller() -> str:
-    if not MOTION_TEMPLATE.is_file():
+def canonical_controller(template: Path) -> str:
+    if not template.is_file():
         raise RuntimeError(
-            f"cannot find the canonical controller at {MOTION_TEMPLATE}; "
+            f"cannot find the canonical controller at {template}; "
             "run self_check.py from its shipped location inside the skill"
         )
-    parser = parsed_document(MOTION_TEMPLATE.read_text(encoding="utf-8"))
+    parser = parsed_document(template.read_text(encoding="utf-8"))
     if len(parser.scripts) != 1 or not parser.scripts[0]["closed"]:
-        raise RuntimeError("template-motion.html must contain one closed controller")
+        raise RuntimeError(f"{template.name} must contain one closed controller")
     body = parser.scripts[0]["body"]
     assert isinstance(body, list)
     return normalized_controller("".join(body))
@@ -1080,14 +1140,70 @@ def check_scripts(parser: DiagramParser, errors: list[str]) -> None:
         assert isinstance(attrs, dict) and isinstance(attr_names, list) and isinstance(body, list)
         if not script["closed"]:
             errors.append(f"script {number} must have a closing script tag")
-        if attr_names != ["data-diagram-controls"] or attrs.get("data-diagram-controls") != "":
-            errors.append(f"script {number} must carry only the canonical data-diagram-controls attribute")
+        if len(attr_names) != 1 or attr_names[0] not in CONTROLLER_TEMPLATES or attrs[attr_names[0]] != "":
+            errors.append(
+                f"script {number} must carry only the canonical data-diagram-controls attribute "
+                "or data-diagram-explore attribute"
+            )
             continue
+        template = CONTROLLER_TEMPLATES[attr_names[0]]
         try:
-            if normalized_controller("".join(body)) != canonical_controller():
-                errors.append(f"script {number} must exactly match the controller in template-motion.html")
+            if normalized_controller("".join(body)) != canonical_controller(template):
+                errors.append(f"script {number} must exactly match the controller in {template.name}")
         except RuntimeError as exc:
             errors.append(str(exc))
+
+
+def check_exploration(parser: DiagramParser, errors: list[str]) -> None:
+    if parser.explore_roots != 1:
+        errors.append(f"expected exactly one data-explore-root; found {parser.explore_roots}")
+    if parser.explore_svgs != 1:
+        errors.append(f"expected one diagram SVG inside data-explore-root; found {parser.explore_svgs}")
+    if not any("data-diagram-explore" in script["attrs"] for script in parser.scripts):
+        errors.append("data-explore-root needs the canonical data-diagram-explore controller")
+    if parser.roots:
+        errors.append("exploration and motion cannot share the same document")
+    ids = Counter(parser.explore_nodes)
+    if not ids:
+        errors.append("exploration needs at least one SVG group with data-node")
+    for node, count in ids.items():
+        if not node.strip() or node != node.strip():
+            errors.append(f"invalid data-node ID: {node!r}")
+        if count > 1:
+            errors.append(f"duplicate data-node ID: {node!r}")
+    details = Counter(detail["node"] for detail in parser.explore_details)
+    for node in sorted(ids.keys() | details.keys()):
+        if node not in ids:
+            errors.append(f"data-detail references unknown node: {node!r}")
+        if details[node] != 1:
+            errors.append(f"expected one data-detail description per node: {node!r}")
+    for detail in parser.explore_details:
+        if not detail["text"].strip():
+            errors.append(f"data-detail needs a readable description: {detail['node']!r}")
+    if len(parser.explore_statuses) != 1:
+        errors.append("exploration needs exactly one data-status element inside data-explore-root")
+    for status in parser.explore_statuses:
+        if status.get("role") != "status":
+            errors.append('data-status needs role="status"')
+        for attribute in ("data-overview", "data-none"):
+            if not status.get(attribute, "").strip():
+                errors.append(f"data-status needs nonempty {attribute}")
+        if "data-explore-ui" not in status:
+            errors.append("data-status needs data-explore-ui")
+    if not parser.explore_edges:
+        errors.append("exploration needs at least one SVG edge group with data-from, data-to and data-kind")
+    kinds = {edge["data-kind"] for edge in parser.explore_edges if edge.get("data-kind")}
+    filters = Counter(parser.explore_filters)
+    for kind in sorted(kinds | filters.keys()):
+        if kind not in kinds or filters[kind] != 1:
+            errors.append(f"expected one filter per connection type: {kind!r}")
+    for number, edge in enumerate(parser.explore_edges, 1):
+        for key in ("data-from", "data-to"):
+            endpoint = edge.get(key, "")
+            if not endpoint or endpoint not in ids:
+                errors.append(f"exploration edge {number} has unknown {key} node {endpoint!r}")
+        if not edge.get("data-kind", "").strip():
+            errors.append(f"exploration edge {number} needs data-kind")
 
 
 def check_motion(parser: DiagramParser, source: str, errors: list[str]) -> None:
@@ -1193,7 +1309,10 @@ def verify(path: Path, offline: bool = False) -> list[str]:
     check_viewbox(source, errors)
     check_text_fit(source, errors)
     check_scripts(parser, errors)
-    check_motion(parser, source, errors)
+    if parser.explore_roots or any("data-diagram-explore" in script["attrs"] for script in parser.scripts):
+        check_exploration(parser, errors)
+    else:
+        check_motion(parser, source, errors)
     return errors
 
 

@@ -21,6 +21,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+from mobile_example import check_mobile_example  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills/diagram-design/SKILL.md"
 EXTRACT = ROOT / "skills/diagram-design/scripts/excalidraw_extract.py"
@@ -235,6 +237,129 @@ def check_nested_groups(tmp: Path) -> None:
     if groups.get("inner") != 2 or groups.get("outer") != 3:
         fail(f"nested Excalidraw groups were not both reported: {groups}")
     ok("nested groups keep the outer cluster and the inner cluster")
+
+    edge_only = tmp / "edge-only.excalidraw"
+    edge_only.write_text(
+        scene(
+            "edge-only",
+            [
+                {
+                    "id": "l",
+                    "type": "line",
+                    "x": 10,
+                    "y": 20,
+                    "width": 100,
+                    "height": 50,
+                    "angle": 0,
+                    "points": [[0, 0], [100, 50]],
+                }
+            ],
+        ),
+        encoding="utf-8",
+    )
+    edge_only_bounds = json.loads(run_extract([str(edge_only), "--json"]))["scene"]["bounds"]
+    if edge_only_bounds != {"x0": 10.0, "y0": 20.0, "x1": 110.0, "y1": 70.0}:
+        fail(f"edge-only Excalidraw bounds wrong: {edge_only_bounds}")
+    edge_only_digest = run_extract([str(edge_only)])
+    if "source canvas: 100×50 px" not in edge_only_digest:
+        fail(f"edge-only digest missed canvas dimensions: {edge_only_digest}")
+
+    extending = tmp / "edge-extends-node.excalidraw"
+    extending.write_text(
+        scene(
+            "extending",
+            [
+                {"id": "n", "type": "rectangle", "x": 0, "y": 0, "width": 80, "height": 40},
+                {
+                    "id": "a",
+                    "type": "arrow",
+                    "x": 80,
+                    "y": 20,
+                    "width": 220,
+                    "height": 180,
+                    "angle": 0,
+                    "points": [[0, 0], [220, 180]],
+                },
+            ],
+        ),
+        encoding="utf-8",
+    )
+    ext_bounds = json.loads(run_extract([str(extending), "--json"]))["scene"]["bounds"]
+    if ext_bounds != {"x0": 0.0, "y0": 0.0, "x1": 300.0, "y1": 200.0}:
+        fail(f"connector extending beyond node missed from bounds: {ext_bounds}")
+
+    # Two-endpoint fallback (no points, 45 deg rotation): diagonal 100x100 becomes
+    # a vertical ~141px segment (width ~0), not a 141x141 rotated rectangle.
+    rot_fallback = tmp / "rotated-fallback.excalidraw"
+    rot_fallback.write_text(
+        scene(
+            "rotated-fallback",
+            [
+                {
+                    "id": "r45",
+                    "type": "line",
+                    "x": 0,
+                    "y": 0,
+                    "width": 100,
+                    "height": 100,
+                    "angle": 0.7853981633974483,
+                }
+            ],
+        ),
+        encoding="utf-8",
+    )
+    r45 = json.loads(run_extract([str(rot_fallback), "--json"]))["scene"]["bounds"]
+    if abs(r45["x1"] - r45["x0"]) > 1e-6 or abs((r45["y1"] - r45["y0"]) - 141.421356237) > 1e-4:
+        fail(f"45-deg no-points fallback rotated 4 corners instead of 2 endpoints: {r45}")
+
+    # 180-deg rotated horizontal line snaps floating-point sin(pi) noise cleanly.
+    rot_180 = tmp / "rotated-180.excalidraw"
+    rot_180.write_text(
+        scene(
+            "rotated-180",
+            [
+                {
+                    "id": "r180",
+                    "type": "arrow",
+                    "x": 0,
+                    "y": 20,
+                    "width": 100,
+                    "height": 0,
+                    "angle": 3.141592653589793,
+                    "points": [[0, 0], [100, 0]],
+                }
+            ],
+        ),
+        encoding="utf-8",
+    )
+    r180_digest = run_extract([str(rot_180)])
+    if "- source canvas: 100×0 px" not in r180_digest or "aspect" in r180_digest:
+        fail(f"180-deg horizontal line leaked float noise into aspect: {r180_digest}")
+
+    # Small rotated line at large coordinates must not collapse to an empty box.
+    far_small = tmp / "far-small-rot.excalidraw"
+    far_small.write_text(
+        scene(
+            "far-small",
+            [
+                {
+                    "id": "fs",
+                    "type": "line",
+                    "x": 1e9,
+                    "y": 1e9,
+                    "width": 1,
+                    "height": 0,
+                    "angle": 0.7853981633974483,
+                    "points": [[0, 0], [1, 0]],
+                }
+            ],
+        ),
+        encoding="utf-8",
+    )
+    fs_bounds = json.loads(run_extract([str(far_small), "--json"]))["scene"]["bounds"]
+    if fs_bounds["x1"] <= fs_bounds["x0"] or fs_bounds["y1"] <= fs_bounds["y0"]:
+        fail(f"small rotated line at large coordinates collapsed to empty box: {fs_bounds}")
+    ok("lines and arrows contribute to source canvas bounds")
 
 
 def check_bindings_and_shapes(tmp: Path) -> None:
@@ -734,45 +859,6 @@ def check_docs_and_wiring() -> None:
     ok("reference, SKILL.md, command, prompt, and example stay in sync")
 
 
-def check_mobile_example() -> None:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        ok("worked example has the static mobile-containment contract (browser check runs in lint-render)")
-        return
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        context = browser.new_context(viewport={"width": 390, "height": 844})
-        context.route("http*", lambda route: route.abort())
-        page = context.new_page()
-        page.goto(EXAMPLE.resolve().as_uri(), wait_until="load")
-        facts = page.evaluate(
-            """
-            () => {
-              const documentElement = document.documentElement;
-              const svg = document.querySelector('svg');
-              const scroller = svg && svg.parentElement;
-              const overflow = scroller && getComputedStyle(scroller).overflowX;
-              return {
-                pageOverflow: documentElement.scrollWidth - documentElement.clientWidth,
-                svgWidth: svg ? svg.getBoundingClientRect().width : 0,
-                localScroller: Boolean(scroller &&
-                  (overflow === 'auto' || overflow === 'scroll') &&
-                  scroller.scrollWidth > scroller.clientWidth + 1),
-              };
-            }
-            """
-        )
-        browser.close()
-    if facts["pageOverflow"] > 1:
-        fail(f"worked example overflows the 390px page by {facts['pageOverflow']:.1f}px")
-    if facts["svgWidth"] < 900:
-        fail("worked example shrinks its labeled SVG below the 900px legibility floor")
-    if not facts["localScroller"]:
-        fail("worked example lacks a functioning local horizontal scroller at 390px")
-    ok("worked example is contained and locally scrollable at 390px")
-
-
 def check_json_nesting_diagnostic(tmp: Path) -> None:
     source = tmp / "deeply-nested.excalidraw"
     # Stay below the byte cap; JSON parser nesting limits vary across Python versions.
@@ -870,7 +956,7 @@ def main() -> int:
         check_errors_and_limits(tmp)
         check_legacy_stdout_encoding(tmp)
         check_docs_and_wiring()
-        check_mobile_example()
+        check_mobile_example(EXAMPLE, ok, fail)
     print("\nAll Excalidraw import gates passed.")
     return 0
 

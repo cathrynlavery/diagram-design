@@ -40,11 +40,11 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Manifest versions untouched and synchronized; valid marketplace paths; packaged skill | `python3 scripts/verify-plugin-package.py --require-no-bump origin/main` |
 | Claude marketplace and plugin schema, with warnings treated as errors | `claude plugin validate . --strict` |
 | Accessible SVG contract (unit tests for the a11y linter) | `python3 scripts/test-lint-a11y.py` |
-| No HTML comment in the skill trips the Hermes Agent install scanner's `html_comment_injection` rule (#482) | `python3 scripts/test-install-scan.py` |
+| No line in the skill trips the Hermes Agent install scanner's `html_comment_injection` (#482) or `send_to_url` (#585) rule | `python3 scripts/test-install-scan.py` |
 | Semantic-pattern routing | `python3 scripts/verify-semantic-motion.py --markdown-only` |
 | Animated-example structure and accessibility | `python3 scripts/verify-semantic-motion.py --example-only` |
 | Skin conformance of every example and template (colors, fonts, a11y, assets, scripts) | `python3 scripts/lint-skin.py --all --baseline` |
-| Skin token contrast: every text token clears 4.5:1 and every essential mark 3:1 on paper, light and dark, with translucent tokens composited first | `python3 scripts/test-verify-contrast.py && python3 scripts/verify-contrast.py` |
+| Skin token contrast: every text token clears 4.5:1 and every essential mark 3:1 on paper, light and dark, with translucent tokens composited first | `python3 scripts/test-verify-contrast.py && python3 scripts/verify-contrast.py && python3 scripts/verify-contrast.py --all-presets` |
 | Rendered-layout checker and shipped examples/templates | `python3 scripts/lint-render.py --self-test && python3 scripts/lint-render.py --all` |
 | Unit Grid equal cells, reading order, printed values, and movement | `python3 scripts/test-verify-unit-grid.py && python3 scripts/verify-unit-grid.py --all` |
 | Quantitative polar encoding and variant parity | `python3 scripts/test-verify-polar.py && python3 scripts/verify-polar.py` |
@@ -60,7 +60,7 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Sequence-oauth verifier behaves (pass + adversarial cases) | `python3 scripts/test-verify-sequence-oauth.py` |
 | draw.io import path (real extractor vs fixtures + docs sync) | `python3 scripts/verify-drawio-import.py && python3 scripts/test-verify-drawio-import.py` |
 | Mermaid import path (grammars, adversarial input, caps, docs sync) | `python3 scripts/verify-mermaid-import.py` |
-| Excalidraw import path (scenes, adversarial input, caps, docs sync) | `python3 scripts/verify-excalidraw-import.py && python3 scripts/test-verify-excalidraw-import.py` |
+| Excalidraw import path (scenes, adversarial input, caps, docs sync) | `python3 scripts/verify-excalidraw-import.py && python3 scripts/test-verify-excalidraw-import.py && python3 scripts/test-excalidraw-extract.py` |
 | PlantUML import path (sequence/class, adversarial input, caps, docs sync) | `python3 scripts/verify-plantuml-import.py && python3 scripts/test-verify-plantuml-import.py` |
 | Optional motion contract (fallbacks, controls, budgets, determinism) | `python3 scripts/test-verify-motion.py` |
 | Doctor diagnostics contract (env checks, script presence, routing wiring) | `python3 scripts/verify-doctor.py` |
@@ -71,7 +71,7 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Packaged PNG exporter's stalled-webfont fallback (window.stop on timeout, warning, normal load) | `python3 scripts/test-export-wait.py` (requires Playwright; skips without it) |
 | Packaged vector PDF exporter (exact viewBox bounds, sheet sizing, full-page, stalled-webfont fallback) | `python3 scripts/test-export-pdf.py` (requires Playwright; skips browser cases without it) |
 | Screenshot freshness checker behaves (CRLF checkout, real source drift, raw PNG digests) | `python3 scripts/test-verify-screenshot-freshness.py` |
-| README WebP previews match their PNGs, manifest, dimensions, and full-size links | `python3 scripts/test-build-readme-thumbs.py && python3 scripts/build-readme-thumbs.py --check` (requires `Pillow==12.1.1`) |
+| README WebP previews match their PNGs, manifest, dimensions, and full-size links | `python3 scripts/test-build-readme-thumbs.py && python3 scripts/build-readme-thumbs.py --check` (requires `Pillow==13.0.0`) |
 | Packaged output self-check behaves (pass + adversarial cases, including `--offline`) | `python3 scripts/test-self-check.py` |
 | Standalone SVG export carries CSS, namespaces defs IDs, and honors `--system-fonts` | `python3 scripts/test-export-svg-standalone.py` |
 | Label masks are never clipped by a node painted after them; connectors stay orthogonal, off node borders, corners, and each other, and on their own ports | `python3 scripts/verify-geometry.py --all` |
@@ -80,10 +80,10 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Architecture delta checker behaves (pass + adversarial cases) | `python3 scripts/test-verify-architecture-delta.py` |
 | Architecture containment IDs, parents, geometry, PaaS placement, and peerings | `python3 scripts/verify-architecture-containment.py --all` |
 | Architecture containment checker behaves (pass + adversarial cases) | `python3 scripts/test-verify-architecture-containment.py` |
-| Exploded examples are what the builder produces | `python3 scripts/build-exploded-examples.py --check` |
+| Exploded examples are what the builder produces, and its leader, label-collision, gap-raise and `--check` guards fire | `python3 scripts/build-exploded-examples.py --check && python3 scripts/test-build-exploded-examples.py` |
 | Exploded axonometric silhouettes match their declared boxes, gaps are equal, and labels sit in one clear column | `python3 scripts/verify-exploded.py --all` |
 | Exploded axonometric checker behaves (pass + adversarial cases) | `python3 scripts/test-verify-exploded.py` |
-| Axonometric plan examples are what the builder produces | `python3 scripts/build-axonometric-plan-examples.py --check` |
+| Axonometric plan examples are what the builder produces, and its depth-sort, phase-order and `--check` guards fire | `python3 scripts/build-axonometric-plan-examples.py --check && python3 scripts/test-build-axonometric-plan-examples.py` |
 | Axonometric plan boxes match their declared footprints, paint back to front, never overlap, and carry one clear tag each | `python3 scripts/verify-axonometric-plan.py --all` |
 | Axonometric plan checker behaves (pass + adversarial cases) | `python3 scripts/test-verify-axonometric-plan.py` |
 | SBGN maps are bipartite, compartment-contained, and under the Bruno ceiling | `python3 scripts/verify-sbgn.py --all` |
@@ -193,6 +193,7 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/verify-mermaid-import.py \
   && python3 scripts/verify-excalidraw-import.py \
   && python3 scripts/test-verify-excalidraw-import.py \
+  && python3 scripts/test-excalidraw-extract.py \
   && python3 scripts/verify-plantuml-import.py \
   && python3 scripts/test-verify-plantuml-import.py \
   && python3 scripts/test-verify-motion.py \
@@ -206,6 +207,7 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/build-readme-thumbs.py --check \
   && python3 scripts/test-verify-contrast.py \
   && python3 scripts/verify-contrast.py \
+  && python3 scripts/verify-contrast.py --all-presets \
   && python3 scripts/test-self-check.py \
   && python3 scripts/test-export-svg-standalone.py \
   && python3 scripts/verify-geometry.py --all \
@@ -215,9 +217,11 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/verify-architecture-containment.py --all \
   && python3 scripts/test-verify-architecture-containment.py \
   && python3 scripts/build-exploded-examples.py --check \
+  && python3 scripts/test-build-exploded-examples.py \
   && python3 scripts/verify-exploded.py --all \
   && python3 scripts/test-verify-exploded.py \
   && python3 scripts/build-axonometric-plan-examples.py --check \
+  && python3 scripts/test-build-axonometric-plan-examples.py \
   && python3 scripts/verify-axonometric-plan.py --all \
   && python3 scripts/test-verify-axonometric-plan.py \
   && python3 scripts/verify-sbgn.py --all \
@@ -272,7 +276,7 @@ python3 scripts/test-plugin-package.py \
 - **`lint-skin.py`:** the failure message names the file, line, and category (`color`, `font-family`, `a11y`, `external-asset`, `pure-black`, `script`). Colors must come from the palette in `skills/diagram-design/references/style-guide.md`; fonts from the allowed list; diagrams must satisfy the accessible SVG contract (see below). The linter also requires the SHA-pinned controller from `template-motion.html` verbatim and rejects remote resources, CSS `@import`, non-fragment CSS `url()`, event handlers, `srcdoc`, executable URLs, and extra scripts.
 - **`verify-*.py`:** the extractor's real behavior no longer matches its fixture or the documentation, or the reference/command/prompt wiring drifted. Fix the source of truth — do not widen a test to avoid a failure.
 - **`verify-screenshot-freshness.py`:** a canonical minimal-light example or its committed PNG changed without a synchronized catalog refresh. Before the first regeneration, install the renderer with `python3 -m pip install playwright && python3 -m playwright install chromium`. Then run `python3 scripts/render-canonical-screenshots.py`, inspect all 54 renders, and commit the updated PNGs plus `docs/screenshots/manifest.json`. The gate hashes example sources in their canonical LF form, so a checkout that converts LF to CRLF still passes; `scripts/test-verify-screenshot-freshness.py` covers that case, real source drift, and raw PNG digests.
-- **`build-readme-thumbs.py --check`:** a README preview is missing, stale, corrupt, the wrong size, orphaned, or no longer links to its full PNG. Install the pinned renderer with `python3 -m pip install Pillow==12.1.1`, run `python3 scripts/build-readme-thumbs.py`, inspect the preview changes, and commit the WebPs plus `docs/screenshots/thumbs/manifest.json`.
+- **`build-readme-thumbs.py --check`:** a README preview is missing, stale, corrupt, the wrong size, orphaned, or no longer links to its full PNG. Install the pinned renderer with `python3 -m pip install Pillow==13.0.0`, run `python3 scripts/build-readme-thumbs.py`, inspect the preview changes, and commit the WebPs plus `docs/screenshots/thumbs/manifest.json`.
 - **`verify-marimekko.py`:** a column is drawn off its category's share of the width, a segment off its series' share of the column, the columns do not share one plot height or one gutter, segments leave a gap or overlap, a series changes order between columns, a second segment wears the accent, anything positions a segment or a bound label from a `transform` attribute, an inline `style`, or a `<style>` rule, or a label, caption or key disagrees with the rect it binds. Fix the geometry or the declaration so they state one thing — never widen a column or pad a segment to fit a label, and never drop a category or a series to tidy the grid.
 - **`verify-slopegraph.py`:** the two axes disagree about scale or origin, or an endpoint is drawn somewhere other than where its own declared value belongs. Fix the coordinate, never the label — and never move a point to stop two endpoint labels colliding, because crowded labels mean the values really are close.
 - **`verify-streamgraph.py`:** a layer's drawn thickness disagrees with its declared values, the stack has a gap or overlap, the envelope drifts off its midline, a boundary curve bends away from where its vertices put it, or a legend entry prints a name other than the layer it binds. Fix the geometry or the declaration so they state one thing — never bridge a zero period, float a band to open room, or reshape a curve between vertices to smooth the story.
@@ -335,6 +339,8 @@ python3 scripts/lint-render.py <your-new-example.html>
 python3 scripts/lint-render.py --fonts --all           # measure with the real webfonts
 ```
 
+`--all` renders the files in up to four browsers at once, one per CPU. `--jobs 1` renders them one at a time in a single browser; the output is the same either way.
+
 Clipping is measured by paint, not geometry. `getBoundingClientRect()` on an SVG child ignores stroke width, markers and filter bleed, and knows nothing about `clip-path` or `overflow: visible`, so it both misses real clipping and invents clipping that isn't there. Instead each SVG is screenshot as authored and again with its `overflow` released, and the two are diffed: ink that appears outside was being cut off. Releases are staged (the SVG alone, then each clipping ancestor) so a wrapper release can't mask spill at the SVG's own edge, and an SVG authored `overflow: visible` inside a clipping wrapper is still checked. `--self-test` asserts all of that on 23 cases, over half of them cases that must *not* be flagged, and it also asserts the DOM is byte-identical after measuring.
 
 There are no golden images, so there is nothing to re-record and no PNGs in the repo for this gate. Network is cut at the browser's resolver, which covers WebSockets and anything else that bypasses request routing, with request routing as a second layer; `--fonts` excludes exactly the two Google Fonts hostnames and allows them only over HTTPS. Since the oracle is pixels, CI pins Playwright and its Chromium build rather than installing whatever is newest.
@@ -377,6 +383,8 @@ python3 scripts/lint-skin.py skills/diagram-design/assets/example-my-type.html
 New examples should be added to the gallery (`assets/index.html`) so they stay browsable.
 
 Motion is opt-in. Start from `skills/diagram-design/assets/template-motion.html`, follow `references/animation.md`, and run `python3 scripts/verify-motion.py <file>` plus `python3 scripts/test-verify-motion.py`. A motion file must preserve complete no-JavaScript, reduced-motion, print, screenshot, and export states. Keep the controller byte-for-byte identical to the template; changes require updating the canonical template, example, documentation, and adversarial tests together.
+
+Interactive topology documents also require exactly one in-root `data-detail` entry per node, with a readable description (the service name alone is insufficient). Keep exactly one in-root `data-status` element with `role="status"`, `data-explore-ui`, and nonempty `data-overview` and `data-none` announcements. Both the installed self-check and `verify-motion.py` enforce this contract.
 
 ## Design decisions (ADRs)
 
