@@ -599,6 +599,28 @@ def main() -> int:
     check_file("shipped zoned example", ZONED, 0)
     check_file("shipped sequence-oauth example", SEQUENCE_OAUTH, 0)
 
+    # Text labels: a `>` inside a quoted attribute is part of the tag, not the label.
+    label_cases = (
+        ("double-quoted outer attribute",
+         '<text data-note="a > b" x="176" y="261" font-size="8">HTTPS</text>', "HTTPS"),
+        ("single-quoted outer attribute",
+         "<text data-note='a > b' x=\"176\" y=\"261\" font-size=\"8\">HTTPS</text>", "HTTPS"),
+        ("nested tspan attribute",
+         '<text x="176" y="261" font-size="8"><tspan data-note="a > b">HTTPS</tspan></text>',
+         "HTTPS"),
+        ("literal > in text content",
+         '<text x="176" y="261" font-size="8">a > b</text>', "a > b"),
+        ("comment holding a quote",
+         '<text x="176" y="261" font-size="8">HTTPS<!-- don\'t rename --></text>', "HTTPS"),
+    )
+    for label, body, expect in label_cases:
+        found = module.texts(document(body))
+        words = [entry[3] for entry in found]
+        if words != [expect]:
+            failures.append(f"text label with {label}: expected [{expect!r}], got {words}")
+        else:
+            print(f"OK: text label with {label}")
+
     def run(script: Path, *args: str, cwd: Path = ROOT) -> tuple[int, str]:
         result = subprocess.run(
             [sys.executable, str(script), *args],
