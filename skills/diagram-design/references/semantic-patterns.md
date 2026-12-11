@@ -17,6 +17,7 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 | How defenses reduce risk and what risk remains | **Compensating security layers** | Layer stack |
 | Which sub-elements a system decomposes into, each independently citable and traced to its implementation | **Traceable block decomposition** | Tree |
 | How one subject progresses through phases, waits, retries, cancellation, and terminal outcomes | **Lifecycle phase map** | State Machine |
+| An agreed problem needs investigation questions, shared information dependencies and one integration decision | **Problem-investigation decomposition** | Dependency graph |
 
 ## 1. Fan-in queue / bottleneck
 
@@ -145,6 +146,22 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 **Static fallback:** Show the complete primary rail, every supporting state, both terminal outcomes, and all labeled transitions in one frame. Position and band labels must distinguish progress, interruption/recovery, and termination without relying on color.
 
 **Nearest visual type:** **State Machine**. Use **Sequence** when actor messages or request timing carry the story; use ordinary **State Machine** without this pattern when dense transition logic and guards matter more than one subject's progress.
+
+## 10. Problem-investigation decomposition
+
+**Selection triggers:** A problem statement has been agreed at a high level but is not yet researchable. The reader needs several investigation questions, at least one shared or converging information dependency, and one integration question that decides what evidence or test comes next. Use this when the dominant relationship is investigation dependency, not structure. If every question has exactly one informational parent and no findings converge, use [Tree](type-tree.md) directly.
+
+**Required primitives:** One visible normalized problem statement inside the SVG; 3-6 investigation questions with stable IDs; typed dependency arrows whose visible meaning is "findings needed by"; at least one question that consumes findings from more than one predecessor; one focal integration question; and visible known and unknown information in a `data-problem-annotations` strip, with separate `data-problem-information="known"` and `data-problem-information="unknown"` text bindings. Each connector must physically join its declared source and target boxes, with one arrowhead at the target. The shared dependency is what distinguishes this pattern from an issue tree. Keep proposed solutions outside the decomposition. Keeping the normalized problem inside the SVG preserves it in SVG, PNG and PDF exports.
+
+**Complexity budget:** At most 6 investigation questions plus one integration question, at most 9 dependency edges, at most 4 rank layers, no cycles, and one focal integration question. Apply Dependency graph's node, edge, connector and fan-in rules as well. Every investigation question must feed the integration question, directly or transitively. In this acyclic variant, the single focal integration node takes the accent role otherwise reserved for the cycle; all other nodes and edges remain neutral.
+
+**Anti-patterns:** A one-parent hierarchy with no shared or converging dependency; claiming MECE or exhaustive coverage without supplied evidence; solution options disguised as investigation questions; unlabelled links whose relationship is ambiguous; a cycle presented as investigation order; multiple integration questions competing for focus; inventing targets, baselines or findings to complete the frame.
+
+**Static fallback:** Show the normalized problem, every investigation question and dependency, the known and unknown annotations, and the integration question in one static frame. The arrow meaning remains visible without motion or colour alone.
+
+**Nearest visual type:** **Dependency graph**. It already owns ranked acyclic layers, directed edges and fan-in. This pattern specializes the semantics: findings travel from prerequisite questions to dependent questions, and investigation ends at one focal integration question. Use Tree directly for strict one-parent decomposition.
+
+The pattern can be produced by the calling agent from supplied problem material without an external APASES service. Bind each question and dependency with the `data-problem-*` contract checked by the installed `scripts/verify_problem_investigation.py`, and mark illustrative input explicitly.
 
 ## Composition rules
 

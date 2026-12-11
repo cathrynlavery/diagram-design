@@ -52,6 +52,7 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Requirement traceability IDs, typed links, and explicit gaps | `python3 scripts/verify-requirement-traceability.py --all && python3 scripts/test-verify-requirement-traceability.py` |
 | Event modeling stage order, role IDs, and typed link endpoints | `python3 scripts/verify-event-modeling.py --all && python3 scripts/test-verify-event-modeling.py` |
 | Packet bit ruler, field widths, absolute offsets, and visible ranges | `python3 scripts/verify-packet-structure.py --all && python3 scripts/test-verify-packet-structure.py` |
+| Problem-investigation IDs, dependency endpoints, convergence, acyclic order and one focal integration question | `python3 scripts/verify-problem-investigation.py --all && python3 scripts/test-verify-problem-investigation.py` |
 | Procedure chart examples are what the builder produces | `python3 scripts/build-procedure-chart-examples.py --check` |
 | Procedure chart symbols, block and connector registry links, geometry, charted time, and legend meanings | `python3 scripts/verify-procedure-chart.py --all && python3 scripts/test-verify-procedure-chart.py` |
 | A single file, e.g. a new example | `python3 scripts/lint-skin.py skills/diagram-design/assets/example-my-type.html` |
@@ -181,6 +182,8 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/verify-unit-grid.py --all \
   && python3 scripts/verify-packet-structure.py --all \
   && python3 scripts/test-verify-packet-structure.py \
+  && python3 scripts/verify-problem-investigation.py --all \
+  && python3 scripts/test-verify-problem-investigation.py \
   && python3 scripts/test-verify-polar.py \
   && python3 scripts/verify-polar.py \
   && python3 scripts/test-verify-heatmap.py \

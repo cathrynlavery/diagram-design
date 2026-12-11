@@ -81,6 +81,22 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             roots.add(root_id)
         self.assertEqual(len(roots), 2)
 
+    def test_problem_investigation_export_keeps_normalized_scope(self) -> None:
+        html = (ASSETS / "example-problem-investigation.html").read_text(encoding="utf-8")
+        root = ET.fromstring(self.mod.export_svg_document(html, Path("problem-investigation.html")))
+        visible = " ".join(
+            "".join(node.itertext())
+            for node in root.iter()
+            if node.tag in {
+                "{http://www.w3.org/2000/svg}text",
+                "{http://www.w3.org/2000/svg}tspan",
+            }
+        )
+        self.assertIn(
+            "support cases are reopening within seven days after agents mark them resolved.",
+            " ".join(visible.split()),
+        )
+
     def test_nested_rule_groups_preserve_paint_and_animation_bindings(self) -> None:
         for group in ("@layer base", "@container (min-width: 1px)", "@future-group paint"):
             with self.subTest(group=group):
