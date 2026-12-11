@@ -21,6 +21,10 @@ TRANSLATE = re.compile(
 PATH_TOKEN = re.compile(
     r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 )
+MARKER_REFERENCE = re.compile(
+    r"""^\s*url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)\s*$""",
+    re.IGNORECASE,
+)
 CONNECTOR_NODE_TOLERANCE = 4.0
 
 
@@ -72,6 +76,15 @@ class Dependency:
 
 
 @dataclass
+class MarkerDefinition:
+    """One marker referenced by a dependency arrowhead."""
+
+    identifier: str
+    visible: bool = True
+    painted: bool = False
+
+
+@dataclass
 class ParsedPage:
     """Problem-investigation attributes found in one HTML page."""
 
@@ -81,6 +94,7 @@ class ParsedPage:
     annotations_text: str = ""
     nodes: list[ProblemNode] = field(default_factory=list)
     dependencies: list[Dependency] = field(default_factory=list)
+    markers: dict[str, MarkerDefinition] = field(default_factory=dict)
     statement_count: int = 0
     information_text: dict[str, str] = field(default_factory=lambda: {"known": "", "unknown": ""})
     visibility_errors: list[str] = field(default_factory=list)
@@ -90,6 +104,33 @@ class ParsedPage:
 # The common skin/render/geometry gates remain responsible for appearance and paint bounds.
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 UNPAINTED_TAGS = {"head", "title", "desc", "defs", "metadata", "script", "style", "template", "symbol", "clippath", "mask", "marker"}
+GEOMETRY_PROPERTIES = {
+    "bottom",
+    "cx",
+    "cy",
+    "d",
+    "height",
+    "inset",
+    "left",
+    "points",
+    "r",
+    "right",
+    "rotate",
+    "rx",
+    "ry",
+    "scale",
+    "top",
+    "transform",
+    "transform-origin",
+    "translate",
+    "width",
+    "x",
+    "x1",
+    "x2",
+    "y",
+    "y1",
+    "y2",
+}
 CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|(.))", re.DOTALL)
 
 
@@ -176,6 +217,44 @@ def _drawable(tag: str, data: dict[str, str]) -> bool:
     return bool(re.search(r"[LlHhVvCcSsQqTtAa]", data.get("d", "")))
 
 
+def _paints_box(properties: dict[str, str]) -> bool:
+    """Return whether a rectangle has a visible fill or outline."""
+    fill_visible = not _transparent(properties.get("fill", "black"))
+    stroke_visible = "stroke" in properties and not _invisible_stroke(properties)
+    return fill_visible or stroke_visible
+
+
+def _geometry_override(properties: dict[str, str]) -> bool:
+    """Return whether CSS declarations can replace checked SVG geometry."""
+    return bool(GEOMETRY_PROPERTIES & set(properties))
+
+
+def _paints_marker_shape(tag: str, data: dict[str, str], properties: dict[str, str]) -> bool:
+    """Return whether a marker child has visible paint and usable geometry."""
+    fill_visible = tag != "line" and not _transparent(properties.get("fill", "black"))
+    stroke_visible = "stroke" in properties and not _invisible_stroke(properties)
+    if not fill_visible and not stroke_visible:
+        return False
+    if tag in {"path", "polygon", "polyline"}:
+        return bool(data.get("d") if tag == "path" else data.get("points"))
+    if tag in {"circle", "ellipse"}:
+        try:
+            return all(
+                float(data[key]) > 0
+                for key in (("r",) if tag == "circle" else ("rx", "ry"))
+            )
+        except (KeyError, ValueError):
+            return False
+    if tag == "rect":
+        try:
+            return float(data["width"]) > 0 and float(data["height"]) > 0
+        except (KeyError, ValueError):
+            return False
+    if tag == "line":
+        return bool(data.get("x1") and data.get("y1") and data.get("x2") and data.get("y2"))
+    return False
+
+
 def _declarations(source: str) -> dict[str, str]:
     return {name.strip().casefold(): value.strip() for part in _css_text(source).split(";") for name, sep, value in (part.partition(":"),) if sep}
 
@@ -213,7 +292,14 @@ def _path_endpoints(data: str) -> tuple[tuple[float, float], tuple[float, float]
         if token.isalpha():
             command = token
             index += 1
-            if command.upper() == "Z":
+            upper = command.upper()
+            if start is not None and upper == "M":
+                return None
+            if start is None and upper != "M":
+                return None
+            if upper == "Z":
+                if start is not None:
+                    return None
                 current = subpath
             continue
         if not command or command.upper() not in arity:
@@ -269,8 +355,9 @@ def _attached(point: tuple[float, float], box: Box) -> bool:
     return max(outside_x, outside_y) <= CONNECTOR_NODE_TOLERANCE and inside <= CONNECTOR_NODE_TOLERANCE
 
 
-def _has_marker(value: str) -> bool:
-    return value.strip().casefold() not in {"", "none"}
+def _marker_reference(value: str) -> str | None:
+    match = MARKER_REFERENCE.fullmatch(value)
+    return match[2] if match else None
 
 
 def _matches(tag: str, attrs: dict[str, str], selector: str) -> bool:
@@ -297,6 +384,18 @@ class _Parser(HTMLParser):
         self.hidden_text_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _transparent(_declarations(body).get("fill", "black")) for selector in selectors.split(",")]
         self.hidden_edge_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _invisible_stroke(_declarations(body)) for selector in selectors.split(",")]
         self.hidden_selectors = [selector.strip() for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet)) if _hides(_declarations(body)) for selector in selectors.split(",")]
+        self.marker_selectors = [
+            selector.strip()
+            for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet))
+            if {"marker", "marker-start", "marker-end"} & set(_declarations(body))
+            for selector in selectors.split(",")
+        ]
+        self.geometry_selectors = [
+            selector.strip()
+            for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _css_text(sheet))
+            if _geometry_override(_declarations(body))
+            for selector in selectors.split(",")
+        ]
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         data = {name.casefold(): value or "" for name, value in reversed(attrs)}
@@ -309,8 +408,25 @@ class _Parser(HTMLParser):
         step = _translation(data, style)
         offset = None if parent_offset is None or step is None else (parent_offset[0] + step[0], parent_offset[1] + step[1])
         visible = parent.get("visible", True) and tag not in UNPAINTED_TAGS and "hidden" not in data and not _hides(paint) and not any(_matches(tag, data, selector) for selector in self.hidden_selectors)
+        locally_visible = "hidden" not in data and not _hides(paint) and not any(_matches(tag, data, selector) for selector in self.hidden_selectors)
         in_svg = tag == "svg" or parent.get("svg", False)
         frame = {"tag": tag, "attrs": data, "visible": visible, "svg": in_svg, "text": tag in {"text", "tspan", "textpath"} or parent.get("text", False), "paint": paint, "unpainted_text": parent.get("unpainted_text", False) or any(_matches(tag, data, selector) for selector in self.hidden_text_selectors), "offset": offset}
+        if tag == "marker":
+            identifier = data.get("id", "")
+            marker = MarkerDefinition(identifier=identifier, visible=locally_visible)
+            if identifier in self.page.markers:
+                marker.visible = False
+            else:
+                self.page.markers[identifier] = marker
+            frame["marker"] = marker
+        marker_owner = next((row["marker"] for row in reversed(self.stack) if "marker" in row), None)
+        if (
+            marker_owner is not None
+            and marker_owner.visible
+            and locally_visible
+            and _paints_marker_shape(tag, data, paint)
+        ):
+            marker_owner.painted = True
         if "data-problem-statement" in data:
             self.page.statement_seen = True
             self.page.statement_count += 1
@@ -323,23 +439,38 @@ class _Parser(HTMLParser):
         if tag == "rect":
             owner = next((row["node"] for row in reversed(self.stack) if "node" in row), None)
             if owner is not None and owner.box is None and not owner.box_error:
-                try:
-                    x, y, width, height = (float(data[key]) for key in ("x", "y", "width", "height"))
-                except (KeyError, ValueError):
-                    owner.box_error = "node box needs numeric x, y, width and height"
+                if _geometry_override(style) or any(
+                    _matches(tag, data, selector) for selector in self.geometry_selectors
+                ):
+                    owner.box_error = "node box geometry styles must use element attributes"
+                elif not visible or not _paints_box(paint):
+                    owner.box_error = "node box is not visible"
                 else:
-                    if offset is None:
-                        owner.box_error = "node box has an unsupported transform"
-                    elif not all(math.isfinite(value) for value in (x, y, width, height)) or width <= 0 or height <= 0:
-                        owner.box_error = "node box needs finite positive geometry"
+                    try:
+                        x, y, width, height = (float(data[key]) for key in ("x", "y", "width", "height"))
+                    except (KeyError, ValueError):
+                        owner.box_error = "node box needs numeric x, y, width and height"
                     else:
-                        owner.box = Box(x + offset[0], y + offset[1], width, height)
+                        if offset is None:
+                            owner.box_error = "node box has an unsupported transform"
+                        elif not all(math.isfinite(value) for value in (x, y, width, height)) or width <= 0 or height <= 0:
+                            owner.box_error = "node box needs finite positive geometry"
+                        else:
+                            owner.box = Box(x + offset[0], y + offset[1], width, height)
         if "data-problem-from" in data or "data-problem-to" in data:
+            if any(_matches(tag, data, selector) for selector in self.marker_selectors):
+                self.page.visibility_errors.append(
+                    f"dependency marker styles must use element attributes on line {self.getpos()[0]}"
+                )
             if not _drawable(tag, paint) or any(_matches(tag, data, selector) for selector in self.hidden_edge_selectors):
                 self.page.visibility_errors.append(f"dependency needs a drawable connector on line {self.getpos()[0]}")
             endpoints = _line_endpoints(data) if tag == "line" else _path_endpoints(data.get("d", "")) if tag == "path" else None
             geometry_error = ""
-            if endpoints is None:
+            if _geometry_override(style) or any(
+                _matches(tag, data, selector) for selector in self.geometry_selectors
+            ):
+                geometry_error = "connector geometry styles must use element attributes"
+            elif endpoints is None:
                 geometry_error = "connector geometry cannot be parsed"
             elif offset is None:
                 geometry_error = "connector has an unsupported transform"
@@ -522,11 +653,41 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
             )
         if dependency.source in node_ids and dependency.target in node_ids:
             valid_dependencies.append(dependency)
-        markers = _has_marker(dependency.marker_start) + _has_marker(dependency.marker_end)
-        if markers != 1:
+        marker_values = [
+            value
+            for value in (dependency.marker_start, dependency.marker_end)
+            if value.strip().casefold() not in {"", "none"}
+        ]
+        if len(marker_values) != 1:
             errors.append(
                 f"{source_name}: dependency {dependency.source} -> {dependency.target} "
                 f"needs exactly one arrowhead on line {dependency.line}"
+            )
+            continue
+        marker_identifier = _marker_reference(marker_values[0])
+        if marker_identifier is None:
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"has invalid arrowhead reference {marker_values[0]!r} on line {dependency.line}"
+            )
+            continue
+        marker = page.markers.get(marker_identifier)
+        if marker is None:
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"missing marker #{marker_identifier} on line {dependency.line}"
+            )
+            continue
+        if not marker.visible:
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"marker #{marker_identifier} is not visible on line {dependency.line}"
+            )
+            continue
+        if not marker.painted:
+            errors.append(
+                f"{source_name}: dependency {dependency.source} -> {dependency.target} "
+                f"marker #{marker_identifier} does not paint a shape on line {dependency.line}"
             )
             continue
         if dependency.geometry_error:
@@ -541,7 +702,7 @@ def verify(source: str, *, source_name: str = "example") -> list[str]:
         target_box = nodes_by_id[dependency.target].box
         if source_box is None or target_box is None:
             continue
-        if _has_marker(dependency.marker_end):
+        if dependency.marker_end.strip().casefold() not in {"", "none"}:
             tail, head = dependency.start, dependency.end
         else:
             tail, head = dependency.end, dependency.start

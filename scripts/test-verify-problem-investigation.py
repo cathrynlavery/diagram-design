@@ -103,6 +103,14 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
         )
         self.assert_error(source, "tail does not join SP5")
 
+    def test_rejects_disconnected_connector_subpaths(self):
+        source = self.source.replace(
+            'd="M570 104 V142 H196 Q188 142 188 150 V190"',
+            'd="M570 104 V114 M188 180 V190"',
+            1,
+        )
+        self.assert_error(source, "connector geometry cannot be parsed")
+
     def test_rejects_connector_with_no_painted_arrowhead(self):
         source = self.source.replace(
             'marker-end="url(#arrow)"',
@@ -110,6 +118,30 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
             1,
         )
         self.assert_error(source, "needs exactly one arrowhead")
+
+    def test_rejects_connector_marker_that_does_not_exist(self):
+        source = self.source.replace(
+            'marker-end="url(#arrow)"',
+            'marker-end="url(#missing)"',
+            1,
+        )
+        self.assert_error(source, "missing marker #missing")
+
+    def test_rejects_connector_marker_without_visible_paint(self):
+        source = self.source.replace(
+            '<polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>',
+            '<polygon points="0 0, 8 3, 0 6" fill="none" stroke="none"/>',
+            1,
+        )
+        self.assert_error(source, "marker #arrow does not paint")
+
+    def test_rejects_stylesheet_marker_override(self):
+        source = self.source.replace(
+            "</style>",
+            "[data-problem-from]{marker-end:none}</style>",
+            1,
+        )
+        self.assert_error(source, "marker styles must use element attributes")
 
     def test_accepts_inline_styled_arrowhead(self):
         source = self.source.replace(
@@ -226,6 +258,57 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
         for marker in ('data-problem-question="SP2"', 'data-problem-from="SP2"'):
             with self.subTest(marker=marker):
                 self.assert_error(self.source.replace(marker, 'style="display:none" ' + marker, 1), 'hidden declaration')
+
+    def test_rejects_hidden_question_box(self):
+        target = (
+            '<rect x="98" y="190" width="180" height="56" rx="6" '
+            'fill="#ffffff" stroke="#2d3142" stroke-width="1"/>'
+        )
+        replacements = (
+            (
+                '<rect style="display:none" x="98" y="190" width="180" '
+                'height="56" rx="6" fill="#ffffff" stroke="#2d3142" '
+                'stroke-width="1"/>'
+            ),
+            '<rect x="98" y="190" width="180" height="56" rx="6" fill="none"/>',
+        )
+        for replacement in replacements:
+            with self.subTest(replacement=replacement):
+                source = self.source.replace(target, replacement, 1)
+                self.assertNotEqual(source, self.source)
+                self.assert_error(source, "node box is not visible")
+
+    def test_rejects_inline_position_override_on_question_box(self):
+        source = self.source.replace(
+            '<rect x="98" y="190" width="180" height="56"',
+            '<rect style="x:0px" x="98" y="190" width="180" height="56"',
+            1,
+        )
+        self.assert_error(source, "node box geometry styles must use element attributes")
+
+    def test_rejects_inline_path_override_on_connector(self):
+        source = self.source.replace(
+            'd="M570 104 V142 H196 Q188 142 188 150 V190"',
+            'style="d:path(\'M0 0 L1 1\')" d="M570 104 V142 H196 Q188 142 188 150 V190"',
+            1,
+        )
+        self.assert_error(source, "connector geometry styles must use element attributes")
+
+    def test_rejects_stylesheet_geometry_overrides(self):
+        cases = (
+            (
+                '[data-problem-question="SP2"] rect{x:0px}',
+                "node box geometry styles must use element attributes",
+            ),
+            (
+                '[data-problem-from="SP1"]{d:path(\'M0 0 L1 1\')}',
+                "connector geometry styles must use element attributes",
+            ),
+        )
+        for rule, expected in cases:
+            with self.subTest(rule=rule):
+                source = self.source.replace("</style>", rule + "</style>", 1)
+                self.assert_error(source, expected)
 
 
     def test_rejects_transparent_known_text(self):
