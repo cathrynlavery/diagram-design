@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Why support cases reopen · Problem investigation</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --paper: #f5f5f5;
+      --paper-2: #ececec;
+      --ink: #2d3142;
+      --muted: #4f5d75;
+      --rule: rgba(45,49,66,0.12);
+      --rule-strong: rgba(45,49,66,0.30);
+      --accent: #bf4520;
+      --sans: 'Geist', system-ui, sans-serif;
+      --serif: 'Instrument Serif', serif;
+      --mono: 'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      min-height: 100vh;
+      padding: 32px;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      display: flex;
+      justify-content: center;
+    }
+
+    .frame { width: min(100%, 1280px); }
+    .eyebrow {
+      margin-bottom: 8px;
+      color: var(--muted);
+      font: 500 10px/1.4 var(--mono);
+      letter-spacing: .18em;
+      text-transform: uppercase;
+    }
+    h1 {
+      max-width: 800px;
+      margin-bottom: 12px;
+      font: 400 clamp(28px, 3vw, 40px)/1.08 var(--serif);
+      letter-spacing: -.02em;
+    }
+    .diagram-container {
+      width: 100%;
+      margin-top: 24px;
+      overflow-x: auto;
+    }
+    svg { width: 100%; min-width: 1280px; display: block; }
+  </style>
+</head>
+<body>
+  <main class="frame">
+    <p class="eyebrow">Dependency · Problem investigation · Illustrative</p>
+    <h1>Why do support cases reopen after resolution?</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 800" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="problem-investigation-title problem-investigation-desc">
+        <title id="problem-investigation-title">Support case reopening investigation</title>
+        <desc id="problem-investigation-desc">Normalized problem: support cases are reopening within seven days after agents mark them resolved. Three investigations into reopening definitions, closure states and the first-close handoff and customer return reasons converge on an explanation comparison and one focal decision about the next test.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+        </defs>
+
+        <rect width="1280" height="800" fill="#f5f5f5"/>
+
+        <text x="40" y="32" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">NORMALIZED PROBLEM</text>
+        <text data-problem-statement x="40" y="52" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif">support cases are reopening within seven days after agents mark them resolved.</text>
+
+        <g transform="translate(0 72)">
+
+        <text x="40" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">DEFINE</text>
+        <text x="40" y="184" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">COLLECT EVIDENCE</text>
+        <text x="40" y="344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">COMPARE</text>
+        <text x="40" y="504" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">CHOOSE</text>
+
+        <!-- SP1 -> SP2 -->
+        <path data-problem-from="SP1" data-problem-to="SP2"
+          d="M570 104 V142 H196 Q188 142 188 150 V190"
+          fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+        <!-- SP1 -> SP3 -->
+        <line data-problem-from="SP1" data-problem-to="SP3"
+          x1="640" y1="104" x2="640" y2="190"
+          stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+        <!-- SP1 -> SP4 -->
+        <path data-problem-from="SP1" data-problem-to="SP4"
+          d="M710 104 V134 H1084 Q1092 134 1092 142 V190"
+          fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- SP2 -> SP5 -->
+        <path data-problem-from="SP2" data-problem-to="SP5"
+          d="M188 246 V286 Q188 294 196 294 H592 Q600 294 600 302 V350"
+          fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+        <!-- SP3 -> SP5 -->
+        <line data-problem-from="SP3" data-problem-to="SP5"
+          x1="640" y1="246" x2="640" y2="350"
+          stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+        <!-- SP4 -> SP5 -->
+        <path data-problem-from="SP4" data-problem-to="SP5"
+          d="M1092 246 V278 Q1092 286 1084 286 H708 Q700 286 700 294 V350"
+          fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- SP5 -> SP6 -->
+        <line data-problem-from="SP5" data-problem-to="SP6"
+          x1="640" y1="406" x2="640" y2="510"
+          stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- SP1 -->
+        <g data-problem-question="SP1" data-problem-kind="question"
+          data-problem-known="The reopening concern is reported."
+          data-problem-unknown="Eligibility, denominator and seven-day window.">
+          <rect x="550" y="48" width="180" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="690" y="56" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+          <text x="704" y="65" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">0 IN</text>
+          <text x="622" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Define scope</text>
+          <text x="622" y="92" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">which cases count?</text>
+        </g>
+
+        <!-- SP2 -->
+        <g data-problem-question="SP2" data-problem-kind="question"
+          data-problem-known="Closure and reopening events can be measured."
+          data-problem-unknown="State mapping, duplicates and denominator.">
+          <rect x="98" y="190" width="180" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="238" y="198" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+          <text x="252" y="207" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">1 IN</text>
+          <text x="170" y="218" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Measure states</text>
+          <text x="170" y="234" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">how often do they reopen?</text>
+        </g>
+
+        <!-- SP3 -->
+        <g data-problem-question="SP3" data-problem-kind="question"
+          data-problem-known="The first-close handoff is a candidate place to inspect."
+          data-problem-unknown="Whether a handoff exists, failed steps, ownership and timing.">
+          <rect x="550" y="190" width="180" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="690" y="198" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+          <text x="704" y="207" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">1 IN</text>
+          <text x="622" y="218" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Inspect handoff</text>
+          <text x="622" y="234" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">where does it break?</text>
+        </g>
+
+        <!-- SP4 -->
+        <g data-problem-question="SP4" data-problem-kind="question"
+          data-problem-known="Customer explanations are not supplied."
+          data-problem-unknown="Return reasons and unresolved needs.">
+          <rect x="1002" y="190" width="180" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="1142" y="198" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+          <text x="1156" y="207" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">1 IN</text>
+          <text x="1074" y="218" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Customer return</text>
+          <text x="1074" y="234" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">why did they come back?</text>
+        </g>
+
+        <!-- SP5 -->
+        <g data-problem-question="SP5" data-problem-kind="question"
+          data-problem-known="Three independent evidence paths can be compared."
+          data-problem-unknown="Which explanation survives contrary evidence.">
+          <rect x="550" y="350" width="180" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="690" y="358" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+          <text x="704" y="367" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">3 IN</text>
+          <text x="622" y="378" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Compare evidence</text>
+          <text x="622" y="394" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">which one survives?</text>
+        </g>
+
+        <!-- SP6 -->
+        <g data-problem-question="SP6" data-problem-kind="integration" data-problem-focal="true"
+          data-problem-known="No intervention has been selected or tested."
+          data-problem-unknown="The next test, expected signal and stop rule.">
+          <rect x="550" y="510" width="180" height="56" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1"/>
+          <rect x="690" y="518" width="28" height="12" rx="2" fill="#bf4520" stroke="#ffffff" stroke-width="0.8"/>
+          <text x="704" y="527" fill="#ffffff" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">1 IN</text>
+          <text x="622" y="538" fill="#ffffff" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Choose next test</text>
+          <text x="622" y="554" fill="#ffffff" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">what should we test first?</text>
+        </g>
+
+        <g data-problem-annotations>
+          <line x1="40" y1="604" x2="1240" y2="604" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+          <text x="40" y="624" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">KNOWN</text>
+          <text data-problem-information="known" x="112" y="624" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">The reopening concern is supplied. This is an investigation plan, not observed service data.</text>
+          <text x="40" y="648" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">UNKNOWN</text>
+          <text data-problem-information="unknown" x="112" y="648" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Definitions, measurement states, handoff failures, customer reasons and the next discriminating test.</text>
+        </g>
+
+        <text x="40" y="686" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.08em">ARROWS = FINDINGS NEEDED BY · ILLUSTRATIVE EXAMPLE · NO SERVICE DATA SUPPLIED</text>
+        <text x="1240" y="686" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">PROBLEM INVESTIGATION</text>
+        </g>
+      </svg>
+    </div>
+  </main>
+</body>
+</html>
