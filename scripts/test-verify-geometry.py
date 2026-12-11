@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -621,6 +622,24 @@ def main() -> int:
             failures.append(f"repo entry point did not report the clipped mask: {code} {output}")
         else:
             print("OK: repo entry point reports findings and exits 1")
+
+        # A legacy Windows codepage cannot encode an emoji label the finding
+        # quotes (#610). Run as a subprocess: in-process output is already UTF-8.
+        emoji = Path(scratch) / "emoji.html"
+        emoji.write_text(document(
+            labelled(20, 60, 80, 48, "\U0001f4f1 A") + labelled(300, 120, 80, 48, "B")
+            + f'<path d="M 100,84 L 300,140" {arrow}/>'), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(VERIFIER), str(emoji)],
+            cwd=ROOT, capture_output=True, check=False,
+            env={**os.environ, "PYTHONIOENCODING": "cp932", "PYTHONUTF8": "0"},
+        )
+        output = (result.stdout + result.stderr).decode("cp932", errors="replace")
+        if (result.returncode != 1 or "Traceback" in output
+                or "\\U0001f4f1 A" not in output or "1 finding(s)" not in output):
+            failures.append(f"cp932 console did not get every finding: {result.returncode} {output}")
+        else:
+            print("OK: cp932 console prints an emoji finding as an escape")
 
         # An installed skill has only its own directory; --all must read its assets.
         skill = Path(scratch) / "skill"
