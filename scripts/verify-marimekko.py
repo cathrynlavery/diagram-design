@@ -467,6 +467,75 @@ def strip_html_comments(source: str) -> str:
     return HTML_COMMENT_RE.sub(" ", source)
 
 
+def mask_css_strings(css: str, keep_line_breaks: bool = False) -> str:
+    """CSS with the inside of every complete quoted string turned to `_`, same length.
+
+    Rules and selectors are split on this copy, so a `{`, `}`, `,`, space or escaped
+    line break inside a quoted attribute value cannot move a rule or compound
+    boundary. With keep_line_breaks, line feeds inside a string are kept as written;
+    either way offsets into this copy match the CSS as written. Nothing here reads
+    attribute values. Comments, escapes, unquoted url()s and unclosed strings are
+    tokenized as CSS_STRING_RE reads them and kept as written.
+
+    A raw quote is not always a quote to the browser (inside <svg> it decodes `&quot;`,
+    and markup such as `<!-- " -->` is not stylesheet text), so callers read the rules
+    of both this copy and the CSS as written, and report what either one finds.
+    """
+    def mask(found):
+        text = found.group()
+        if found.group("string") is None:
+            return text
+        inside = re.sub(r"[^\n]", "_", text[1:-1]) if keep_line_breaks else "_" * (len(text) - 2)
+        return text[0] + inside + text[-1]
+
+    return CSS_STRING_RE.sub(mask, css)
+
+
+# html.unescape's own reference pattern, so each piece decodes as it does there.
+HTML_REFERENCE_RE = re.compile(r"(&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?))")
+
+
+def mask_quoted_declarations(raw: str, css: str) -> str:
+    """`css` with the text a declaration quotes in every reading of `raw` turned to `_`.
+
+    blank_css_strings keeps a stylesheet with a character reference as written, since
+    inside <svg> the browser decodes it and may pair quotes differently (`&quot;`), so
+    a quoted `width:` in a custom property is searched as a declaration. Text that
+    blank_css_strings blanks both in the CSS as written and in the CSS with its
+    references decoded is a quoted value in either reading, so it is masked here.
+    `_` can be part of no declaration match, so a search finds nothing new in the
+    copy. Markup (`<` as written), a backslash in either reading, or a reference that
+    html.unescape drops (`&#1;`: the browser keeps that character) masks nothing.
+    `raw` is the stylesheet as written and `css` the same-length copy searched.
+    """
+    unescaped = html.unescape(raw)
+    if "<" in raw or "\\" in unescaped or unescaped == raw:
+        return css
+    decoded, spans = "", []  # spans[i]: where the text raw[i] decodes to sits in `decoded`
+    for index, piece in enumerate(HTML_REFERENCE_RE.split(raw)):
+        if index % 2:
+            text = html.unescape(piece)
+            spans += [(len(decoded), len(decoded) + len(text))] * len(piece)
+        else:
+            text = piece
+            spans += [(len(decoded) + offset, len(decoded) + offset + 1) for offset in range(len(piece))]
+        decoded += text
+    if decoded != unescaped or any(first == last for first, last in spans):
+        return css
+
+    def quoted(text):
+        # A bare `&` is a delimiter to CSS; `$` reads the same and keeps
+        # blank_css_strings off its character-reference fallback.
+        text = text.replace("&", "$")
+        return [kept != written for kept, written in zip(blank_css_strings(text), text)]
+
+    as_written, after_decoding = quoted(raw), quoted(decoded)
+    return "".join(
+        "_" if char != "\n" and as_written[at] and all(after_decoding[first:last]) else char
+        for at, (char, (first, last)) in enumerate(zip(css, spans))
+    )
+
+
 def selector_reaches_segment(selector: str, segments: list) -> bool:
     """Could this selector's subject be one of the segment rects? Coarse on purpose.
 
@@ -498,7 +567,7 @@ def selector_reaches_segment(selector: str, segments: list) -> bool:
     return False
 
 
-def css_geometry_declaration(css: str, segments: list):
+def css_geometry_declaration(css: str, segments: list, declarations: str):
     """The first declaration in a stylesheet that moves or resizes a verified mark.
 
     Transform-family and x/y/cx/cy/r declarations are reported whatever their
@@ -506,17 +575,28 @@ def css_geometry_declaration(css: str, segments: list):
     size pair is gated on the selector because every shipped page has an
     honest `svg { width: 100% }` and `.card-dot { width: 7px }`, and a gate
     that fires on every shipped page is switched off, not obeyed.
+
+    Declarations are searched in `declarations`, a copy of `css` of the same length
+    with quoted declaration text masked by mask_quoted_declarations.
     """
-    for found in CSS_MOVES_MARK_RE.finditer(css):
-        if found.group("prop").lower() not in CSS_SIZE_PROPS:
-            return found
-        start = found.start("prop")
-        opened = css.rfind("{", 0, start)
-        if opened < 0:
-            continue  # a declaration outside any rule is not CSS a browser applies
-        previous = max(css.rfind("}", 0, opened), css.rfind("{", 0, opened))
-        if selector_reaches_segment(css[previous + 1:opened], segments):
-            return found
+    # Each reading can miss a rule another one catches, so all three are read: the
+    # line-break-keeping copy still splits a subject such as `:not([x="\<LF>:a("]...)`
+    # that the fully masked copy reads as one pseudo-class.
+    for split in (css, mask_css_strings(css), mask_css_strings(css, keep_line_breaks=True)):
+        # Declarations are found in `declarations` in every pass; only rule boundaries
+        # come from `split`. When blank_css_strings keeps the CSS as written, a raw quote pair
+        # in the masked copy can cover a live declaration (a decoded `&quot;`, quotes inside
+        # comments), which finditer(split) would drop.
+        for found in CSS_MOVES_MARK_RE.finditer(declarations):
+            if found.group("prop").lower() not in CSS_SIZE_PROPS:
+                return found
+            start = found.start("prop")
+            opened = split.rfind("{", 0, start)
+            if opened < 0:
+                continue  # a declaration outside any rule is not CSS a browser applies
+            previous = max(split.rfind("}", 0, opened), split.rfind("{", 0, opened))
+            if selector_reaches_segment(split[previous + 1:opened], segments):
+                return found
     return None
 
 
@@ -737,7 +817,7 @@ def check_transforms(doc: _Scanner, segments: list, findings: list, name: str) -
 
     for element in doc.styles:
         css = blank_css_comments(blank_css_strings(element.body))
-        found = css_geometry_declaration(css, segments)
+        found = css_geometry_declaration(css, segments, mask_quoted_declarations(element.body, css))
         if found:
             findings.append(
                 "%s:%d: a CSS `%s` declaration — this checker cannot tell which "
