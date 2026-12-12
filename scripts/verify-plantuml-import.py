@@ -1190,6 +1190,10 @@ def check_errors_and_limits(tmp: Path) -> None:
     )
 
     expect_error([str(SEQUENCE), "--diagram", "first"], "--diagram must be an index or 'all'")
+    # Superscripts pass isdigit() but cannot be converted to an integer.
+    expect_error([str(SEQUENCE), "--diagram", "²"], "--diagram must be an index or 'all'")
+    if run_extract([str(SEQUENCE), "--diagram", "٠"]) != run_extract([str(SEQUENCE), "--diagram", "0"]):
+        fail("a decimal Unicode index must select the same diagram as its ASCII equivalent")
     expect_error([str(SEQUENCE), "--max-rows", "0"], "--max-rows must be at least 1")
     ok("all documented exit-2 paths and resource caps fire specifically")
 
