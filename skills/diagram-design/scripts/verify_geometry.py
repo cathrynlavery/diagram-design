@@ -395,7 +395,66 @@ def translation(attrs: str) -> Offset | None:
     return float(match.group(1)), float(match.group(2) or 0.0)
 
 
-def shapes(source: str):
+def inline_declarations(style: str):
+    """Split inline CSS without treating quoted or nested data as declarations."""
+    # Keep this checker standalone. Only top-level semicolons end declarations.
+    tokens = r'''/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[(){}\[\];]'''
+    depth = start = 0
+    style = html.unescape(style).lower() + ";"
+    parts = []
+    for token in re.finditer(tokens, style, re.S):
+        text = token.group()
+        if text.startswith("/*"):
+            parts.extend((style[start:token.start()], " "))
+            start = token.end()
+        elif text in ("(", "{", "["):
+            depth += 1
+        elif text in (")", "}", "]"):
+            depth = max(0, depth - 1)
+        elif text == ";" and not depth:
+            parts.append(style[start:token.start()])
+            yield "".join(parts)
+            parts.clear()
+            start = token.end()
+
+
+def inline_markers(style: str) -> dict[str, str]:
+    """Later declarations win at equal priority, independently for each end."""
+    values: dict[str, str] = {}
+    important: set[str] = set()
+    ends = ("marker-start", "marker-end")
+    for declaration in inline_declarations(style):
+        name, _, value = declaration.partition(":")
+        name = name.strip()
+        if name != "marker" and name not in ends:
+            continue
+        value, priority = re.subn(r"!\s*important\s*$", "", value)
+        value = value.strip()
+        if not value:
+            continue
+        for key in ends if name == "marker" else (name,):
+            if priority or key not in important:
+                values[key] = value
+            if priority:
+                important.add(key)
+    return values
+
+
+def effective_markers(attrs: str, parent: tuple[bool, bool]) -> tuple[bool, bool]:
+    """Resolve start and end separately; none suppresses only that end."""
+    style = attribute(attrs, "style")
+    inline = inline_markers(style) if style else {}
+
+    def enabled(name: str, inherited: bool) -> bool:
+        value = inline.get(name) or (attribute(attrs, name) or "").strip().lower()
+        if value in ("", "inherit", "unset"):
+            return inherited
+        return value not in ("none", "initial")
+
+    return enabled("marker-start", parent[0]), enabled("marker-end", parent[1])
+
+
+def shapes(source: str, *, marked_only: bool = False):
     """Yield (tag, attrs, match start, offset) for each rect, path, line, and text.
 
     Offsets accumulate `translate()` on enclosing groups, so panels drawn with
@@ -408,6 +467,7 @@ def shapes(source: str):
 
     stack: list[Offset | None] = []
     containers: list[str] = []
+    markers = [(False, False)]
     for match in TAG_RE.finditer(source):
         if match.group("tag") is None:  # Inert comments cannot change paint custody.
             continue
@@ -417,13 +477,22 @@ def shapes(source: str):
                 if stack:
                     stack.pop()
                     containers.pop()
+                    if marked_only:
+                        markers.pop()
             elif not match.group("empty"):
                 nested_svg = tag == "svg" and bool(stack)
                 stack.append(None if nested_svg else translation(attrs))
                 containers.append(tag)
+                if marked_only:
+                    markers.append(effective_markers(attrs, markers[-1]))
             continue
         if any(container in DEFINITION_TAGS for container in containers):
             continue
+        if marked_only:
+            if match.group("close") or tag not in {"path", "line"}:
+                continue
+            if not any(effective_markers(attrs, markers[-1])):
+                continue
         frame: Offset | None = (0.0, 0.0)
         for step in stack + [translation(attrs)]:
             if step is None or frame is None:
@@ -446,10 +515,8 @@ def connectors(source: str) -> list[tuple[int, str, list[Segment] | None, Offset
     """
 
     found: list[tuple[int, str, list[Segment] | None, Offset]] = []
-    for tag, attrs, start, frame in shapes(source):
-        if tag == "rect" or frame is None:
-            continue
-        if attribute(attrs, "marker-end") is None and attribute(attrs, "marker-start") is None:
+    for tag, attrs, start, frame in shapes(source, marked_only=True):
+        if frame is None:
             continue
         if "spoke" in (attribute(attrs, "class") or "").split():
             continue
