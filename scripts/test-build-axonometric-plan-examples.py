@@ -22,8 +22,11 @@ import io
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
+
+from builder_test_support import expect_value_error
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILDER = ROOT / "scripts/build-axonometric-plan-examples.py"
@@ -42,26 +45,6 @@ def load_builder():
 
 B = load_builder()
 Box, Rect, Plan, P = B.Box, B.Rect, B.Plan, B.Proj(0, 0)
-
-
-def expect_value_error(call, needle: str, label: str) -> None:
-    try:
-        call()
-    except ValueError as error:
-        if needle not in str(error):
-            raise AssertionError(f"{label}: wrong message {str(error)!r}") from None
-        return
-    raise AssertionError(f"{label}: no ValueError raised")
-
-
-@contextlib.contextmanager
-def patched(name: str, value):
-    original = getattr(B, name)
-    setattr(B, name, value)
-    try:
-        yield
-    finally:
-        setattr(B, name, original)
 
 
 def row(*steps: int) -> list:
@@ -83,7 +66,7 @@ def test_depth_sort_cycle() -> None:
     order = B.depth_sort(P, boxes, 0)
     if [boxes.index(b) for b in order] != [0, 1, 2]:
         raise AssertionError(f"acyclic row sorted out of order: {order}")
-    with patched("behind", cyclic):
+    with patch.object(B, "behind", cyclic):
         expect_value_error(lambda: B.depth_sort(P, boxes, 0), "depth cycle", "depth_sort cycle")
     print("OK: depth_sort orders a row and raises on a depth cycle")
 
@@ -104,7 +87,7 @@ def test_phase_in_two_runs() -> None:
     # reached by feeding it an order that splits phase 1 around phase 2.
     boxes = row(1, 2, 1)
     plan = phased_plan(boxes, {1: "one", 2: "two"})
-    with patched("depth_sort_phased", lambda _P, bs, _z: list(bs)):
+    with patch.object(B, "depth_sort_phased", lambda _P, bs, _z: list(bs)):
         expect_value_error(lambda: B.build_svg(plan, "light", True, "t"),
                            "phase 1 paints in two runs", "phase in two runs")
     print("OK: build_phased raises when a phase paints in two runs")
@@ -139,7 +122,7 @@ def run_main(*args: str) -> tuple[int, str]:
 def test_main_write_and_check(tmp: Path) -> None:
     assets = tmp / "assets"
     assets.mkdir()
-    with patched("ROOT", tmp), patched("ASSETS", assets):
+    with patch.object(B, "ROOT", tmp), patch.object(B, "ASSETS", assets):
         code, out = run_main("--check")
         total = len(B.render_all())
         if code != 1 or out.count("  - assets/") != total:
