@@ -599,9 +599,18 @@ def check_containers(tmp: Path) -> None:
         fail("default run must emit only the first page")
     if "## Page 1" not in run_extract([str(compressed), "--page", "all"]):
         fail("--page all did not emit both pages")
-    if "## Page 1" not in run_extract([str(compressed), "--page", "Second"]):
-        fail("--page by name failed")
-    ok("page selection: default, --page all, --page by name")
+    for selector in ("1", "Second", "sEcOnD"):
+        selected = run_extract([str(compressed), "--page", selector])
+        if "## Page 1" not in selected or "## Page 0" in selected:
+            fail(f"--page {selector} must emit only the second page")
+    expect_extract_error(
+        [str(compressed), "--page", "2"], "no page with index 2 (have 0..1)", quiet_stdout=True
+    )
+    expect_extract_error(
+        [str(compressed), "--page", "Missing"], "no page named 'Missing' (have: Compressed, Second)",
+        quiet_stdout=True,
+    )
+    ok("page selection: default, all, index, case-insensitive name and missing pages")
 
     bad = tmp / "notadiagram.txt"
     bad.write_text("hello", encoding="utf-8")
