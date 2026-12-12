@@ -291,6 +291,22 @@ def main() -> int:
         document(nodes_at_ends + '<g stroke="#4f5d75"><path d="M 160 70 L 400 230" fill="none"/></g>'),
         1,
     )
+    inherited_all = (
+        '<rect x="40" y="40" width="120" height="60" fill="#eee"/>'
+        '<rect x="400" y="200" width="120" height="60" fill="#eee"/>'
+    )
+    check(
+        "diagonal connector between boxes that also inherit stroke is reported",
+        document(f'<g stroke="#4f5d75" stroke-width="1">{inherited_all}'
+                 '<path d="M 160 70 L 400 230" fill="none"/></g>'),
+        1,
+    )
+    check(
+        "orthogonal connector between boxes that also inherit stroke passes",
+        document(f'<g stroke="#4f5d75" stroke-width="1">{inherited_all}'
+                 '<path d="M 160 70 H 220 V 230 H 400" fill="none"/></g>'),
+        0,
+    )
     check(
         "two disconnected diagonal marks in one multi-subpath path are not a connector",
         document(nodes_at_ends + '<path d="M 60 55 L 80 75 M 420 215 L 440 235" fill="none" stroke="#4f5d75"/>'),
