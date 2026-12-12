@@ -1125,12 +1125,19 @@ def active_font_links(html: str) -> bool:
     `urlparse()` checks the URL hostname rather than substring-matching a local
     filename like `./fonts.googleapis.com.css`.
     """
+    template_depth = 0
     for token, _, _, _ in html_tokens(html):
         raw = token.group(0)
         if raw.upper().startswith("<!--") or raw.upper().startswith("<![CDATA["):
             continue
         tag = token.group("tag")
-        if tag is None or token.group("close") or tag.casefold() != "link":
+        if tag is None:
+            continue
+        name = tag.casefold()
+        if name == "template":
+            template_depth = max(template_depth + (-1 if token.group("close") else 1), 0)
+            continue
+        if template_depth or token.group("close") or name != "link":
             continue
         raw_attrs = raw[1 + len(tag) : -1]
         if raw_attrs.endswith("/"):
@@ -1138,7 +1145,7 @@ def active_font_links(html: str) -> bool:
         attr_map: dict[str, str] = {}
         for attr in TAG_ATTR_RE.finditer(raw_attrs):
             attr_map.setdefault(attr.group(2).casefold(), attr.group(4) or "")
-        if "rel" not in attr_map or "href" not in attr_map:
+        if "rel" not in attr_map or "href" not in attr_map or "disabled" in attr_map:
             continue
         rel_tokens = {tok.casefold() for tok in _decode_attr_value(attr_map["rel"]).split()}
         if "stylesheet" not in rel_tokens:
