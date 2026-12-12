@@ -578,14 +578,13 @@ def connectors(source: str) -> list[tuple[int, str, list[Segment] | None, object
 def stroked_nodes(source: str) -> list[Rect]:
     nodes: list[Rect] = []
     names = {rect.offset: rect.name for rect in parse_rects(source)}
-    for tag, attrs, start, frame in shapes(source):
+    for tag, attrs, start, frame, inherited_stroke, inherited_width in _walk_shapes(source):
         if tag != "rect" or frame is UNRESOLVED:
             continue
         x, y, w, h = (number(attrs, key) for key in ("x", "y", "width", "height"))
         if None in (x, y, w, h) or w < NODE_MIN_W or h < NODE_MIN_H:  # type: ignore[operator]
             continue
-        stroke = (attribute(attrs, "stroke") or "none").strip().lower()
-        if stroke in {"none", "transparent"} or number(attrs, "stroke-width") == 0:
+        if not paints_stroke(attrs, inherited_stroke, inherited_width):
             continue
         line = source.count("\n", 0, start) + 1
         nodes.append(Rect(x + frame[0], y + frame[1], w, h, line, start, names.get(start), frame))
