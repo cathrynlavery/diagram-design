@@ -416,13 +416,13 @@ def ensure_xmlns(svg: str) -> str:
     return re.sub(r"<svg\b", '<svg xmlns="http://www.w3.org/2000/svg"', svg, count=1)
 
 
-def ensure_viewbox(svg: str) -> None:
+def ensure_viewbox(svg: str) -> str:
+    """Validate the viewBox and give unsized standalone SVGs intrinsic dimensions."""
     opening = START_TAG_RE.match(svg)
-    raw = next(
-        (attr.group(4) for attr in TAG_ATTR_RE.finditer(opening.group(2))
-         if attr.group(2) == "viewBox"),
-        None,
-    ) if opening is not None and opening.group(1).lower() == "svg" else None
+    if opening is None or opening.group(1).lower() != "svg":
+        raise ValueError("SVG is missing a viewBox; refuse to guess")
+    attrs = {attr.group(2): attr.group(4) for attr in TAG_ATTR_RE.finditer(opening.group(2))}
+    raw = attrs.get("viewBox")
     if raw is None:
         raise ValueError("SVG is missing a viewBox; refuse to guess")
     value = decode_xml_references(raw[1:-1] if raw[0] in "\"'" else raw).strip(" \t\r\n")
@@ -434,6 +434,13 @@ def ensure_viewbox(svg: str) -> None:
     coordinates = [float(token) for token in parsed.groups()]
     if not all(math.isfinite(token) for token in coordinates) or min(coordinates[2:]) <= 0:
         raise ValueError("SVG viewBox must be finite with positive width and height")
+
+    # Desktop viewers such as Gapplin use intrinsic dimensions for zoom.
+    # A single authored dimension can intentionally leave the other automatic.
+    if "width" in attrs or "height" in attrs:
+        return svg
+    pos = opening.end(1)
+    return svg[:pos] + f' width="{parsed[3]}" height="{parsed[4]}"' + svg[pos:]
 
 
 def set_root_id(svg: str, root_id: str) -> str:
@@ -1542,7 +1549,7 @@ def export_svg_document(html: str, source_path: Path, system_fonts: bool = False
     slug = slug_for(source_path)
     root_id = f"{slug}-root"
     svg = normalize_html_entities(xmlify_attributes(extract_first_svg(html)))
-    ensure_viewbox(svg)
+    svg = ensure_viewbox(svg)
     svg = ensure_xmlns(svg)
     opening = START_TAG_RE.match(svg)
     assert opening is not None
