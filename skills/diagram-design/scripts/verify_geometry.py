@@ -387,10 +387,58 @@ def translation(attrs: str) -> Offset | None:
     return float(match.group(1)), float(match.group(2) or 0.0)
 
 
+def inline_declarations(style: str):
+    """Split inline CSS without treating quoted or nested data as declarations."""
+    # Keep this checker standalone. Only top-level semicolons end declarations.
+    tokens = r'''/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[(){}\[\];]'''
+    depth = start = 0
+    style = html.unescape(style).lower() + ";"
+    parts = []
+    for token in re.finditer(tokens, style, re.S):
+        text = token.group()
+        if text.startswith("/*"):
+            parts.extend((style[start:token.start()], " "))
+            start = token.end()
+        elif text in ("(", "{", "["):
+            depth += 1
+        elif text in (")", "}", "]"):
+            depth = max(0, depth - 1)
+        elif text == ";" and not depth:
+            parts.append(style[start:token.start()])
+            yield "".join(parts)
+            parts.clear()
+            start = token.end()
+
+
+def inline_markers(style: str) -> dict[str, str]:
+    """Later declarations win at equal priority, independently for each end."""
+    values: dict[str, str] = {}
+    important: set[str] = set()
+    ends = ("marker-start", "marker-end")
+    for declaration in inline_declarations(style):
+        name, _, value = declaration.partition(":")
+        name = name.strip()
+        if name != "marker" and name not in ends:
+            continue
+        value, priority = re.subn(r"!\s*important\s*$", "", value)
+        value = value.strip()
+        if not value:
+            continue
+        for key in ends if name == "marker" else (name,):
+            if priority or key not in important:
+                values[key] = value
+            if priority:
+                important.add(key)
+    return values
+
+
 def effective_markers(attrs: str, parent: tuple[bool, bool]) -> tuple[bool, bool]:
     """Resolve start and end separately; none suppresses only that end."""
+    style = attribute(attrs, "style")
+    inline = inline_markers(style) if style else {}
+
     def enabled(name: str, inherited: bool) -> bool:
-        value = (attribute(attrs, name) or "").strip().lower()
+        value = inline.get(name) or (attribute(attrs, name) or "").strip().lower()
         if value in ("", "inherit", "unset"):
             return inherited
         return value not in ("none", "initial")

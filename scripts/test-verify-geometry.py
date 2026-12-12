@@ -308,6 +308,38 @@ def main() -> int:
             "<svg ", '<svg marker-start="url(#arrow)" '),
         "diagonal segment",
     )
+    # Inline styles take precedence over presentation attributes, including
+    # those on the element itself. Each marker still inherits independently.
+    check(
+        "inline none clears a group arrow on a path",
+        document(f'<g {arrow}><path style="marker-end:none" d="M 10 10 L 60 40"/></g>'),
+        0,
+    )
+    check(
+        "important inline none beats a group attribute and a later normal declaration",
+        document(f'<g {arrow} style="stroke:red; MARKER-END: none !important; '
+                 f'marker-end:url(#arrow)">{diagonal}</g>'),
+        0,
+    )
+    check_message(
+        "inline start overrides none and survives an end override",
+        document(f'<g marker-start="none" style="marker-start:none; marker-start:url(#arrow)">'
+                 f'<g style="marker-end:none">{diagonal}</g></g>'),
+        "diagonal segment",
+    )
+    check_message(
+        "marker shorthand clears both ends until a longhand restores one",
+        document(f'<g {arrow} style="marker:none">{diagonal}'
+                 f'<g style="marker:none; marker-start:url(#arrow)">{diagonal}</g></g>'),
+        "diagonal segment",
+    )
+    check_message(
+        "quoted and commented marker declarations do not cancel an arrow",
+        document(f'<g {arrow} style="--data: url(data:x;marker-end:none;); '
+                 '--note: &quot;;marker-end:none;&quot;; '
+                 f'/* ;marker-end:none; */">{diagonal}</g>'),
+        "diagonal segment",
+    )
     # One arrow lands where the next leaves: a chain the reader follows in order.
     check(
         "head-to-tail chain joint is legal",
