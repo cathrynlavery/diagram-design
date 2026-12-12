@@ -18,6 +18,7 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 | Which sub-elements a system decomposes into, each independently citable and traced to its implementation | **Traceable block decomposition** | Tree |
 | How one subject progresses through phases, waits, retries, cancellation, and terminal outcomes | **Lifecycle phase map** | State Machine |
 | An agreed problem needs investigation questions, shared information dependencies and one integration decision | **Problem-investigation decomposition** | Dependency graph |
+| Which bounded contexts are upstream or downstream of each other, and how each side copes with that relationship | **Context map** | Architecture |
 
 ## 1. Fan-in queue / bottleneck
 
@@ -162,6 +163,21 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 **Nearest visual type:** **Dependency graph**. It already owns ranked acyclic layers, directed edges and fan-in. This pattern specializes the semantics: findings travel from prerequisite questions to dependent questions, and investigation ends at one focal integration question. Use Tree directly for strict one-parent decomposition.
 
 The pattern can be produced by the calling agent from supplied problem material without an external APASES service. Bind each question and dependency with the `data-problem-*` contract checked by the installed `scripts/verify_problem_investigation.py`, and mark illustrative input explicitly.
+## 11. Context map
+
+**Selection triggers:** A Domain-Driven Design context map: the bounded contexts of a system and the relationships between their models and teams. The reader must see who is upstream and who is downstream in each relationship, how each side copes with it (Open Host Service and Published Language upstream, Conformist or Anticorruption Layer downstream), and which relationships are symmetric (Partnership, Shared Kernel). Use it for relationships between models and teams, not for runtime calls between deployed components (ordinary **Architecture**) or code imports (**Dependency graph**).
+
+**Required primitives:** One `rx=6` box per bounded context, with its name, its owning team, and a printed subdomain tier: `CORE`, `SUPPORTING`, `GENERIC` or `BIG BALL OF MUD`. The core domain is the only accent; the tier is always printed, so color never carries it alone. Orthogonal relationship lines with no arrowheads, because the chips carry the direction. A directed relationship (upstream-downstream or customer-supplier) has a chip at each end that prints the side and its roles: `U · OHS · PL`, `D · ACL`, `U · SUPPLIER`, `D · CUSTOMER`. A Partnership or Shared Kernel has one centered chip and no U/D. Upstream contexts sit above or left of their downstreams. Separate Ways is stated in the caption, never drawn as a line. A legend explains every chip in use. The abbreviations follow [Context Mapper](https://contextmapper.org/docs/language-model/) (CML), because DDD Crew, Vernon and CML do not draw the notation identically, and the roles obey CML's semantic rules: OHS and PL only upstream, CF and ACL only downstream and never together, no roles and no U/D on a symmetric relationship, no CF and no OHS in a customer-supplier relationship, and an ACL inside customer-supplier is a warning.
+
+**Machine-readable contract:** The SVG carries `data-diagram-type="context-map"`. Each context carries `data-context-id` and `data-subdomain` (`core`, `supporting`, `generic` or `mud`). Each relationship carries `data-cm-id` and `data-cm-rel` (`upstream-downstream`, `customer-supplier`, `partnership` or `shared-kernel`); a directed one adds `data-upstream`, `data-downstream`, `data-upstream-roles` and `data-downstream-roles`, a symmetric one adds `data-cm-a` and `data-cm-b`. Each chip carries `data-cm-chip` (its relationship's `data-cm-id`) and `data-cm-end` (`upstream`, `downstream` or `both`), and its text prints exactly the declared side and roles. `data-cm-*` attributes outside a context map are an error.
+
+**Complexity budget:** ≤8 contexts, ≤10 relationships, and ≤3 roles per relationship end, with one accent context. DDD Crew recommends small maps that each answer one question: split a larger landscape into several maps rather than shrinking chips or text.
+
+**Anti-patterns:** Arrowheads that duplicate or contradict the U/D chips; an ACL drawn at the upstream end, which tells the reader the wrong team owns the translation; OHS or PL on a downstream end; Conformist and ACL on the same end; U/D or roles on a Partnership or Shared Kernel; a Separate Ways line; tier encoded by color alone; several accented contexts; runtime calls or deployment topology drawn as context relationships; one map of the whole enterprise.
+
+**Static fallback:** This pattern is always static. Every context with its tier and team, every relationship with its chips, the legend, and any Separate Ways caption must be legible in one rendered frame.
+
+**Nearest visual type:** **Architecture**, which supplies the boxes, orthogonal connectors and spacing; this pattern types the two ends of each connector. Use **Dependency graph** when code dependencies, fan-in and cycles are the story, and pair a **Wardley map** when the reader also needs each context's evolution stage. Team maps (CML `ORGANIZATIONAL`), a Shared Kernel drawn as overlapping boxes, and downstream rights are out of scope.
 
 ## Composition rules
 

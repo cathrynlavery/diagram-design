@@ -42,6 +42,7 @@ PATTERN_NAMES = (
     "Traceable block decomposition",
     "Lifecycle phase map",
     "Problem-investigation decomposition",
+    "Context map",
 )
 PATTERN_FIELDS = (
     "Selection triggers:",

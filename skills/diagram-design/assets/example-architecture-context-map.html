@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>An online shop, mapped by bounded context · Architecture</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    /* The SVG holds its readable width (min-width == the viewBox width, so the
+       type ramp is never silently scaled down). This wrapper lets a narrow
+       screen scroll the diagram instead of the whole page. */
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1080px; display: block; }
+    /* Paper has no scrollbar, so the local scroller would clip instead of
+       scroll. Let the diagram scale down to the sheet: smaller but whole
+       beats sharp but cut off. Must come after the svg rule above - a media
+       query adds no specificity, so a later plain rule would win. */
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · context map</p>
+    <h1>An online shop, mapped by bounded context</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1080 544" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-context-map-title architecture-context-map-desc" data-diagram-type="context-map">
+        <title id="architecture-context-map-title">An online shop, mapped by bounded context</title>
+        <desc id="architecture-context-map-desc">Six bounded contexts of an online shop with Ordering as the core domain: it conforms to Customer Identity, is the customer of Catalog, partners with Shipping and shares a kernel with Billing, which shields itself from the legacy ERP behind an anticorruption layer.</desc>
+        <defs>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
+<text x="40" y="72" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">UPSTREAM</text>
+<text x="40" y="296" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">DOWNSTREAM</text>
+<!-- Relationships drawn before contexts. No arrowheads: the U and D chips carry the direction. -->
+<g data-cm-rel="upstream-downstream" data-cm-id="R1" data-upstream="IDENTITY" data-downstream="ORDERING" data-upstream-roles="OHS PL" data-downstream-roles="CF"><path d="M 240,104 V 172 Q 240,180 248,180 H 512 Q 520,180 520,188 V 256" fill="none" stroke="#4f5d75" stroke-width="1"/></g>
+<g data-cm-rel="customer-supplier" data-cm-id="R2" data-upstream="CATALOG" data-downstream="ORDERING" data-upstream-roles="" data-downstream-roles=""><line x1="600" y1="104" x2="600" y2="256" stroke="#4f5d75" stroke-width="1"/></g>
+<g data-cm-rel="upstream-downstream" data-cm-id="R3" data-upstream="ERP" data-downstream="BILLING" data-upstream-roles="" data-downstream-roles="ACL"><line x1="880" y1="104" x2="880" y2="256" stroke="#4f5d75" stroke-width="1"/></g>
+<g data-cm-rel="partnership" data-cm-id="R4" data-cm-a="SHIPPING" data-cm-b="ORDERING"><line x1="340" y1="292" x2="460" y2="292" stroke="#4f5d75" stroke-width="1"/></g>
+<g data-cm-rel="shared-kernel" data-cm-id="R5" data-cm-a="ORDERING" data-cm-b="BILLING"><line x1="660" y1="292" x2="780" y2="292" stroke="#4f5d75" stroke-width="1"/></g>
+<g data-context-id="IDENTITY" data-subdomain="generic"><rect x="140" y="32" width="200" height="72" rx="6" fill="#f5f5f5"/><rect x="140" y="32" width="200" height="72" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/><text x="152" y="50" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">GENERIC</text><text x="240" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Customer Identity</text><text x="240" y="92" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">team: platform</text></g>
+<g data-context-id="CATALOG" data-subdomain="supporting"><rect x="460" y="32" width="200" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/><text x="472" y="50" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">SUPPORTING</text><text x="560" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Catalog</text><text x="560" y="92" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">team: merchandising</text></g>
+<g data-context-id="ERP" data-subdomain="mud"><rect x="780" y="32" width="200" height="72" rx="6" fill="#f5f5f5"/><rect x="780" y="32" width="200" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/><text x="792" y="50" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">BIG BALL OF MUD</text><text x="880" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Legacy ERP</text><text x="880" y="92" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">vendor-managed</text></g>
+<g data-context-id="SHIPPING" data-subdomain="supporting"><rect x="140" y="256" width="200" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/><text x="152" y="274" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">SUPPORTING</text><text x="240" y="300" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Shipping</text><text x="240" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">team: logistics</text></g>
+<g data-context-id="ORDERING" data-subdomain="core"><rect x="460" y="256" width="200" height="72" rx="6" fill="#f5f5f5"/><rect x="460" y="256" width="200" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/><text x="472" y="274" fill="#bf4520" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">CORE</text><text x="560" y="300" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ordering</text><text x="560" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">team: checkout</text></g>
+<g data-context-id="BILLING" data-subdomain="supporting"><rect x="780" y="256" width="200" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/><text x="792" y="274" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">SUPPORTING</text><text x="880" y="300" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Billing</text><text x="880" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">team: finance</text></g>
+<!-- Role chips drawn after contexts so no node paints over them -->
+<g data-cm-chip="R1" data-cm-end="upstream"><rect x="200" y="108" width="80" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="240" y="117" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">U · OHS · PL</text></g>
+<g data-cm-chip="R1" data-cm-end="downstream"><rect x="496" y="240" width="48" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="520" y="249" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">D · CF</text></g>
+<g data-cm-chip="R2" data-cm-end="upstream"><rect x="560" y="108" width="80" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="600" y="117" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">U · SUPPLIER</text></g>
+<g data-cm-chip="R2" data-cm-end="downstream"><rect x="560" y="240" width="80" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="600" y="249" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">D · CUSTOMER</text></g>
+<g data-cm-chip="R3" data-cm-end="upstream"><rect x="872" y="108" width="16" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="880" y="117" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">U</text></g>
+<g data-cm-chip="R3" data-cm-end="downstream"><rect x="856" y="240" width="48" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="880" y="249" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">D · ACL</text></g>
+<g data-cm-chip="R4" data-cm-end="both"><rect x="364" y="286" width="72" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="400" y="295" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PARTNERSHIP</text></g>
+<g data-cm-chip="R5" data-cm-end="both"><rect x="676" y="286" width="88" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="720" y="295" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SHARED KERNEL</text></g>
+<line x1="40" y1="376" x2="1040" y2="376" stroke="#bfc0c0" stroke-width="1"/>
+<text x="40" y="402" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">NOTATION</text>
+<rect x="40" y="420" width="40" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="60" y="429" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">U · D</text>
+<text x="92" y="429" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Upstream and downstream ends. Influence flows from U to D.</text>
+<rect x="40" y="440" width="56" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="68" y="449" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">OHS · PL</text>
+<text x="108" y="449" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Upstream roles: open host service, published language.</text>
+<rect x="40" y="460" width="56" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="68" y="469" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CF · ACL</text>
+<text x="108" y="469" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Downstream roles: conformist or anticorruption layer, never both.</text>
+<rect x="560" y="420" width="120" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="620" y="429" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SUPPLIER · CUSTOMER</text>
+<text x="692" y="429" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Customer–supplier: downstream needs shape upstream plans.</text>
+<rect x="560" y="440" width="72" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="596" y="449" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PARTNERSHIP</text>
+<text x="644" y="449" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Symmetric. The two teams succeed or fail together.</text>
+<rect x="560" y="460" width="88" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/><text x="604" y="469" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SHARED KERNEL</text>
+<text x="660" y="469" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Symmetric. A small shared model, changed only jointly.</text>
+<text x="40" y="512" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">ILLUSTRATIVE MAP  ·  SEPARATE WAYS: SHIPPING AND IDENTITY SHARE NOTHING, SO NO LINE IS DRAWN</text></svg>
+    </div>
+  </div>
+</body>
+</html>
