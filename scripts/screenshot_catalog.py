@@ -64,6 +64,10 @@ def sha256_text(path: Path) -> str:
 def png_dimensions(path: Path) -> tuple[int, int]:
     with path.open("rb") as handle:
         header = handle.read(24)
-    if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+    if (
+        len(header) != 24
+        or header[:8] != b"\x89PNG\r\n\x1a\n"
+        or header[8:16] != b"\x00\x00\x00\rIHDR"
+    ):
         raise ValueError(f"not a PNG: {path}")
     return struct.unpack(">II", header[16:24])
