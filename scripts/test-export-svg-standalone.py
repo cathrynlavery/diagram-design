@@ -1291,6 +1291,12 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             ('<link rel="stylesheet" href="./fonts.googleapis.com.css">', False),
             ('<link rel="stylesheet" href="https://example.com/fonts.googleapis.com/css2">', False),
             ('<link rel="stylesheet" href="//fonts.googleapis.com/css2?family=Geist">', True),
+            ('<link rel="stylesheet" disabled href="https://fonts.googleapis.com/css2?family=Geist">', False),
+            ('<link rel="stylesheet" disabled="disabled" href="https://fonts.googleapis.com/css2?f=x">', False),
+            ('<template><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></template>', False),
+            ('<template><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></template>'
+             '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=y">', True),
+            ('<template><div></template><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">', True),
         )
         for source, expected in cases:
             with self.subTest(source=source):
