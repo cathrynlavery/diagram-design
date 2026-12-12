@@ -30,7 +30,9 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable, Iterator
+from urllib.parse import urlparse
 
+GOOGLE_FONTS_HOST = "fonts.googleapis.com"
 GOOGLE_FONTS_IMPORT = (
     "@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1"
     "&amp;family=Geist:wght@400;500;600"
@@ -1097,13 +1099,82 @@ def leading_accessibility_end(svg: str, pos: int) -> int:
         pos = close.end()
 
 
-def merge_style_into_defs(svg: str, style_css: str, system_fonts: bool = False) -> str:
+def _decode_attr_value(raw: str) -> str:
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        raw = raw[1:-1]
+    try:
+        return html_entities.unescape(raw)
+    except ValueError:
+        return raw
+
+
+def _is_google_fonts_url(href: str) -> bool:
+    try:
+        parsed = urlparse(href.strip())
+    except ValueError:
+        return False
+    return parsed.hostname is not None and parsed.hostname.casefold() == GOOGLE_FONTS_HOST
+
+
+def active_font_links(html: str) -> bool:
+    """True when the document has a live Google Fonts stylesheet `<link>`.
+
+    Iterating `html_tokens()` skips comments, CDATA, and opaque text elements
+    (`<script>`, `<style>`, `<textarea>`, etc.); `TAG_ATTR_RE` reads exact
+    attribute names so `data-href`/`data-rel` cannot shadow `href`/`rel`; and
+    `urlparse()` checks the URL hostname rather than substring-matching a local
+    filename like `./fonts.googleapis.com.css`.
+    """
+    template_depth = 0
+    for token, _, _, _ in html_tokens(html):
+        raw = token.group(0)
+        if raw.upper().startswith("<!--") or raw.upper().startswith("<![CDATA["):
+            continue
+        tag = token.group("tag")
+        if tag is None:
+            continue
+        name = tag.casefold()
+        if name == "template":
+            template_depth = max(template_depth + (-1 if token.group("close") else 1), 0)
+            continue
+        if template_depth or token.group("close") or name != "link":
+            continue
+        raw_attrs = raw[1 + len(tag) : -1]
+        if raw_attrs.endswith("/"):
+            raw_attrs = raw_attrs[:-1]
+        attr_map: dict[str, str] = {}
+        for attr in TAG_ATTR_RE.finditer(raw_attrs):
+            attr_map.setdefault(attr.group(2).casefold(), attr.group(4) or "")
+        if "rel" not in attr_map or "href" not in attr_map or "disabled" in attr_map:
+            continue
+        rel_tokens = {tok.casefold() for tok in _decode_attr_value(attr_map["rel"]).split()}
+        if "stylesheet" not in rel_tokens:
+            continue
+        if _is_google_fonts_url(_decode_attr_value(attr_map["href"])):
+            return True
+    return False
+
+
+def wants_webfonts(html: str, system_fonts: bool) -> bool:
+    """True when the exported SVG should carry the webfont @import.
+
+    The source decides: a file that never linked Google Fonts draws in whatever
+    face its stack resolves to, and the export must not add a request it did not
+    make. `--system-fonts` overrides that either way.
+    """
+    if system_fonts:
+        return False
+    return active_font_links(html)
+
+
+def merge_style_into_defs(svg: str, style_css: str, webfonts: bool = False) -> str:
     """Ensure one <defs> and place a <style> with fonts + diagram CSS first.
 
-    With system_fonts the Google Fonts @import is left out, so the SVG makes no
-    network request and its font stacks fall through to installed faces.
+    With webfonts the Google Fonts @import leads the stylesheet; without it the
+    SVG makes no network request and its font stacks fall through to installed
+    faces.
     """
-    parts = [] if system_fonts else [GOOGLE_FONTS_IMPORT]
+    parts = [GOOGLE_FONTS_IMPORT] if webfonts else []
     if style_css.strip():
         parts.append(style_css.strip())
     if not parts:
@@ -1557,7 +1628,7 @@ def export_svg_document(html: str, source_path: Path, system_fonts: bool = False
     names = _keyframe_names(rules, root_id)
     diagram_css = _diagram_css_rules(rules, root_id, names, original_root_id, system_fonts)
     svg = namespace_inline_animations(svg, names)
-    svg = merge_style_into_defs(svg, diagram_css, system_fonts)
+    svg = merge_style_into_defs(svg, diagram_css, wants_webfonts(html, system_fonts))
     svg = namespace_defs_ids(svg, slug)
     svg = xml_safe_comments(svg)
     svg = normalize_rgba_presentation_attrs(svg)
