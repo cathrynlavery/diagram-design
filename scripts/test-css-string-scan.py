@@ -192,6 +192,13 @@ def run_check(kind: str, page: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def verified_one(kind: str, page: Path, stdout: str) -> bool:
+    if kind in ("polar", "steps"):
+        return f"OK {page}" in stdout.splitlines()
+    # A skipped input also reports "1 file(s)" in a parenthetical suffix.
+    return re.search(r"^OK [^:\r\n]+: 1 file\(s\)(?:[,; ]|$)", stdout, re.MULTILINE) is not None
+
+
 def run_batch(kind: str, pages: list[Path]) -> list[subprocess.CompletedProcess[str]]:
     """Only in a child process. These checkers read argv and write to global streams."""
     script = str(ROOT / f"scripts/verify-{kind}.py")
@@ -247,13 +254,9 @@ class CheckQueue:
                 failures.append(f"{page.name}: verifier error {result.returncode}: "
                                 f"{result.stderr or result.stdout}")
                 continue
-            if result.returncode == 0:
-                # Some checkers exit successfully when the fixture was out of scope.
-                verified = (f"OK {page}" in result.stdout.splitlines() if kind in ("polar", "steps")
-                            else "1 file(s)" in result.stdout)
-                if not verified:
-                    failures.append(f"{page.name}: no verified diagram: {result.stdout}")
-                    continue
+            if result.returncode == 0 and not verified_one(kind, page, result.stdout):
+                failures.append(f"{page.name}: no verified diagram: {result.stdout}")
+                continue
             failures.extend(judge(result))
         self.jobs = []
         return failures
@@ -575,6 +578,9 @@ def check_review_cli(queue: CheckQueue) -> None:
 def main() -> int:
     failures: list[str] = check_property_contexts() + check_review_regressions()
     with tempfile.TemporaryDirectory() as scratch:
+        skipped = "OK slopegraph: no slopegraph found to check (1 file(s) skipped as out of scope)"
+        if verified_one("slopegraph", Path(scratch) / "empty.html", skipped):
+            failures.append("a skipped diagram was counted as verified")
         queue = CheckQueue(scratch)
         check_review_cli(queue)
         failures.extend(queue.run())
