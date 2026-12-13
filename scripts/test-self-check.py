@@ -765,6 +765,16 @@ def main() -> int:
         "zero-opacity suffix is not painted ink",
         wrapped('<text x="960" y="50" font-size="12">Fits<tspan opacity="0">WWWWWWWWWW</tspan></text>'),
     )
+    check_fail(
+        "stylesheet-styled label shifted by a tspan dx is still caught",
+        styled(".label { font-size: 12px; }",
+               '<text class="label" x="960" y="50"><tspan dx="100">Missing</tspan></text>'),
+        "past the viewBox right edge",
+    )
+    check_source_pass(
+        "a trailing space at the end anchor does not clip",
+        wrapped('<text x="1000" y="50" font-size="12" text-anchor="end">Fits </text>'),
+    )
 
     if failures:
         for failure in failures:

@@ -861,11 +861,11 @@ def check_viewbox(source: str, errors: list[str]) -> None:
             painted = any(str(run).strip() and ink for run, _style, _dx, ink in line["runs"])
             if line.get("anchor_only"):
                 if painted:
-                    text_points.append((line["x"], line["y"], label))
+                    text_points.append((line["x"] + leading_dx(line), line["y"], label))
                 continue
             if metrics is None:
                 if painted:
-                    text_points.append((line["x"], line["y"], label))
+                    text_points.append((line["x"] + leading_dx(line), line["y"], label))
                 continue
             _text, _line_width, start, x, y, _anchor, _runs = metrics
             spans = run_ink_spans(line, start)
@@ -1282,15 +1282,30 @@ def line_metrics(
     return text, width, start, x, y, anchor, runs
 
 
+def leading_dx(line: dict) -> float:
+    offset = 0.0
+    for run, _style, dx, _ink in line["runs"]:
+        offset += dx
+        if run.strip():
+            break
+    return offset
+
+
 def run_ink_spans(line: dict, start: float) -> list[tuple[float, float]]:
     spans: list[tuple[float, float]] = []
     cursor = start
-    for run, style, dx, ink in line["runs"]:
+    runs = [(re.sub(r"\s+", " ", run), style) for run, style, _dx, _ink in line["runs"]]
+    if not runs:
+        return spans
+    runs[0] = (runs[0][0].lstrip(), runs[0][1])
+    runs[-1] = (runs[-1][0].rstrip(), runs[-1][1])
+    for index, (run, style, dx, ink) in enumerate(line["runs"]):
+        trimmed, run_style = runs[index]
         if style is None:
             continue
-        run_width = text_run_width(re.sub(r"\s+", " ", run), style) or 0.0
+        run_width = text_run_width(trimmed, run_style) or 0.0
         cursor += dx
-        if ink and run.strip():
+        if ink and trimmed.strip():
             spans.append((cursor, cursor + run_width))
         cursor += run_width
     return spans
