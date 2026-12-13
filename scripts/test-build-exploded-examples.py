@@ -24,8 +24,11 @@ import math
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
+
+from builder_test_support import expect_value_error
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILDER = ROOT / "scripts/build-exploded-examples.py"
@@ -50,26 +53,6 @@ def part(key: str, x0: float, y0: float, x1: float, y1: float, t: float, level: 
     return Part(key, key, "", Rect(x0, y0, x1, y1), t, level=level)
 
 
-def expect_value_error(call, needle: str, label: str) -> None:
-    try:
-        call()
-    except ValueError as error:
-        if needle not in str(error):
-            raise AssertionError(f"{label}: wrong message {str(error)!r}") from None
-        return
-    raise AssertionError(f"{label}: no ValueError raised")
-
-
-@contextlib.contextmanager
-def patched(name: str, value):
-    original = getattr(B, name)
-    setattr(B, name, value)
-    try:
-        yield
-    finally:
-        setattr(B, name, original)
-
-
 def bounded(call, limit: int = 2000):
     """Run call, failing instead of hanging if explode keeps raising the gap."""
     real = B.prism
@@ -82,7 +65,7 @@ def bounded(call, limit: int = 2000):
             raise AssertionError("explode kept raising the gap instead of failing")
         return real(*args)
 
-    with patched("prism", counting):
+    with patch.object(B, "prism", counting):
         return call()
 
 
@@ -182,7 +165,7 @@ def run_main(*args: str) -> tuple[int, str]:
 def test_main_write_and_check(tmp: Path) -> None:
     assets = tmp / "assets"
     assets.mkdir()
-    with patched("ROOT", tmp), patched("ASSETS", assets):
+    with patch.object(B, "ROOT", tmp), patch.object(B, "ASSETS", assets):
         code, out = run_main("--check")
         total = len(B.render_all())
         if code != 1 or out.count("  - assets/") != total:
