@@ -724,6 +724,15 @@ def main() -> int:
         "empty leading line under a positioned tspan is not a clip",
         wrapped('<text x="1100" y="50"><tspan x="100" y="50" font-size="12">Fits</tspan></text>'),
     )
+    check_source_pass(
+        "dx offset keeps a shifted label inside the viewBox",
+        wrapped('<text x="1100" y="50" dx="-200" font-size="12">Fits</text>'),
+    )
+    check_fail(
+        "clipped label past a dx offset is still caught",
+        wrapped('<text x="1100" y="50" dx="100" font-size="12">Missing</text>'),
+        "past the viewBox right edge",
+    )
 
     if failures:
         for failure in failures:

@@ -1115,18 +1115,27 @@ class TextFitParser(HTMLParser):
         elif tag == "text" and self._text is None:
             x, y = svg_length(data, "x"), svg_length(data, "y")
             shifted = any(name in data for name in ("dx", "dy", "rotate", "textlength"))
-            self._text = {"static": x is not None and y is not None and not shifted, "lines": []}
-            if x is not None and y is not None:
-                self._start_line(x + offset[0], y + offset[1], style)
+            dx = svg_length(data, "dx", 0.0) if "dx" in data else 0.0
+            dy = svg_length(data, "dy", 0.0) if "dy" in data else 0.0
+            placed = x is not None and y is not None and dx is not None and dy is not None
+            self._text = {
+                "static": placed and not shifted,
+                "anchor_known": placed,
+                "lines": [],
+            }
+            if placed:
+                self._start_line(x + dx + offset[0], y + dy + offset[1], style)
         elif tag == "tspan" and self._text is not None:
-            if any(name in data for name in ("dx", "rotate", "textlength")):
+            if any(name in data for name in ("rotate", "textlength")):
                 self._text["static"] = False
+                self._text["anchor_known"] = False
             x = svg_length(data, "x")
             lines = self._text["lines"]
             assert isinstance(lines, list)
             if "x" in data:
                 if x is None:
                     self._text["static"] = False
+                    self._text["anchor_known"] = False
                     return
                 dy = svg_length(data, "dy", 0.0)
                 y = svg_length(data, "y")
@@ -1134,6 +1143,9 @@ class TextFitParser(HTMLParser):
                 line_y = (y + offset[1]) if y is not None else previous_y + (dy or 0.0)
                 self._start_line(x + offset[0], line_y, style)
             elif "y" in data or "dy" in data:
+                dy = svg_length(data, "dy", 0.0)
+                if dy is None:
+                    self._text["anchor_known"] = False
                 self._text["static"] = False
 
     def _inherit(
@@ -1193,7 +1205,7 @@ class TextFitParser(HTMLParser):
                 assert isinstance(svg_lines, list)
                 text_lines_ = self._text["lines"]
                 assert isinstance(text_lines_, list)
-                if not self._text["static"]:
+                if not self._text["static"] and self._text["anchor_known"]:
                     for line in text_lines_:
                         line["anchor_only"] = True
                 svg_lines.extend(text_lines_)
