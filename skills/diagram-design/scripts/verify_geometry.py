@@ -130,6 +130,10 @@ def parse_rects(source: str) -> list[Rect]:
 
 NAME_MAX = 40  # longer labels are cut so a message stays one readable line
 TEXT_END_RE = re.compile(r"</text\s*>", re.IGNORECASE)
+# A comment or tag inside a label (`<tspan>`), skipping `>` inside quoted
+# attribute values. Comments match first so a stray quote in one is not read
+# as the start of an attribute value.
+INNER_TAG_RE = re.compile(r"""<!--(?:-?>|[\s\S]*?--!?>)|<(?:"[^"]*"|'[^']*'|[^'">])*>""")
 
 
 def texts(source: str) -> list[tuple[float, float, int, str]]:
@@ -143,8 +147,12 @@ def texts(source: str) -> list[tuple[float, float, int, str]]:
         end = TEXT_END_RE.search(source, start)
         if x is None or y is None or end is None:
             continue
-        inner = source[source.index(">", start) + 1 : end.start()]
-        words = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", inner)).split())
+        # Re-match the start tag so a quoted `>` in its attributes is not its end.
+        open_tag = TAG_RE.match(source, start)
+        if open_tag is None:
+            continue
+        inner = source[open_tag.end() : end.start()]
+        words = " ".join(html.unescape(INNER_TAG_RE.sub(" ", inner)).split())
         if words:
             found.append((x + frame[0], y + frame[1], start, words))
     return found
@@ -1116,7 +1124,20 @@ def targets(args: argparse.Namespace) -> list[Path]:
     return [Path(p) for p in args.files]
 
 
+def _configure_stdout_errors() -> None:
+    """Escape label text a legacy Windows codepage cannot encode (#610).
+
+    Keeps the console's own encoding and only swaps the ``strict`` handler for
+    ``backslashreplace``, so an emoji in a finding prints as ``\\U0001f4f1``
+    instead of raising ``UnicodeEncodeError`` before the summary.
+    """
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def main() -> int:
+    _configure_stdout_errors()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", help="HTML diagrams to check")
     parser.add_argument("--all", action="store_true", help="check every shipped asset")

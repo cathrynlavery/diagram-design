@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -656,6 +657,28 @@ def main() -> int:
     check_file("shipped zoned example", ZONED, 0)
     check_file("shipped sequence-oauth example", SEQUENCE_OAUTH, 0)
 
+    # Text labels: a `>` inside a quoted attribute is part of the tag, not the label.
+    label_cases = (
+        ("double-quoted outer attribute",
+         '<text data-note="a > b" x="176" y="261" font-size="8">HTTPS</text>', "HTTPS"),
+        ("single-quoted outer attribute",
+         "<text data-note='a > b' x=\"176\" y=\"261\" font-size=\"8\">HTTPS</text>", "HTTPS"),
+        ("nested tspan attribute",
+         '<text x="176" y="261" font-size="8"><tspan data-note="a > b">HTTPS</tspan></text>',
+         "HTTPS"),
+        ("literal > in text content",
+         '<text x="176" y="261" font-size="8">a > b</text>', "a > b"),
+        ("comment holding a quote",
+         '<text x="176" y="261" font-size="8">HTTPS<!-- don\'t rename --></text>', "HTTPS"),
+    )
+    for label, body, expect in label_cases:
+        found = module.texts(document(body))
+        words = [entry[3] for entry in found]
+        if words != [expect]:
+            failures.append(f"text label with {label}: expected [{expect!r}], got {words}")
+        else:
+            print(f"OK: text label with {label}")
+
     def run(script: Path, *args: str, cwd: Path = ROOT) -> tuple[int, str]:
         result = subprocess.run(
             [sys.executable, str(script), *args],
@@ -679,6 +702,24 @@ def main() -> int:
             failures.append(f"repo entry point did not report the clipped mask: {code} {output}")
         else:
             print("OK: repo entry point reports findings and exits 1")
+
+        # A legacy Windows codepage cannot encode an emoji label the finding
+        # quotes (#610). Run as a subprocess: in-process output is already UTF-8.
+        emoji = Path(scratch) / "emoji.html"
+        emoji.write_text(document(
+            labelled(20, 60, 80, 48, "\U0001f4f1 A") + labelled(300, 120, 80, 48, "B")
+            + f'<path d="M 100,84 L 300,140" {arrow}/>'), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(VERIFIER), str(emoji)],
+            cwd=ROOT, capture_output=True, check=False,
+            env={**os.environ, "PYTHONIOENCODING": "cp932", "PYTHONUTF8": "0"},
+        )
+        output = (result.stdout + result.stderr).decode("cp932", errors="replace")
+        if (result.returncode != 1 or "Traceback" in output
+                or "\\U0001f4f1 A" not in output or "1 finding(s)" not in output):
+            failures.append(f"cp932 console did not get every finding: {result.returncode} {output}")
+        else:
+            print("OK: cp932 console prints an emoji finding as an escape")
 
         # An installed skill has only its own directory; --all must read its assets.
         skill = Path(scratch) / "skill"
