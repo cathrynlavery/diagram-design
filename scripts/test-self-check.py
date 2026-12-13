@@ -756,6 +756,15 @@ def main() -> int:
         "tspan dx is applied before the fit check",
         fit_svg(box + '<text x="80" y="32" font-size="10"><tspan dx="-70">ABCDEFGHIJ</tspan></text>'),
     )
+    check_fail(
+        "a later tspan dx does not move text already drawn",
+        wrapped('<text x="960" y="50" font-size="12">WWWWWW<tspan dx="-80">Fits</tspan></text>'),
+        "past the viewBox right edge",
+    )
+    check_source_pass(
+        "zero-opacity suffix is not painted ink",
+        wrapped('<text x="960" y="50" font-size="12">Fits<tspan opacity="0">WWWWWWWWWW</tspan></text>'),
+    )
 
     if failures:
         for failure in failures:

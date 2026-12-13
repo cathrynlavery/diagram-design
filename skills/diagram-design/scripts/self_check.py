@@ -856,9 +856,9 @@ def check_viewbox(source: str, errors: list[str]) -> None:
         # from a stylesheet still fails when it sits outside the canvas.
         text_points: list[tuple[float, float, str]] = []
         for line in lines_per_svg[number - 1] if number <= len(lines_per_svg) else []:
-            label = f"text {' '.join(''.join(str(r) for r, _s in line['runs']).split()[:6])[:40]!r}"
+            label = f"text {' '.join(''.join(str(r) for r, *_rest in line['runs']).split()[:6])[:40]!r}"
             metrics = line_metrics(line)
-            painted = any(str(run).strip() for run, _style in line["runs"])
+            painted = any(str(run).strip() and ink for run, _style, _dx, ink in line["runs"])
             if line.get("anchor_only"):
                 if painted:
                     text_points.append((line["x"], line["y"], label))
@@ -867,10 +867,14 @@ def check_viewbox(source: str, errors: list[str]) -> None:
                 if painted:
                     text_points.append((line["x"], line["y"], label))
                 continue
-            _text, line_width, start, x, y, _anchor, _runs = metrics
+            _text, _line_width, start, x, y, _anchor, _runs = metrics
+            spans = run_ink_spans(line, start)
+            if not spans:
+                continue
             text_points.append((x, y, label))
-            text_points.append((start, y, label))
-            text_points.append((start + line_width, y, label))
+            for span_start, span_end in spans:
+                text_points.append((span_start, y, label))
+                text_points.append((span_end, y, label))
         for x, y, label in svg.points + text_points:
             for side, overshoot in (
                 ("left", left - x),
@@ -1122,6 +1126,7 @@ class TextFitParser(HTMLParser):
                 "ink_known": placed and not any(
                     name in data for name in ("rotate", "textlength")
                 ),
+                "pending_dx": 0.0,
                 "lines": [],
             }
             if placed:
@@ -1156,12 +1161,11 @@ class TextFitParser(HTMLParser):
                     x + shifted_x + offset[0], line_y, style, fit_exempt=dy is None
                 )
             else:
-                if lines:
-                    lines[-1]["x"] += shifted_x
                 if "y" in data or "dy" in data:
                     if svg_length(data, "dy", 0.0) is None:
                         self._text["anchor_known"] = False
                         self._text["ink_known"] = False
+                self._text["pending_dx"] = self._text.get("pending_dx", 0.0) + shifted_x
 
     def _inherit(
         self,
@@ -1219,7 +1223,11 @@ class TextFitParser(HTMLParser):
         paint = self._frames[-1][3]
         if paint is not None and paint.get("display"):
             return
-        lines[-1]["runs"].append((data, self._frames[-1][2]))
+        style = self._frames[-1][2]
+        invisible = paint is not None and zero_alpha(paint.get("opacity", "1")) is True
+        shifted = self._text.get("pending_dx") or 0.0
+        self._text["pending_dx"] = 0.0
+        lines[-1]["runs"].append((data, style, shifted, not invisible))
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.casefold()
@@ -1256,9 +1264,9 @@ def line_metrics(
     as its own run of runs: joining sibling `<tspan>` elements that each carry
     their own `x`/`dy` would stack two lines side by side and invent an overflow.
     """
-    if any(style is None for _run, style in line["runs"]):
+    if any(style is None for _run, style, _dx, _ink in line["runs"]):
         return None
-    runs = [(re.sub(r"\s+", " ", run), style) for run, style in line["runs"]]
+    runs = [(re.sub(r"\s+", " ", run), style) for run, style, _dx, _ink in line["runs"]]
     text = "".join(run for run, _style in runs)
     if not text.strip():
         return None
@@ -1272,6 +1280,20 @@ def line_metrics(
     anchor = line["anchor"]
     start = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
     return text, width, start, x, y, anchor, runs
+
+
+def run_ink_spans(line: dict, start: float) -> list[tuple[float, float]]:
+    spans: list[tuple[float, float]] = []
+    cursor = start
+    for run, style, dx, ink in line["runs"]:
+        if style is None:
+            continue
+        run_width = text_run_width(re.sub(r"\s+", " ", run), style) or 0.0
+        cursor += dx
+        if ink and run.strip():
+            spans.append((cursor, cursor + run_width))
+        cursor += run_width
+    return spans
 
 
 def text_lines(source: str) -> list[list[dict]]:
@@ -1331,9 +1353,14 @@ def check_text_fit(source: str, errors: list[str]) -> None:
             if min(rect_area(rect) for rect in behind) < rect_area(box) or box[4] is None:
                 continue
             left, right = box[0], box[2]
-            overshoot = max(left - start, start + width - right)
+            spans = run_ink_spans(line, start)
+            if not spans:
+                continue
+            ink_start = min(span[0] for span in spans)
+            ink_end = max(span[1] for span in spans)
+            overshoot = max(left - ink_start, ink_end - right)
             if overshoot > TEXT_FIT_TOLERANCE_EM * size:
-                past_left, past_right = left - start, start + width - right
+                past_left, past_right = left - ink_start, ink_end - right
                 side = ("both sides" if min(past_left, past_right) > 0
                         else "the left" if past_left > past_right else "the right")
                 # Measure from where the label is anchored, with 8px clear of each edge it grows toward.
