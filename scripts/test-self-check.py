@@ -715,6 +715,15 @@ def main() -> int:
         styled(".clipped-label { font-size: 12px; }", '<text class="clipped-label" x="1100" y="50">Missing</text>'),
         "past the viewBox right edge",
     )
+    check_fail(
+        "clipped label on a rotated text element is still caught",
+        wrapped('<text x="1100" y="50" rotate="0">Missing</text>'),
+        "past the viewBox right edge",
+    )
+    check_source_pass(
+        "empty leading line under a positioned tspan is not a clip",
+        wrapped('<text x="1100" y="50"><tspan x="100" y="50" font-size="12">Fits</tspan></text>'),
+    )
 
     if failures:
         for failure in failures:

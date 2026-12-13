@@ -858,8 +858,14 @@ def check_viewbox(source: str, errors: list[str]) -> None:
         for line in lines_per_svg[number - 1] if number <= len(lines_per_svg) else []:
             label = f"text {' '.join(''.join(str(r) for r, _s in line['runs']).split()[:6])[:40]!r}"
             metrics = line_metrics(line)
+            painted = any(str(run).strip() for run, _style in line["runs"])
+            if line.get("anchor_only"):
+                if painted:
+                    text_points.append((line["x"], line["y"], label))
+                continue
             if metrics is None:
-                text_points.append((line["x"], line["y"], label))
+                if painted:
+                    text_points.append((line["x"], line["y"], label))
                 continue
             _text, line_width, start, x, y, _anchor, _runs = metrics
             text_points.append((x, y, label))
@@ -1182,10 +1188,15 @@ class TextFitParser(HTMLParser):
                 del self._frames[index:]
                 break
         if tag == "text" and self._text is not None:
-            if self._text["static"] and self.svgs:
+            if self.svgs:
                 svg_lines = self.svgs[-1]["lines"]
                 assert isinstance(svg_lines, list)
-                svg_lines.extend(self._text["lines"])
+                text_lines_ = self._text["lines"]
+                assert isinstance(text_lines_, list)
+                if not self._text["static"]:
+                    for line in text_lines_:
+                        line["anchor_only"] = True
+                svg_lines.extend(text_lines_)
             self._text = None
 
 
@@ -1253,6 +1264,8 @@ def check_text_fit(source: str, errors: list[str]) -> None:
         rects, lines, papers = svg["rects"], svg["lines"], svg["papers"]
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
         for line in lines:
+            if line.get("anchor_only"):
+                continue
             metrics = line_metrics(line)
             if metrics is None:
                 continue
