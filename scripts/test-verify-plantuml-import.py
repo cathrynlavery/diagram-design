@@ -63,7 +63,11 @@ def run_case(tmp_dir: str, number: int, case) -> str | None:
     """Return a failure message, or None when the verifier behaved."""
     label, diagnostic, mutate = case
     clone = Path(tmp_dir) / f"repo-{number}"
-    shutil.copytree(ROOT, clone, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+    shutil.copytree(
+        ROOT,
+        clone,
+        ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "node_modules"),
+    )
     if mutate is not None:
         mutate(clone)
     result = run_verifier(clone)
