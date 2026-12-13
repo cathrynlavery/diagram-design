@@ -772,6 +772,12 @@ def main() -> int:
         "past the viewBox right edge",
     )
     check_source_pass(
+        "an invisible run does not become the painted anchor",
+        styled(".label { font-size: 12px; }",
+               '<text class="label" x="960" y="50"><tspan opacity="0" dx="100">W</tspan>'
+               '<tspan dx="-200">Fits</tspan></text>'),
+    )
+    check_source_pass(
         "a trailing space at the end anchor does not clip",
         wrapped('<text x="1000" y="50" font-size="12" text-anchor="end">Fits </text>'),
     )

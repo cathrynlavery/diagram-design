@@ -1284,9 +1284,9 @@ def line_metrics(
 
 def leading_dx(line: dict) -> float:
     offset = 0.0
-    for run, _style, dx, _ink in line["runs"]:
+    for run, _style, dx, ink in line["runs"]:
         offset += dx
-        if run.strip():
+        if ink and run.strip():
             break
     return offset
 
