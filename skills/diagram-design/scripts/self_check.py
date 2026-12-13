@@ -1118,39 +1118,44 @@ class TextFitParser(HTMLParser):
             dy = svg_length(data, "dy", 0.0) if "dy" in data else 0.0
             placed = x is not None and y is not None and dx is not None and dy is not None
             self._text = {
-                "static": placed and not any(
-                    name in data for name in ("dx", "dy", "rotate", "textlength")
-                ),
                 "anchor_known": placed,
-                "ink_known": placed and not any(name in data for name in ("rotate", "textlength")),
+                "ink_known": placed and not any(
+                    name in data for name in ("rotate", "textlength")
+                ),
                 "lines": [],
             }
             if placed:
-                self._start_line(x + dx + offset[0], y + dy + offset[1], style)
+                self._start_line(
+                    x + dx + offset[0],
+                    y + dy + offset[1],
+                    style,
+                    fit_exempt=not placed or "dx" in data or "dy" in data
+                    or any(name in data for name in ("rotate", "textlength")),
+                )
         elif tag == "tspan" and self._text is not None:
-            if any(name in data for name in ("dx", "dy", "rotate", "textlength")):
-                self._text["static"] = False
-            if any(name in data for name in ("dx", "rotate", "textlength")):
+            if "rotate" in data or "textlength" in data:
+                self._text["ink_known"] = False
+            if "dx" in data:
                 self._text["anchor_known"] = False
                 self._text["ink_known"] = False
+                return
             x = svg_length(data, "x")
             lines = self._text["lines"]
             assert isinstance(lines, list)
             if "x" in data:
                 if x is None:
-                    self._text["static"] = False
                     self._text["anchor_known"] = False
+                    self._text["ink_known"] = False
                     return
                 dy = svg_length(data, "dy", 0.0)
                 y = svg_length(data, "y")
                 previous_y = lines[-1]["y"] if lines else 0.0
                 line_y = (y + offset[1]) if y is not None else previous_y + (dy or 0.0)
-                self._start_line(x + offset[0], line_y, style)
+                self._start_line(x + offset[0], line_y, style, fit_exempt=False)
             elif "y" in data or "dy" in data:
-                dy = svg_length(data, "dy", 0.0)
-                if dy is None:
+                if svg_length(data, "dy", 0.0) is None:
                     self._text["anchor_known"] = False
-                self._text["static"] = False
+                    self._text["ink_known"] = False
 
     def _inherit(
         self,
@@ -1172,18 +1177,31 @@ class TextFitParser(HTMLParser):
             own = inline_paint(data)
             hidden = parent_paint.get("opacity") == "0" or zero_alpha(own.get("opacity", "1"))
             paint = {**parent_paint, **own, "opacity": "0" if hidden else "1"}
+            if data.get("display", "").strip().casefold() == "none" or parent_paint.get("display"):
+                paint["display"] = "none"
             if hidden is None:
                 paint = None
         return style, paint
 
-    def _start_line(self, x: float, y: float, style: dict[str, str] | None) -> None:
+    def _start_line(
+        self, x: float, y: float, style: dict[str, str] | None, fit_exempt: bool
+    ) -> None:
         assert self._text is not None
         lines = self._text["lines"]
         assert isinstance(lines, list)
         rects = self.svgs[-1]["rects"]
         assert isinstance(rects, list)
         anchor = (style or {}).get("text-anchor", "start").strip().casefold()
-        lines.append({"x": x, "y": y, "anchor": anchor, "runs": [], "rects": len(rects)})
+        lines.append(
+            {
+                "x": x,
+                "y": y,
+                "anchor": anchor,
+                "runs": [],
+                "rects": len(rects),
+                "fit_exempt": fit_exempt,
+            }
+        )
 
     def handle_data(self, data: str) -> None:
         if self._text is None or not self._frames:
@@ -1192,9 +1210,9 @@ class TextFitParser(HTMLParser):
         assert isinstance(lines, list)
         if not lines:
             return
-        # Keep the line even when a stylesheet makes `style` None: its width is
-        # unreadable (line_metrics returns None), but its anchor (x, y) is still
-        # known and must be checked against the viewBox.
+        paint = self._frames[-1][3]
+        if paint is not None and (paint.get("display") or paint.get("opacity") == "0"):
+            return
         lines[-1]["runs"].append((data, self._frames[-1][2]))
 
     def handle_endtag(self, tag: str) -> None:
@@ -1209,11 +1227,11 @@ class TextFitParser(HTMLParser):
                 assert isinstance(svg_lines, list)
                 text_lines_ = self._text["lines"]
                 assert isinstance(text_lines_, list)
-                if not self._text["static"]:
-                    anchor_only = not self._text["ink_known"]
+                if self._text["anchor_known"]:
+                    ink_known = self._text["ink_known"]
                     for line in text_lines_:
-                        line["anchor_only"] = anchor_only
-                        line["fit_exempt"] = True
+                        line["anchor_only"] = not ink_known
+                        line["fit_exempt"] = line["fit_exempt"] or not ink_known
                 svg_lines.extend(text_lines_)
             self._text = None
 

@@ -738,6 +738,15 @@ def main() -> int:
         wrapped('<text x="990" y="50" dx="1" font-size="12">Missing</text>'),
         "past the viewBox right edge",
     )
+    check_fail(
+        "long line of a boxed multiline label still fails the fit check",
+        fit_svg(box + '<text x="4" y="26" font-size="10">AB<tspan x="4" dy="14">ABCDEFGHIJKLMNOPQRST</tspan></text>'),
+        "overflows its 100px box",
+    )
+    check_source_pass(
+        "hidden tspan text is not measured",
+        wrapped('<text x="960" y="50" font-size="12">Fits<tspan display="none">WWWWWWWWWW</tspan></text>'),
+    )
 
     if failures:
         for failure in failures:
