@@ -15,12 +15,16 @@ verified mark.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import multiprocessing
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from unittest.mock import patch
 
 import css_property_scan as property_scan
@@ -188,13 +192,27 @@ def run_check(kind: str, page: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def run_batch(kind: str, pages: list[Path]) -> list[subprocess.CompletedProcess[str]]:
+    """Only in a child process. These checkers read argv and write to global streams."""
+    script = str(ROOT / f"scripts/verify-{kind}.py")
+    check = runpy.run_path(script)["main"]
+    results = []
+    for page in pages:
+        argv = [script, str(page)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", argv):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = check()
+        results.append(subprocess.CompletedProcess(
+            [sys.executable, *argv], code, stdout.getvalue(), stderr.getvalue()))
+    return results
+
+
 class CheckQueue:
     """Collect verifier runs, then run them in parallel and judge them in order.
 
-    Each run is a separate Python process that spends most of its time starting
-    up, so running a few hundred of them one at a time dominated this test. Every
-    queued fixture gets its own file, and judges run in the order they were
-    queued, so failure output is the same as a serial run.
+    Keep one real CLI control per batched verifier in each group. Every fixture
+    gets its own file and judges run in queue order, including selector baselines.
     """
 
     def __init__(self, scratch: str) -> None:
@@ -208,10 +226,23 @@ class CheckQueue:
 
     def run(self) -> list[str]:
         workers = min(32, (os.cpu_count() or 1) * 2)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(lambda job: run_check(job[0], job[1]), self.jobs))
+        batches = {"slopegraph": [], "streamgraph": []}
+        with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as children:
+            for kind, page, _ in self.jobs:
+                if kind in batches:
+                    batches[kind].append(page)
+            pending = {kind: children.submit(run_batch, kind, pages[1:])
+                       for kind, pages in batches.items() if len(pages) > 1}
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                controls = {page: pool.submit(run_check, kind, page)
+                            for kind, page, _ in self.jobs
+                            if kind not in batches or page == batches[kind][0]}
+            results = {page: future.result() for page, future in controls.items()}
+            for kind, future in pending.items():
+                results.update(zip(batches[kind][1:], future.result()))
         failures: list[str] = []
-        for (kind, page, judge), result in zip(self.jobs, results):
+        for kind, page, judge in self.jobs:
+            result = results[page]
             if result.stderr or result.returncode not in (0, 1):
                 failures.append(f"{page.name}: verifier error {result.returncode}: "
                                 f"{result.stderr or result.stdout}")
