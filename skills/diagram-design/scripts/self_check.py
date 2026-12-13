@@ -1135,13 +1135,14 @@ class TextFitParser(HTMLParser):
         elif tag == "tspan" and self._text is not None:
             if "rotate" in data or "textlength" in data:
                 self._text["ink_known"] = False
-            if "dx" in data:
+            lines = self._text["lines"]
+            assert isinstance(lines, list)
+            shifted_x = svg_length(data, "dx", 0.0) if "dx" in data else 0.0
+            if shifted_x is None:
                 self._text["anchor_known"] = False
                 self._text["ink_known"] = False
                 return
             x = svg_length(data, "x")
-            lines = self._text["lines"]
-            assert isinstance(lines, list)
             if "x" in data:
                 if x is None:
                     self._text["anchor_known"] = False
@@ -1151,11 +1152,16 @@ class TextFitParser(HTMLParser):
                 y = svg_length(data, "y")
                 previous_y = lines[-1]["y"] if lines else 0.0
                 line_y = (y + offset[1]) if y is not None else previous_y + (dy or 0.0)
-                self._start_line(x + offset[0], line_y, style, fit_exempt=False)
-            elif "y" in data or "dy" in data:
-                if svg_length(data, "dy", 0.0) is None:
-                    self._text["anchor_known"] = False
-                    self._text["ink_known"] = False
+                self._start_line(
+                    x + shifted_x + offset[0], line_y, style, fit_exempt=dy is None
+                )
+            else:
+                if lines:
+                    lines[-1]["x"] += shifted_x
+                if "y" in data or "dy" in data:
+                    if svg_length(data, "dy", 0.0) is None:
+                        self._text["anchor_known"] = False
+                        self._text["ink_known"] = False
 
     def _inherit(
         self,
@@ -1211,7 +1217,7 @@ class TextFitParser(HTMLParser):
         if not lines:
             return
         paint = self._frames[-1][3]
-        if paint is not None and (paint.get("display") or paint.get("opacity") == "0"):
+        if paint is not None and paint.get("display"):
             return
         lines[-1]["runs"].append((data, self._frames[-1][2]))
 

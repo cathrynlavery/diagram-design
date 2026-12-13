@@ -747,6 +747,15 @@ def main() -> int:
         "hidden tspan text is not measured",
         wrapped('<text x="960" y="50" font-size="12">Fits<tspan display="none">WWWWWWWWWW</tspan></text>'),
     )
+    check_fail(
+        "zero-opacity run still occupies layout space",
+        wrapped('<text x="960" y="50" font-size="12"><tspan opacity="0">WWWWWWWWWW</tspan>Fits</text>'),
+        "past the viewBox right edge",
+    )
+    check_source_pass(
+        "tspan dx is applied before the fit check",
+        fit_svg(box + '<text x="80" y="32" font-size="10"><tspan dx="-70">ABCDEFGHIJ</tspan></text>'),
+    )
 
     if failures:
         for failure in failures:
