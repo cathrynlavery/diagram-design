@@ -1114,21 +1114,25 @@ class TextFitParser(HTMLParser):
                 )
         elif tag == "text" and self._text is None:
             x, y = svg_length(data, "x"), svg_length(data, "y")
-            shifted = any(name in data for name in ("dx", "dy", "rotate", "textlength"))
             dx = svg_length(data, "dx", 0.0) if "dx" in data else 0.0
             dy = svg_length(data, "dy", 0.0) if "dy" in data else 0.0
             placed = x is not None and y is not None and dx is not None and dy is not None
             self._text = {
-                "static": placed and not shifted,
+                "static": placed and not any(
+                    name in data for name in ("dx", "dy", "rotate", "textlength")
+                ),
                 "anchor_known": placed,
+                "ink_known": placed and not any(name in data for name in ("rotate", "textlength")),
                 "lines": [],
             }
             if placed:
                 self._start_line(x + dx + offset[0], y + dy + offset[1], style)
         elif tag == "tspan" and self._text is not None:
-            if any(name in data for name in ("rotate", "textlength")):
+            if any(name in data for name in ("dx", "dy", "rotate", "textlength")):
                 self._text["static"] = False
+            if any(name in data for name in ("dx", "rotate", "textlength")):
                 self._text["anchor_known"] = False
+                self._text["ink_known"] = False
             x = svg_length(data, "x")
             lines = self._text["lines"]
             assert isinstance(lines, list)
@@ -1205,9 +1209,11 @@ class TextFitParser(HTMLParser):
                 assert isinstance(svg_lines, list)
                 text_lines_ = self._text["lines"]
                 assert isinstance(text_lines_, list)
-                if not self._text["static"] and self._text["anchor_known"]:
+                if not self._text["static"]:
+                    anchor_only = not self._text["ink_known"]
                     for line in text_lines_:
-                        line["anchor_only"] = True
+                        line["anchor_only"] = anchor_only
+                        line["fit_exempt"] = True
                 svg_lines.extend(text_lines_)
             self._text = None
 
@@ -1276,7 +1282,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
         rects, lines, papers = svg["rects"], svg["lines"], svg["papers"]
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
         for line in lines:
-            if line.get("anchor_only"):
+            if line.get("anchor_only") or line.get("fit_exempt"):
                 continue
             metrics = line_metrics(line)
             if metrics is None:

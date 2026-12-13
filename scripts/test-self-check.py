@@ -733,6 +733,11 @@ def main() -> int:
         wrapped('<text x="1100" y="50" dx="100" font-size="12">Missing</text>'),
         "past the viewBox right edge",
     )
+    check_fail(
+        "shifted label whose ink runs past the edge is still caught",
+        wrapped('<text x="990" y="50" dx="1" font-size="12">Missing</text>'),
+        "past the viewBox right edge",
+    )
 
     if failures:
         for failure in failures:
