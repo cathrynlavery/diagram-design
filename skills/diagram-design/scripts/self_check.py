@@ -861,10 +861,12 @@ def check_viewbox(source: str, errors: list[str]) -> None:
             painted = any(str(run).strip() and ink for run, _style, _dx, ink in line["runs"])
             if line.get("anchor_only"):
                 if painted:
+                    text_points.append((line["x"], line["y"], label))
                     text_points.append((line["x"] + leading_dx(line), line["y"], label))
                 continue
             if metrics is None:
                 if painted:
+                    text_points.append((line["x"], line["y"], label))
                     text_points.append((line["x"] + leading_dx(line), line["y"], label))
                 continue
             _text, _line_width, start, x, y, _anchor, _runs = metrics
