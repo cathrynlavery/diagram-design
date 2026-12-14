@@ -437,6 +437,14 @@ def check_map(svg: ET.Element, accents: set[tuple[int, int, int]] = ACCENTS,
                 return True
         return False
 
+    # A declared mark that never renders would hide a context, a relationship or a role from the reader.
+    for node in svg.iter():
+        declared = [key for key in ("data-context-id", "data-cm-rel", "data-cm-chip") if key in node.attrib]
+        if declared and not drawn(node):
+            what = {"data-context-id": "context", "data-cm-rel": "relationship", "data-cm-chip": "chip"}[declared[0]]
+            errors.append(f'{what} "{node.get(declared[0])}" sits inside <defs>, <title> or <desc>, so it is never '
+                          "drawn; place it in the drawing")
+
     ids: dict[str, str] = {}
 
     def register(identity: str, what: str) -> bool:

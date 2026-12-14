@@ -238,6 +238,10 @@ def geometry_and_budget() -> None:
     expect("chip text anchored at the pill edge", anchored, 'text-anchor="middle"')
     expect("chip text wider than its pill", in_line(SOURCE, R3_DOWN, ">D · ACL<", ">D · ACL · ACL · ACL<"),
            "wider than its")
+    expect("chip hidden in defs", in_line(in_line(SOURCE, R3_DOWN, "<g data-cm-chip", "<defs><g data-cm-chip"),
+                                          R3_DOWN, "</g>", "</g></defs>"), "never drawn")
+    catalog = next(line for line in SOURCE.split("\n") if CATALOG in line)
+    expect("context hidden in defs", once(SOURCE, catalog, "<defs>" + catalog + "</defs>"), "never drawn")
     expect("map clipped by a short viewBox", once(SOURCE, 'viewBox="0 0 1080 544"', 'viewBox="0 0 1080 200"'),
            "outside the viewBox")
     expect("map without a viewBox", once(SOURCE, ' viewBox="0 0 1080 544"', ""), "needs a viewBox")
