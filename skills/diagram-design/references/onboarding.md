@@ -158,15 +158,15 @@ If any check fails, propose an adjusted value and explain why.
 Show the user what will change in `style-guide.md`. Only the tokens table — everything else stays the same.
 
 ```diff
--| `paper`  | `#f5f4ed` | `#1c1a17` |
--| `ink`    | `#0b0d0b` | `#f1efe7` |
--| `accent` | `#f7591f` | `#ff6a30` |
-+| `paper`  | `#f8f6f0` | `#1a1815` |
-+| `ink`    | `#111111` | `#efeee7` |
-+| `accent` | `#c73a2b` | `#e05440` |
+-| `paper` | Page background, default node fill | `#f5f5f5` (white-smoke) | `#2d3142` (jet-black) |
+-| `ink` | Primary text, primary stroke | `#2d3142` (jet-black) | `#f5f5f5` (white-smoke) |
+-| `accent` | Focal / 1–2 max per diagram | `#bf4520` (burnt-tangerine) | `#f08a59` |
++| `paper` | Page background, default node fill | `#f8f6f0` | `#1a1815` |
++| `ink` | Primary text, primary stroke | `#111111` | `#efeee7` |
++| `accent` | Focal / 1–2 max per diagram | `#c73a2b` | `#e05440` |
 ```
 
-Also regenerate the dark variant via the inversion rule (`rgba(11,13,11, X)` → `rgba(ink-rgb, X)`).
+Also regenerate the dark variant via the inversion rule (`rgba(45,49,66, X)` → `rgba(ink-rgb, X)`).
 
 Include a compact **brand fidelity receipt** with the preview:
 
@@ -184,7 +184,7 @@ The receipt is required when the user says “match this site,” “use their b
 
 Before overwriting a still-pristine guide, create the recoverable `default` snapshot if it does not exist, following [`profiles.md`](profiles.md). Retain the pre-diff body for that snapshot; never snapshot newly customized tokens as `default`.
 
-Write the new tokens to `style-guide.md`. Suggest running the `/regenerate-examples` flow (if it exists) or rebuilding one example to verify the new skin reads cleanly.
+Write the new tokens to `style-guide.md`. The [final step](#final-step--user-verifies-the-output) rebuilds one representative output so the user can check the new skin.
 
 After onboarding, the user should:
 
