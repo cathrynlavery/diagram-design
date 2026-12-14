@@ -32,6 +32,10 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 
 ### Fixed
 
+- `self_check.py` measures label width from Geist's own advance widths instead of one flat budget per character, so a valid label no longer fails for being narrower than the estimate. Precomposed entries in `GEIST_LETTER_ADVANCES` are matched before NFD decomposition, combining marks (`Mn`/`Me`, including Japanese voicing marks `U+3099`/`U+309A`) cost 0em, and Hangul syllables are judged wide before decomposition.
+- `self_check.py` checks a `<text>` run's ink against the viewBox using the shared `TextFitParser` / `line_metrics()` measurement (respecting inherited styles and per-line `<tspan>` positions), and still checks the anchor point of stylesheet-styled labels whose width cannot be read statically.
+- `self_check.py` reports any duplicate `id`, not only the accessible naming ids, because a duplicated `id` makes every reference to it resolve to the last one.
+- `self_check.py` names a cap instead of crashing when a length is not finite, so `width="1e400"` produces a finding rather than an `OverflowError`.
 - The packaged self-check rejects a document that stopped early — a truncated file, a mojibake byte, or unbalanced container markup — instead of passing the part that survived.
 - Gallery numbering uses one number per diagram type, 44 in total.
 - Hermes Agent installs the skill again. One example's HTML comment matched its install scanner's `html_comment_injection` rule, which blocked every install; a CI gate now runs that rule over the whole skill (#482).
