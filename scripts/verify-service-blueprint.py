@@ -167,7 +167,7 @@ def blank_comments_outside_strings(css: str) -> str:
 
 def attrs_of(tag_attrs: str) -> dict[str, str]:
     return {
-        m.group("name").lower(): m.group("dq") if m.group("dq") is not None else m.group("sq")
+        m.group("name").lower(): html.unescape(m.group("dq") if m.group("dq") is not None else m.group("sq"))
         for m in ATTR_RE.finditer(tag_attrs)
     }
 
@@ -938,13 +938,7 @@ def check_printed(source: str, cells: list[Cell], errors: list[str]) -> None:
         y = parse_number(attrs.get("y"))
         if x is None or y is None:
             continue
-        body = TAG_RE.sub("", match.group("body"))
-        body = (
-            body.replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&nbsp;", " ")
-        )
+        body = html.unescape(TAG_RE.sub("", match.group("body")))
         texts.append((x, y, re.sub(r"\s+", " ", body).strip()))
 
     for cell in cells:
