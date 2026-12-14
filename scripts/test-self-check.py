@@ -812,6 +812,21 @@ def main() -> int:
             + '<text x="40" y="68" font-size="10">A<tspan fill="none" stroke="#2d3142" stroke-width="0.0">VERY LONG INVISIBLE TEXT EXTENDING INTO NODE</tspan></text>'
         ),
     )
+    check_fail(
+        "later node covering an earlier free-standing label rejected",
+        free_svg(
+            '<text x="140" y="80" font-size="12">COVERED</text>'
+            '<rect x="120" y="50" width="100" height="60" fill="#ffffff" stroke="#d8dbe2"/>'
+        ),
+        "overlaps node rect",
+    )
+    check_source_pass(
+        "earlier enclosing node before text still exempt from self-collision",
+        free_svg(
+            '<rect x="120" y="50" width="100" height="60" fill="#ffffff" stroke="#d8dbe2"/>'
+            '<text x="140" y="80" font-size="12">INSIDE</text>'
+        ),
+    )
     overflowing_assets = []
     for asset in sorted(ASSET_DIR.glob("*.html")):
         fit_errors: list[str] = []

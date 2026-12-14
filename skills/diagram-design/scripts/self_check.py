@@ -1135,9 +1135,10 @@ def visible_label_spans(
     x: float,
     y: float,
     start: float,
-) -> list[tuple[str, float, float, float, float, float]]:
+    rect_count: int,
+) -> list[tuple[str, float, float, float, float, float, int]]:
     """Return collision spans for visible contiguous text run groups."""
-    spans: list[tuple[str, float, float, float, float, float]] = []
+    spans: list[tuple[str, float, float, float, float, float, int]] = []
     group: list[tuple[str, dict[str, str], float, float]] = []
 
     def flush() -> None:
@@ -1159,7 +1160,7 @@ def visible_label_spans(
             g_end -= text_run_width(last_run[len(last_run) - trail :], last_style) or 0.0
         g_size = max(font_size_px(s) or 0.0 for _r, s, _rs, _re in group)
         if g_size > 0 and g_end > g_start:
-            spans.append((raw_text.strip(), x, y, g_start, g_end, g_size))
+            spans.append((raw_text.strip(), x, y, g_start, g_end, g_size, rect_count))
         group.clear()
 
     cursor = start
@@ -1217,7 +1218,7 @@ def is_node_rect(rect: tuple, rects: list[tuple], papers: set[str | None]) -> bo
     width, height = rx1 - rx0, ry1 - ry0
     if width < FREE_NODE_MIN_WIDTH or height < FREE_NODE_MIN_HEIGHT:
         return False
-    if is_zone_frame(rect, rects, papers):
+    if is_zone_frame(rect, rects, papers) or encloses_node_rect(rect, rects, papers):
         return False
     if rfill not in papers and fill_alpha is not None and fill_alpha >= FAINT_ALPHA:
         return True
@@ -1236,18 +1237,20 @@ def text_vertical_bounds(y: float, size: float) -> tuple[float, float]:
 
 def check_free_text_collisions(
     number: int,
-    free_labels: list[tuple[str, float, float, float, float, float]],
+    free_labels: list[tuple[str, float, float, float, float, float, int]],
     rects: list[tuple],
     papers: set[str | None],
     errors: list[str],
 ) -> None:
     """Flag unboxed labels extending into neighbouring nodes or sibling free labels."""
-    nodes = [rect for rect in rects if is_node_rect(rect, rects, papers)]
-    for label, x, y, start, end, size in free_labels:
+    nodes = [(idx, rect) for idx, rect in enumerate(rects) if is_node_rect(rect, rects, papers)]
+    for label, x, y, start, end, size, rect_count in free_labels:
         top, bottom = text_vertical_bounds(y, size)
         tolerance = TEXT_FIT_TOLERANCE_EM * size
-        for rx0, ry0, rx1, ry1, _fill, _stroked, _dashed, _fa, _sa in nodes:
-            if rx0 <= x <= rx1 and ry0 <= y <= ry1:
+        for rect_idx, (rx0, ry0, rx1, ry1, _fill, _stroked, _dashed, _fa, _sa) in nodes:
+            # Exempt enclosing rects only when painted before the label so later
+            # nodes cannot silently cover an earlier free-standing label.
+            if rect_idx < rect_count and rx0 <= x <= rx1 and ry0 <= y <= ry1:
                 continue
             overlap = min(end, rx1) - max(start, rx0)
             overlap_y = min(bottom, ry1) - max(top, ry0)
@@ -1258,9 +1261,9 @@ def check_free_text_collisions(
                     f"({rx0:g}, {ry0:g}, {rx1 - rx0:g}x{ry1 - ry0:g}) by {overlap:.0f}px; "
                     "move, wrap, or shorten the label (budget: 0.60em sans, 0.62em mono per char)"
                 )
-    for index, (label_a, ax, ay, a_start, a_end, a_size) in enumerate(free_labels):
+    for index, (label_a, ax, ay, a_start, a_end, a_size, _arc) in enumerate(free_labels):
         a_top, a_bottom = text_vertical_bounds(ay, a_size)
-        for label_b, bx, by, b_start, b_end, b_size in free_labels[index + 1 :]:
+        for label_b, bx, by, b_start, b_end, b_size, _brc in free_labels[index + 1 :]:
             max_size = max(a_size, b_size)
             overlap = min(a_end, b_end) - max(a_start, b_start)
             b_top, b_bottom = text_vertical_bounds(by, b_size)
@@ -1298,7 +1301,7 @@ def check_text_fit(source: str, errors: list[str]) -> None:
         rects, lines, papers = svg["rects"], svg["lines"], svg["papers"]
         assert isinstance(rects, list) and isinstance(lines, list) and isinstance(papers, set)
         zone_ids = {id(rect) for rect in rects if is_zone_frame(rect, rects, papers)}
-        free_labels: list[tuple[str, float, float, float, float, float]] = []
+        free_labels: list[tuple[str, float, float, float, float, float, int]] = []
         for line in lines:
             raw_runs = [(re.sub(r"\s+", " ", run), style, faint) for run, style, faint in line["runs"]]
             text = "".join(run for run, _style, _faint in raw_runs)
@@ -1329,11 +1332,11 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                 and (rect[5] or (rect[4] is not None and rect[4] not in papers))
             ]
             if not visible:
-                free_labels.extend(visible_label_spans(raw_runs, widths, x, y, start))
+                free_labels.extend(visible_label_spans(raw_runs, widths, x, y, start, line["rects"]))
                 continue
             box = min(visible, key=rect_area)
             if min(rect_area(rect) for rect in behind) < rect_area(box):
-                free_labels.extend(visible_label_spans(raw_runs, widths, x, y, start))
+                free_labels.extend(visible_label_spans(raw_runs, widths, x, y, start, line["rects"]))
                 continue
             if box[4] is None:
                 continue
