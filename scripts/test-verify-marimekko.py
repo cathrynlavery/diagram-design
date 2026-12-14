@@ -432,6 +432,78 @@ def run_cases(h: Harness) -> int:
                    honest("<style>svg { width: 100%; } .card-dot { width: 7px; height: 7px; }"
                           " .legend text { height: 1em; }</style>\n"))
 
+    # ── A `}` or a space inside a quoted selector value is selector text (#518) ──
+    h.expect_finding("a `}` in a quoted attribute value does not end the rule before a `width`",
+                     honest('<style>[data-segment="Linux"],[t="}"] { width: 1px; }</style>\n'),
+                     r"CSS `width` declaration")
+    h.expect_finding("a space in a quoted attribute value does not split the subject",
+                     honest('<style>[data-segment="a b"] { width: 1px; height: 1px; }</style>\n'),
+                     r"CSS `width` declaration")
+    h.expect_finding("a `}` in a quoted attribute value still counts beside an inert "
+                     "character reference",
+                     honest('<style>[data-segment="Linux"],[t="}"] { width: 1px; } /* &amp; */</style>\n'),
+                     r"CSS `width` declaration")
+    h.expect_finding("quotes inside markup in an svg <style> open no string around a rule",
+                     honest('<style><!-- " -->[data-segment]{width:1px}<!-- " --> x {}</style>\n'),
+                     r"CSS `width` declaration")
+    for quote in ("&quot;", "&#34;"):
+        h.expect_finding("a `%s` the browser decodes to a quote does not hide a rule inside a "
+                         "quoted value" % quote,
+                         honest('<style>[x="%s],[data-segment] { width: 1px; } [b=%s"] {}</style>\n'
+                                % (quote, quote)),
+                         r"CSS `width` declaration")
+    h.expect_clean("a quoted `{` in a selector no segment rect can match is still not a "
+                   "geometry move",
+                   honest('<style>.card-dot[data-note="{ }"] { width: 7px; }</style>\n'))
+    for quote in ("&quot;", "&#34;"):
+        h.expect_finding("a raw quote pair around a `%s` does not hide a live `width` on a "
+                         "segment rule" % quote,
+                         honest('<style>[data-segment]:not([n="}"]) { --a: "%s ; width: 5px; --b: "\n'
+                                '}</style>\n' % quote),
+                         r"CSS `width` declaration")
+    for continuation in ("\\\n", "\\\f"):
+        h.expect_finding("an escaped line break inside a quoted attribute value does not split "
+                         "the subject (%r)" % continuation,
+                         honest('<style>[data-segment="Linux%s"] { width: 1px; }</style>\n'
+                                % continuation),
+                         r"CSS `width` declaration")
+    h.expect_finding("an escaped line break inside :not() does not hide a segment attribute "
+                     "after it",
+                     honest('<style>:not([x="\\\n:a("][data-segment]) { width: 1px; }</style>\n'),
+                     r"CSS `width` declaration")
+    h.expect_clean("an escaped line break in a quoted value of a selector no segment rect can "
+                   "match is still not a geometry move",
+                   honest('<style>.card-dot[data-note="a\\\nb"] { width: 7px; }</style>\n'))
+    h.expect_finding("quotes inside comments do not hide a live `width` on a segment rule when "
+                     "the stylesheet holds a backslash",
+                     honest('<style>[data-segment] { fill: red; /* \\ "} .card-dot { */ width: 1px; }'
+                            ' .x /* " */ {}</style>\n'),
+                     r"CSS `width` declaration")
+    # Text that is quoted in a declaration whether or not the browser decodes the
+    # character references is a value, never a declaration (Greptile r4831559102).
+    h.expect_clean("a quoted `width` in a custom property beside an inert character reference "
+                   "is not a geometry move",
+                   honest('<style>[data-segment]:not([n="}"]) { --notes: "text; width: 1px;"; }'
+                          ' /* &amp; */</style>\n'))
+    h.expect_finding("a live `width` after quoted notes beside an inert character reference is "
+                     "still reported",
+                     honest('<style>[data-segment]:not([n="}"]) { --notes: "text; width: 1px;";'
+                            ' width: 1px; } /* &amp; */</style>\n'),
+                     r"CSS `width` declaration")
+    h.expect_finding("a `width` that only the decoded stylesheet reads as quoted is still reported",
+                     honest('<style>[data-segment] { --a: &quot;; width: 1px; --b: &quot; }</style>\n'),
+                     r"CSS `width` declaration")
+    for css in ('[data-segment] { --a: url&#1;(a&quot; ) " ) ; width: 1px; --z: " ; }',
+                '[data-segment] { --a: /&#1;* &quot; */ " ; width: 1px; " ; }',
+                '[data-segment] { /&ast; *&#1;/ --n: " */; width: 1px; --m: " }',
+                '[data-segment] { --a: <!-- " --> ; width: 1px; --b: " } /* &amp; */',
+                '[data-segment] { --x: a\\ b; /**/width: 2px; } /* &amp; */',
+                '[data-segment] { --q: 1; &bsol;"a;/**/width:1px; " }'):
+        h.expect_finding("a live `width` is still reported when a reference the browser keeps, "
+                         "markup or a backslash can move the quotes (%s)" % css,
+                         honest('<style>%s</style>\n' % css),
+                         r"CSS `width` declaration")
+
     # ── A CSS comment is whitespace to the browser, so it is here too ─────
     h.expect_finding("a `/**/`-prefixed inline transform on a segment is refused",
                      document(columns(), CAPTIONS, KEYS).replace(

@@ -1718,8 +1718,16 @@ def _has_cycle(nodes: list[Node], edges: list[Edge]) -> bool:
             nid = parent[nid]
         return nid
 
+    # Parallel associations share one undirected link for cycle detection.
+    seen_pairs: set[frozenset[str]] = set()
     for edge in edges:
         if edge.undirected and edge.source in node_ids and edge.target in node_ids:
+            if edge.source == edge.target:
+                return True
+            pair = frozenset((edge.source, edge.target))
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
             ra, rb = find(edge.source), find(edge.target)
             if ra == rb:
                 return True
@@ -2090,7 +2098,7 @@ def select_blocks(blocks: list[SourceBlock], selector: str | None) -> list[Sourc
         return blocks[:1]
     if selector == "all":
         return blocks
-    if selector.isdigit():
+    if selector.isdecimal():
         index = int(selector)
         selected = [block for block in blocks if block.index == index]
         if not selected:

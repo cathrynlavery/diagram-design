@@ -503,6 +503,16 @@ jobs:
         id: packet_structure_tests
         run: python scripts/test-verify-packet-structure.py
 
+      - name: Verify problem-investigation topology
+        if: always()
+        id: problem_investigation
+        run: python scripts/verify-problem-investigation.py --all
+
+      - name: Verify problem-investigation checker
+        if: always()
+        id: problem_investigation_tests
+        run: python scripts/test-verify-problem-investigation.py
+
       - name: Verify Steps ordered rail
         if: always()
         id: steps
@@ -843,6 +853,8 @@ jobs:
 
           echo "| Packet Structure | ${{ steps.packet_structure.outcome == 'success' && '✅ Passed' || (steps.packet_structure.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Packet Structure Checker | ${{ steps.packet_structure_tests.outcome == 'success' && '✅ Passed' || (steps.packet_structure_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Problem Investigation Topology | ${{ steps.problem_investigation.outcome == 'success' && '✅ Passed' || (steps.problem_investigation.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Problem Investigation Checker | ${{ steps.problem_investigation_tests.outcome == 'success' && '✅ Passed' || (steps.problem_investigation_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Ridgeline Shared Amplitude | ${{ steps.ridgeline.outcome == 'success' && '✅ Passed' || (steps.ridgeline.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Ridgeline Checker | ${{ steps.ridgeline_tests.outcome == 'success' && '✅ Passed' || (steps.ridgeline_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Bubble Position & Area | ${{ steps.bubble.outcome == 'success' && '✅ Passed' || (steps.bubble.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -274,13 +275,71 @@ def main() -> int:
         1,
     )
     # A fork shares the port and stacks its first 20px: both rules fire.
+    def fork(attrs: str) -> str:
+        return (
+            f'<path d="M 260,84 H 300" {attrs}/>'
+            f'<path d="M 260,84 H 280 Q 288,84 288,92 V 120" {attrs}/>'
+        )
+
+    direct = document(fork(arrow) + stroked)
+    check("two connectors forking from one port", direct, 2)
+    # Inheriting a marker must trigger the same port and stacking checks (#609).
+    candidate = Path("fork.html")
+    grouped = document(f'<g {arrow}><g>{fork("")}</g></g>' + stroked)
+    expected = module.check_connectors(candidate, direct)
+    actual = module.check_connectors(candidate, grouped)
+    if actual != expected:
+        failures.append(f"inherited fork markers: direct {expected}, grouped {actual}")
+
+    diagonal = '<line x1="10" y1="10" x2="60" y2="40"/>'
+    check_message(
+        "group marker applies to a diagonal line but not its sibling outside",
+        document(f'<g {arrow}><g marker-end="none">{diagonal}</g>{diagonal}</g>{diagonal}'),
+        "diagonal segment",
+    )
     check(
-        "two connectors forking from one port",
-        document(
-            f'<path d="M 260,84 H 300" {arrow}/>'
-            f'<path d="M 260,84 H 280 Q 288,84 288,92 V 120" {arrow}/>' + stroked
-        ),
-        2,
+        "child and group can each cancel an inherited marker",
+        document(f'<g {arrow}><g marker-end="none">{diagonal}</g>'
+                 '<path marker-end="none" d="M 10 10 L 60 40"/></g>'),
+        0,
+    )
+    check_message(
+        "an SVG start marker survives an end marker override",
+        document(f'<g marker-end="none">{diagonal}</g><g marker-start="none">{diagonal}</g>').replace(
+            "<svg ", '<svg marker-start="url(#arrow)" '),
+        "diagonal segment",
+    )
+    # Inline styles take precedence over presentation attributes, including
+    # those on the element itself. Each marker still inherits independently.
+    check(
+        "inline none clears a group arrow on a path",
+        document(f'<g {arrow}><path style="marker-end:none" d="M 10 10 L 60 40"/></g>'),
+        0,
+    )
+    check(
+        "important inline none beats a group attribute and a later normal declaration",
+        document(f'<g {arrow} style="stroke:red; MARKER-END: none !important; '
+                 f'marker-end:url(#arrow)">{diagonal}</g>'),
+        0,
+    )
+    check_message(
+        "inline start overrides none and survives an end override",
+        document(f'<g marker-start="none" style="marker-start:none; marker-start:url(#arrow)">'
+                 f'<g style="marker-end:none">{diagonal}</g></g>'),
+        "diagonal segment",
+    )
+    check_message(
+        "marker shorthand clears both ends until a longhand restores one",
+        document(f'<g {arrow} style="marker:none">{diagonal}'
+                 f'<g style="marker:none; marker-start:url(#arrow)">{diagonal}</g></g>'),
+        "diagonal segment",
+    )
+    check_message(
+        "quoted and commented marker declarations do not cancel an arrow",
+        document(f'<g {arrow} style="--data: url(data:x;marker-end:none;); '
+                 '--note: &quot;;marker-end:none;&quot;; '
+                 f'/* ;marker-end:none; */">{diagonal}</g>'),
+        "diagonal segment",
     )
     # One arrow lands where the next leaves: a chain the reader follows in order.
     check(
@@ -598,6 +657,28 @@ def main() -> int:
     check_file("shipped zoned example", ZONED, 0)
     check_file("shipped sequence-oauth example", SEQUENCE_OAUTH, 0)
 
+    # Text labels: a `>` inside a quoted attribute is part of the tag, not the label.
+    label_cases = (
+        ("double-quoted outer attribute",
+         '<text data-note="a > b" x="176" y="261" font-size="8">HTTPS</text>', "HTTPS"),
+        ("single-quoted outer attribute",
+         "<text data-note='a > b' x=\"176\" y=\"261\" font-size=\"8\">HTTPS</text>", "HTTPS"),
+        ("nested tspan attribute",
+         '<text x="176" y="261" font-size="8"><tspan data-note="a > b">HTTPS</tspan></text>',
+         "HTTPS"),
+        ("literal > in text content",
+         '<text x="176" y="261" font-size="8">a > b</text>', "a > b"),
+        ("comment holding a quote",
+         '<text x="176" y="261" font-size="8">HTTPS<!-- don\'t rename --></text>', "HTTPS"),
+    )
+    for label, body, expect in label_cases:
+        found = module.texts(document(body))
+        words = [entry[3] for entry in found]
+        if words != [expect]:
+            failures.append(f"text label with {label}: expected [{expect!r}], got {words}")
+        else:
+            print(f"OK: text label with {label}")
+
     def run(script: Path, *args: str, cwd: Path = ROOT) -> tuple[int, str]:
         result = subprocess.run(
             [sys.executable, str(script), *args],
@@ -621,6 +702,24 @@ def main() -> int:
             failures.append(f"repo entry point did not report the clipped mask: {code} {output}")
         else:
             print("OK: repo entry point reports findings and exits 1")
+
+        # A legacy Windows codepage cannot encode an emoji label the finding
+        # quotes (#610). Run as a subprocess: in-process output is already UTF-8.
+        emoji = Path(scratch) / "emoji.html"
+        emoji.write_text(document(
+            labelled(20, 60, 80, 48, "\U0001f4f1 A") + labelled(300, 120, 80, 48, "B")
+            + f'<path d="M 100,84 L 300,140" {arrow}/>'), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(VERIFIER), str(emoji)],
+            cwd=ROOT, capture_output=True, check=False,
+            env={**os.environ, "PYTHONIOENCODING": "cp932", "PYTHONUTF8": "0"},
+        )
+        output = (result.stdout + result.stderr).decode("cp932", errors="replace")
+        if (result.returncode != 1 or "Traceback" in output
+                or "\\U0001f4f1 A" not in output or "1 finding(s)" not in output):
+            failures.append(f"cp932 console did not get every finding: {result.returncode} {output}")
+        else:
+            print("OK: cp932 console prints an emoji finding as an escape")
 
         # An installed skill has only its own directory; --all must read its assets.
         skill = Path(scratch) / "skill"

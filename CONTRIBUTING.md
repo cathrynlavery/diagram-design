@@ -52,6 +52,7 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Requirement traceability IDs, typed links, and explicit gaps | `python3 scripts/verify-requirement-traceability.py --all && python3 scripts/test-verify-requirement-traceability.py` |
 | Event modeling stage order, role IDs, and typed link endpoints | `python3 scripts/verify-event-modeling.py --all && python3 scripts/test-verify-event-modeling.py` |
 | Packet bit ruler, field widths, absolute offsets, and visible ranges | `python3 scripts/verify-packet-structure.py --all && python3 scripts/test-verify-packet-structure.py` |
+| Problem-investigation IDs, dependency endpoints, convergence, acyclic order and one focal integration question | `python3 scripts/verify-problem-investigation.py --all && python3 scripts/test-verify-problem-investigation.py` |
 | Procedure chart examples are what the builder produces | `python3 scripts/build-procedure-chart-examples.py --check` |
 | Procedure chart symbols, block and connector registry links, geometry, charted time, and legend meanings | `python3 scripts/verify-procedure-chart.py --all && python3 scripts/test-verify-procedure-chart.py` |
 | A single file, e.g. a new example | `python3 scripts/lint-skin.py skills/diagram-design/assets/example-my-type.html` |
@@ -181,6 +182,8 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/verify-unit-grid.py --all \
   && python3 scripts/verify-packet-structure.py --all \
   && python3 scripts/test-verify-packet-structure.py \
+  && python3 scripts/verify-problem-investigation.py --all \
+  && python3 scripts/test-verify-problem-investigation.py \
   && python3 scripts/test-verify-polar.py \
   && python3 scripts/verify-polar.py \
   && python3 scripts/test-verify-heatmap.py \
@@ -383,6 +386,8 @@ python3 scripts/lint-skin.py skills/diagram-design/assets/example-my-type.html
 New examples should be added to the gallery (`assets/index.html`) so they stay browsable.
 
 Motion is opt-in. Start from `skills/diagram-design/assets/template-motion.html`, follow `references/animation.md`, and run `python3 scripts/verify-motion.py <file>` plus `python3 scripts/test-verify-motion.py`. A motion file must preserve complete no-JavaScript, reduced-motion, print, screenshot, and export states. Keep the controller byte-for-byte identical to the template; changes require updating the canonical template, example, documentation, and adversarial tests together.
+
+Interactive topology documents also require exactly one in-root `data-detail` entry per node, with a readable description (the service name alone is insufficient). Keep exactly one in-root `data-status` element with `role="status"`, `data-explore-ui`, and nonempty `data-overview` and `data-none` announcements. Both the installed self-check and `verify-motion.py` enforce this contract.
 
 ## Design decisions (ADRs)
 

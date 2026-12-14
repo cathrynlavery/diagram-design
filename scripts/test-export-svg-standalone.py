@@ -81,6 +81,22 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             roots.add(root_id)
         self.assertEqual(len(roots), 2)
 
+    def test_problem_investigation_export_keeps_normalized_scope(self) -> None:
+        html = (ASSETS / "example-problem-investigation.html").read_text(encoding="utf-8")
+        root = ET.fromstring(self.mod.export_svg_document(html, Path("problem-investigation.html")))
+        visible = " ".join(
+            "".join(node.itertext())
+            for node in root.iter()
+            if node.tag in {
+                "{http://www.w3.org/2000/svg}text",
+                "{http://www.w3.org/2000/svg}tspan",
+            }
+        )
+        self.assertIn(
+            "support cases are reopening within seven days after agents mark them resolved.",
+            " ".join(visible.split()),
+        )
+
     def test_nested_rule_groups_preserve_paint_and_animation_bindings(self) -> None:
         for group in ("@layer base", "@container (min-width: 1px)", "@future-group paint"):
             with self.subTest(group=group):
@@ -396,6 +412,26 @@ class ExportSvgStandaloneTests(unittest.TestCase):
                 self.mod.ensure_viewbox(f'<svg viewBox="{value}"/>')
         for value in ("-10,+10,100.5,50", "0 0 1e2 1e-2", "&#48; &#48; 10 10"):
             self.mod.ensure_viewbox(f'<svg viewBox="{value}"/>')
+
+    def test_viewbox_supplies_missing_standalone_dimensions(self) -> None:
+        html = (
+            '<svg viewBox="-10,20,880.5,904" data-width="1">'
+            '<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg></svg>'
+        )
+        root = ET.fromstring(self.mod.export_svg_document(html, Path("viewport.html")))
+        self.assertEqual(root.get("viewBox"), "-10,20,880.5,904")
+        self.assertEqual((root.get("width"), root.get("height")), ("880.5", "904"))
+        nested = root.find("{*}svg")
+        self.assertIsNotNone(nested)
+        self.assertEqual(nested.attrib, {"viewBox": "0 0 8 8"})
+
+    def test_authored_root_dimensions_are_preserved(self) -> None:
+        for width, height in (("50%", None), (None, "2em"), ("320px", "180px")):
+            with self.subTest(width=width, height=height):
+                attrs = (f' width="{width}"' if width else "") + (f' height="{height}"' if height else "")
+                html = f'<svg viewBox="0 0 640 360"{attrs}></svg>'
+                root = ET.fromstring(self.mod.export_svg_document(html, Path("viewport.html")))
+                self.assertEqual((root.get("width"), root.get("height")), (width, height))
 
     def test_viewbox_reads_exact_root_attribute(self) -> None:
         html = '<svg data-viewBox="preview" data-note=\'viewBox="preview"\' viewBox="0 0 100 100"></svg>'

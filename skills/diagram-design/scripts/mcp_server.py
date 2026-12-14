@@ -54,7 +54,8 @@ TOOLS = [
         "description": (
             "Check a diagram HTML file: accessible SVG, single-file safety, text that fits its box, "
             "content inside the viewBox, overlapping boxes, arrows through boxes, clipped labels, "
-            "crowded ports. Each problem names the parts and says what to move and by how many px. "
+            "crowded ports, and problem-investigation question dependencies. Each problem names the "
+            "parts and says what to move and by how many px. "
             "Fix them all and check again until it reports 0 problems."
         ),
         "inputSchema": {"type": "object", "properties": {"path": PATH_SCHEMA}, "required": ["path"]},

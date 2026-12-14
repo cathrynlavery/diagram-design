@@ -41,6 +41,7 @@ PATTERN_NAMES = (
     "Compensating security layers",
     "Traceable block decomposition",
     "Lifecycle phase map",
+    "Problem-investigation decomposition",
 )
 PATTERN_FIELDS = (
     "Selection triggers:",

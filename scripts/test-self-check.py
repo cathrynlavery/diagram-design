@@ -15,6 +15,7 @@ ASSET_DIR = ROOT / "skills/diagram-design/assets"
 TEMPLATE = ASSET_DIR / "template-motion.html"
 EXAMPLE = ASSET_DIR / "example-policy-trace-animated.html"
 STATIC_EXAMPLE = ASSET_DIR / "example-architecture.html"
+PROBLEM_EXAMPLE = ASSET_DIR / "example-problem-investigation.html"
 
 
 def load_self_check():
@@ -52,12 +53,105 @@ def main() -> int:
             candidate.write_text(source, encoding="utf-8")
             check_pass(label, candidate)
 
+    explore_template = ASSET_DIR / "template-explore.html"
+    explore = explore_template.read_text(encoding="utf-8")
+    check_pass("shipped exploration template", explore_template)
+    motion_spec = importlib.util.spec_from_file_location("verify_motion", ROOT / "scripts/verify-motion.py")
+    assert motion_spec is not None and motion_spec.loader is not None
+    motion = importlib.util.module_from_spec(motion_spec)
+    motion_spec.loader.exec_module(motion)
+    detail_match = re.search(r'<div data-detail="gateway">.*?</div>', explore)
+    status_match = re.search(r'<p role="status" data-status.*?</p>', explore)
+    assert detail_match is not None and status_match is not None
+    detail, status = detail_match.group(), status_match.group()
+    mutations = [
+        ("missing directory", re.sub(r'<div data-detail="[^"]+">.*?</div>', "", explore), "expected one data-detail"),
+        ("missing description", explore.replace(detail, ""), "expected one data-detail"),
+        ("duplicate description", explore.replace(detail, detail + detail), "expected one data-detail"),
+        ("unknown description", explore.replace('data-detail="gateway"', 'data-detail="unknown"'), "unknown node"),
+        ("empty description", explore.replace(detail, '<div data-detail="gateway"><dt>Gateway</dt><dd> </dd></div>'), "readable description"),
+        ("hidden description", explore.replace('<div data-detail="gateway">', '<div data-detail="gateway" hidden>'), "readable description"),
+        ("description outside root", explore.replace(detail, "").replace("</main>", "</main>" + detail), "expected one data-detail"),
+        ("status outside root", explore.replace(status, "").replace("</main>", "</main>" + status), "exactly one data-status"),
+        ("missing status", explore.replace(status, ""), "exactly one data-status"),
+        ("duplicate status", explore.replace(status, status + status), "exactly one data-status"),
+        ("status role", explore.replace('role="status"', 'role="note"'), 'needs role="status"'),
+        ("status overview", explore.replace('data-overview="All connection types enabled."', 'data-overview=" "'), "nonempty data-overview"),
+        ("status none", explore.replace('data-none="No connection types selected."', 'data-none=""'), "nonempty data-none"),
+        ("status UI", explore.replace('data-status data-explore-ui', 'data-status'), "needs data-explore-ui"),
+    ]
+    check_source_pass("description with inline markup", explore.replace(
+        "Routes incoming order requests", "<strong>Routes</strong> incoming order requests"))
+    check_source_pass("description with implied dt end", explore.replace(
+        detail, '<div data-detail="gateway"><dt>Gateway<dd>Routes orders.</dd></div>'))
+    check_source_pass("description with consecutive implied dt ends", explore.replace(
+        detail, '<div data-detail="gateway"><dt>A<dt>B<dd>text</dd></div>'))
+    check_source_pass("description with explicit dt end", explore.replace(
+        detail, '<div data-detail="gateway"><dt>Gateway</dt><dd>Routes orders.</dd></div>'))
+    check_source_pass("description list closing implied dt", explore.replace(
+        detail, '<div data-detail="gateway"><dl><dt>Gateway</dl>Routes orders.</div>'))
+    check_source_pass("description with alternating implied ends", explore.replace(
+        detail, '<div data-detail="gateway"><dt>A<dd>one<dt>B<dd>two</dd></div>'))
+    mutations.append(("empty description with implied dt end", explore.replace(
+        detail, '<div data-detail="gateway"><dt>Gateway<dd> </dd></div>'), "readable description"))
+    mutations.append(("nested list inside implied dt", explore.replace(
+        detail, '<div data-detail="gateway"><dt>A<dl><dd>Inner</dd></dl></div>'), "readable description"))
+    for label, source, needle in mutations:
+        check_fail(label, source, needle)
+        with tempfile.TemporaryDirectory() as scratch:
+            candidate = Path(scratch) / "candidate.html"
+            candidate.write_text(source, encoding="utf-8")
+            if not any(needle in error for error in motion.verify(candidate)):
+                failures.append(f"verify-motion accepted {label}")
+    opening = "<script data-diagram-explore>"
+    check_fail(
+        "modified exploration controller",
+        explore.replace(opening, opening + "void 0;", 1),
+        "must exactly match the controller in template-explore.html",
+    )
+    check_fail(
+        "missing exploration controller",
+        re.sub(r"<script data-diagram-explore>.*?</script>", "", explore, count=1, flags=re.DOTALL),
+        "needs the canonical data-diagram-explore controller",
+    )
+    check_fail(
+        "unknown exploration endpoint",
+        re.sub(r'data-to="[^"]+"', 'data-to="missing-endpoint"', explore, count=1),
+        "unknown data-to node",
+    )
+    check_fail(
+        "missing exploration kind",
+        re.sub(r' data-kind="[^"]+"', "", explore, count=1),
+        "needs data-kind",
+    )
+    check_fail(
+        "duplicate exploration node",
+        re.sub(r'data-node="[^"]+"', 'data-node="repeated"', explore, count=2),
+        "duplicate data-node ID",
+    )
+    check_fail(
+        "motion and exploration roots",
+        explore.replace("<main data-explore-root", "<main data-motion-root data-explore-root", 1),
+        "exploration and motion cannot share the same document",
+    )
+    check_fail(
+        "connection type without its own filter",
+        explore.replace('data-filter="http"', 'data-filter="sql"', 1),
+        "expected one filter per connection type",
+    )
     check_pass("shipped template", TEMPLATE)
     check_pass("shipped animated example", EXAMPLE)
     check_pass("shipped static example", STATIC_EXAMPLE)
+    check_pass("shipped problem-investigation example", PROBLEM_EXAMPLE)
 
     static = STATIC_EXAMPLE.read_text(encoding="utf-8")
     animated = EXAMPLE.read_text(encoding="utf-8")
+    problem = PROBLEM_EXAMPLE.read_text(encoding="utf-8")
+    check_fail(
+        "problem-investigation topology",
+        problem.replace(' data-problem-focal="true"', "", 1),
+        "exactly one focal integration",
+    )
 
     # Document completeness: truncation, mojibake and unbalanced markup must all fail.
     # The negative controls below are valid HTML that the balance count must not flag.
@@ -84,6 +178,11 @@ def main() -> int:
     check_mutation_fail("incomplete shell", "</html>", "", "does not end with </html>")
     # Titles and text areas are RCDATA: tag names in them are text, not elements.
     check_mutation_pass("tag names in a page title", "<title>", "<title>Using <span> and <div> labels in ")
+    check_mutation_pass(
+        "problem contract names in a page title",
+        "<title>",
+        "<title>Using data-problem-question in ",
+    )
     check_mutation_pass("tag names in a textarea", "<body>", "<body><textarea>Using <span> labels</textarea>")
     check_mutation_pass("trailing comment after the html end tag", "</html>", "</html>\n<!-- generated -->")
     check_mutation_pass("space before the html end tag's >", "</html>", "</html >")

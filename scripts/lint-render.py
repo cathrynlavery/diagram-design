@@ -526,7 +526,8 @@ def render_one(context, path):
     try:
         findings = check(page, path)
     except Exception as error:
-        findings = [("render-error", str(error).splitlines()[0])]
+        message = str(error).strip() or type(error).__name__
+        findings = [("render-error", message.splitlines()[0])]
     finally:
         page.close()
     return sorted(findings)
@@ -1622,7 +1623,7 @@ def self_test(context):
     with tempfile.TemporaryDirectory() as directory:
         broken_gallery = Path(directory) / "index.html"
         gallery_source = (ASSET_DIR / "index.html").read_text(encoding="utf-8")
-        route_line = "const src = `example-${state.type}${state.variant}.html`;"
+        route_line = "const src = `${prefix}-${state.type}${state.variant}.html`;"
         if gallery_source.count(route_line) != 1:
             failures.append("gallery-mobile-routing-fixture: route source changed unexpectedly")
         else:
@@ -1635,6 +1636,19 @@ def self_test(context):
                 failure.startswith("gallery-mobile-routing:") for failure in route_failures
             ):
                 failures.append("gallery-mobile-routing: broken route was not reported")
+
+    # A timeout without a message must not abort the rest of the batch.
+    from unittest.mock import patch
+
+    checks += 1
+    with patch(__name__ + ".check", side_effect=[TimeoutError(), RuntimeError("first\nsecond"), []]):
+        results = render_all(context, ["timeout", "multiline", "clean"], 1, False)
+    if results != [
+        ("timeout", [("render-error", "TimeoutError")]),
+        ("multiline", [("render-error", "first")]),
+        ("clean", []),
+    ]:
+        failures.append(f"render-error: unexpected batch results {results}")
 
     # Worker processes must report the same findings, in the same file order,
     # as one browser does: clipped, clean and missing files, interleaved.

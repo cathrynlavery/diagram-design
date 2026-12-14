@@ -247,7 +247,7 @@ def main() -> int:
         require_lint_finding(
             "duplicate-controller",
             duplicate_svg + canonical_script + canonical_script,
-            "script: only one canonical motion controller is allowed",
+            "script: only one canonical controller is allowed",
             directory,
         )
         unscoped_svg = VALID_SVG.replace("fixture-title", "unscoped-script-title").replace(
@@ -256,7 +256,14 @@ def main() -> int:
         require_lint_finding(
             "unscoped-script",
             unscoped_svg + "<script>void 0;</script>\n",
-            "script: only the canonical data-diagram-controls attribute is allowed",
+            "script: only the canonical data-diagram-controls or data-diagram-explore attribute is allowed",
+            directory,
+        )
+        explore_source = (MOTION_TEMPLATE.parent / "template-explore.html").read_text(encoding="utf-8")
+        require_lint_finding(
+            "modified-exploration-controller",
+            explore_source.replace("<script data-diagram-explore>", "<script data-diagram-explore>void 0;", 1),
+            "script: controller must exactly match template-explore.html",
             directory,
         )
         controller_attacks = {
@@ -275,7 +282,7 @@ def main() -> int:
             require_lint_finding(
                 name,
                 attack_svg + f"<script data-diagram-controls>{modified}</script>\n",
-                "script: motion controller must exactly match template-motion.html",
+                "script: controller must exactly match template-motion.html",
                 directory,
             )
         unclosed_svg = VALID_SVG.replace("fixture-title", "unclosed-script-title").replace(
@@ -284,7 +291,7 @@ def main() -> int:
         require_lint_finding(
             "unclosed-motion-script",
             unclosed_svg + f"<script data-diagram-controls>{controller_body}\n",
-            "script: motion controller must have a closing script tag",
+            "script: controller must have a closing script tag",
             directory,
         )
         remote_svg = VALID_SVG.replace("fixture-title", "remote-script-title").replace(
@@ -294,7 +301,7 @@ def main() -> int:
             "remote-script",
             remote_svg
             + f'<script data-diagram-controls src="https://example.invalid/c.js">{controller_body}</script>\n',
-            "script: only the canonical data-diagram-controls attribute is allowed",
+            "script: only the canonical data-diagram-controls or data-diagram-explore attribute is allowed",
             directory,
         )
         type_svg = VALID_SVG.replace("fixture-title", "script-type-title").replace(
@@ -304,7 +311,7 @@ def main() -> int:
             "script-type-override",
             type_svg
             + f'<script data-diagram-controls type="application/json">{controller_body}</script>\n',
-            "script: only the canonical data-diagram-controls attribute is allowed",
+            "script: only the canonical data-diagram-controls or data-diagram-explore attribute is allowed",
             directory,
         )
 

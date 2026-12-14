@@ -76,6 +76,8 @@ def main() -> int:
     expect("an unknown protocol version gets the newest", by_id[3]["result"]["protocolVersion"] == "2025-06-18")
     expect("tools/list offers check, render and export",
            [tool["name"] for tool in by_id[4]["result"]["tools"]] == ["check", "render", "export"], by_id[4])
+    expect("check advertises problem-investigation topology",
+           "problem-investigation" in by_id[4]["result"]["tools"][0]["description"], by_id[4])
     expect("ping answers", by_id[5].get("result") == {}, by_id[5])
     expect("unknown method is -32601", by_id[6].get("error", {}).get("code") == -32601, by_id[6])
     expect("unknown tool is -32602", by_id[7].get("error", {}).get("code") == -32602, by_id[7])

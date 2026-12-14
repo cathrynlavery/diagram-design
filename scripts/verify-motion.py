@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Verify the optional diagram-motion contract with no third-party deps."""
+"""Verify the optional motion and exploration contracts with no third-party deps."""
 
 from __future__ import annotations
 
 import argparse
 import re
+import runpy
 import sys
 from collections import Counter
 from html.parser import HTMLParser
@@ -26,6 +27,7 @@ class MotionParser(TokenizerComments, HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.roots: list[dict[str, str]] = []
+        self.explore_root = False
         self.items: list[dict[str, str]] = []
         self.actions: set[str] = set()
         self.controls = 0
@@ -47,6 +49,8 @@ class MotionParser(TokenizerComments, HTMLParser):
         tag = tag.casefold()
         normalized_attrs = [(key.casefold(), value or "") for key, value in attrs]
         data = {key: value for key, value in normalized_attrs}
+        if "data-explore-root" in data:
+            self.explore_root = True
         if "data-motion-root" in data:
             self.roots.append(data)
             if self._motion_root_depth is None:
@@ -378,18 +382,19 @@ def shipped_motion_files() -> list[Path]:
     """Enumerate named and parsed motion HTML assets deterministically."""
     named = set(ASSET_DIR.glob("template-motion*.html"))
     named.update(ASSET_DIR.glob("example-*-animated*.html"))
+    named.add(ASSET_DIR / "template-explore.html")
     parsed = set()
     for path in ASSET_DIR.glob("*.html"):
         try:
             document = parsed_document(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError):
             continue
-        has_motion_controller = any(
+        has_controller = any(
             isinstance(script["attrs"], dict)
-            and "data-diagram-controls" in script["attrs"]
+            and ("data-diagram-controls" in script["attrs"] or "data-diagram-explore" in script["attrs"])
             for script in document.scripts
         )
-        if document.roots or has_motion_controller:
+        if document.roots or document.explore_root or has_controller:
             parsed.add(path)
     return sorted(named | parsed, key=lambda path: path.as_posix())
 
@@ -398,6 +403,10 @@ def verify(path: Path) -> list[str]:
     source = path.read_text(encoding="utf-8")
     parser = parsed_document(source)
     errors: list[str] = []
+
+    if parser.explore_root or any("data-diagram-explore" in script["attrs"] for script in parser.scripts):
+        packaged = runpy.run_path(str(ASSET_DIR.parent / "scripts" / "self_check.py"))
+        return packaged["verify"](path)
 
     if len(parser.roots) != 1:
         errors.append(f"expected exactly one data-motion-root; found {len(parser.roots)}")
@@ -630,7 +639,7 @@ def main() -> int:
     argument_parser.add_argument(
         "--shipped",
         action="store_true",
-        help="verify every named or parsed motion HTML asset shipped by the repository",
+        help="verify shipped motion and interactive HTML assets",
     )
     args = argument_parser.parse_args()
     files = list(args.files)

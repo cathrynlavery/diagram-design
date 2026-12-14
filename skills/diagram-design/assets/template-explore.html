@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Order processing · Connection explorer</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      color-scheme: light;
+      --color-paper: #f5f5f5;
+      --color-paper-2: #ececec;
+      --color-card: #ffffff;
+      --color-ink: #2d3142;
+      --color-muted: #4f5d75;
+      --color-rule-solid: #bfc0c0;
+      --color-accent: #bf4520;
+      --color-link: #2e5aa8;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    @media screen {
+      :root:has(#map-theme option[value="dark"]:checked) {
+        color-scheme: dark;
+        --color-paper: #2d3142;
+        --color-paper-2: #393e53;
+        --color-card: #393e53;
+        --color-ink: #f5f5f5;
+        --color-muted: #bfc0c0;
+        --color-rule-solid: rgba(191,192,192,0.25);
+        --color-accent: #f08a59;
+        --color-link: #739fdf;
+      }
+    }
+    .page-heading { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:.5rem 1.5rem; }
+    .theme-picker { gap:.5rem; padding-right:0; }
+    select { color:var(--color-ink); background:var(--color-card); border:1px solid var(--color-muted); border-radius:.4rem; padding:.4rem; font:inherit; }
+    body { margin: 0; background: var(--color-paper); color: var(--color-ink); font: 1rem/1.55 var(--font-sans); }
+    main { max-width: 80rem; margin: auto; padding: clamp(1rem, 3.75vw, 4rem); }
+    .eyebrow { margin: 0 0 .5rem; font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); }
+    h1, h2 { margin: 0; line-height: 1.1; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; }
+    h2 { margin: 2.5rem 0 .75rem; font-size: 1.35rem; letter-spacing: -.025em; }
+    .intro { max-width: 60ch; margin: .75rem 0 2rem; color: var(--color-muted); }
+    .map { background: var(--color-paper-2); border: 1px solid var(--color-rule-solid); border-radius: 8px; overflow: hidden; }
+    .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; justify-content: space-between; padding: .8rem 1.2rem; border-bottom: 1px solid var(--color-rule-solid); }
+    [hidden] { display: none !important; }
+    fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+    legend { color: var(--color-muted); font: .7rem/1.5 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
+    label { display: inline-flex; align-items: center; gap: .4rem; padding-right: .8rem; min-height: 2rem; cursor: pointer; font: .82rem var(--font-mono); }
+    label:has([data-filter='http']), [data-kind="http"] { --connection: var(--color-link); }
+    label:has([data-filter='kafka']), [data-kind="kafka"] { --connection: var(--color-accent); }
+    label:has([data-filter='sql']), [data-kind="sql"] { --connection: var(--color-muted); }
+    label:has([data-filter])::after { content: ''; width: 1.25rem; border-top: 2px solid var(--connection); }
+    label:has([data-filter='kafka'])::after { border-top-style: dashed; }
+    label:has([data-filter='sql'])::after { border-top-style: dotted; }
+    input { margin: 0; accent-color: var(--connection); }
+    button { padding: .55rem .85rem; border: 1px solid var(--color-muted); border-radius: .4rem; background: var(--color-card); color: var(--color-ink); cursor: pointer; font: .8rem var(--font-sans); }
+    :focus-visible { outline: 2px solid var(--color-link); outline-offset: 3px; }
+    .diagram-container { overflow-x: auto; background-color: var(--color-paper); background-image: radial-gradient(var(--color-rule-solid) .7px, transparent .8px); background-size: 16px 16px; }
+    svg { display: block; width: 100%; min-width: 900px; }
+    .node-box { fill: var(--color-card); stroke: var(--color-ink); stroke-width: 1.5; }
+    [data-role="entry"], [data-role="service"] { --node-color: var(--color-link); }
+    [data-role="broker"], [data-role="worker"] { --node-color: var(--color-accent); }
+    [data-role="store"] { --node-color: var(--color-muted); }
+    .glyph { fill: none; stroke: var(--node-color); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+    .name { fill: var(--color-ink); font: 600 16px var(--font-sans); }
+    .purpose, .edge-label { fill: var(--color-muted); font: 12px var(--font-mono); }
+    .edge-label { fill: var(--connection); paint-order: stroke; stroke: var(--color-paper); stroke-width: 4px; stroke-linejoin: round; }
+    [data-from] path { fill: none; stroke: var(--connection); stroke-width: 1.75; }
+    [data-kind="kafka"] path { stroke-dasharray: 7 3; }
+    [data-kind="sql"] path { stroke-dasharray: 2 3; }
+    .instructions { color: var(--color-muted); font-size: .9rem; }
+    [data-status] { margin: 0; border-top: 1px solid var(--color-rule-solid); padding: .8rem 1.2rem; color: var(--color-muted); font-size: .85rem; }
+    dl { margin: 0; }
+    [data-detail] { display: grid; grid-template-columns: minmax(6rem, 1fr) 4fr; gap: 1rem; padding: .85rem 1rem; border-top: 1px solid var(--color-rule-solid); }
+    dt { font-weight: 600; }
+    dd { margin: 0; color: var(--color-muted); overflow-wrap: anywhere; }
+    @media screen {
+      [data-node][role="button"] { cursor: pointer; }
+      .is-dimmed { opacity: .3; }
+      .is-filtered { display: none; }
+      [data-node][aria-pressed="true"] .node-box { stroke: var(--node-color); stroke-width: 3; }
+      [data-node]:focus { outline: none; }
+      [data-node]:focus-visible .node-box { stroke: var(--color-ink); stroke-width: 3; stroke-dasharray: 6 3; }
+      [data-node]:focus-visible { opacity: 1; }
+      [data-detail].is-selected { background: var(--color-paper-2); box-shadow: inset 3px 0 var(--color-link); }
+    }
+    @media (max-width: 38rem) {
+      main { padding-inline: 1rem; }
+      .controls { gap: .5rem; padding: .65rem .8rem; }
+      [data-detail] { grid-template-columns: minmax(0, 1fr); gap: .2rem; padding-inline: .5rem; }
+    }
+    @media print {
+      :root { color-scheme: light; --color-paper: #f5f5f5; --color-paper-2: #ececec; --color-card: #ffffff; --color-ink: #2d3142; --color-muted: #4f5d75; --color-rule-solid: #bfc0c0; --color-accent: #bf4520; --color-link: #2e5aa8; }
+      main { padding: 0; width: 100%; }
+      [data-explore-ui], .theme-picker { display: none !important; }
+      .map, .diagram-container { overflow: visible; background: var(--color-paper); }
+      svg { min-width: 0; }
+      [data-detail] { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <main data-explore-root>
+    <header class="page-heading">
+      <div>
+        <p class="eyebrow">Architecture · Interactive</p>
+        <h1>Order processing</h1>
+      </div>
+      <label class="theme-picker">Theme
+        <select id="map-theme">
+          <option value="light" selected>Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </header>
+    <p class="intro">The gateway routes orders to the API. The API stores each order and publishes an event for fulfillment.</p>
+    <p class="instructions" data-explore-ui hidden>Hover or focus a service to trace its connections. Click, tap or press Enter to pin it. Press Escape to restore the map.</p>
+    <div class="map">
+      <div class="controls" data-explore-ui hidden>
+        <fieldset>
+          <legend>Connection types</legend>
+          <label><input type="checkbox" data-filter="http" checked> HTTP</label>
+          <label><input type="checkbox" data-filter="kafka" checked> Kafka</label>
+          <label><input type="checkbox" data-filter="sql" checked> SQL</label>
+        </fieldset>
+        <button type="button" data-reset>Reset map</button>
+      </div>
+    <div class="diagram-container">
+      <svg viewBox="0 0 900 304" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="template-explore-title template-explore-desc">
+        <title id="template-explore-title">Order processing topology</title>
+        <desc id="template-explore-desc">Gateway forwards HTTP requests to API. API writes to Database and publishes to Kafka. Kafka delivers order events to Worker.</desc>
+        <defs>
+          <marker id="orders-arrow" markerWidth="7" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0,7 3,0 6" fill="context-stroke"/>
+          </marker>
+        </defs>
+        <g data-from="gateway" data-to="api" data-kind="http">
+          <path d="M 184 88 H 260" marker-end="url(#orders-arrow)"/>
+          <text class="edge-label" x="222" y="80" text-anchor="middle">HTTP</text>
+        </g>
+        <g data-from="api" data-to="kafka" data-kind="kafka">
+          <path d="M 412 88 H 488" marker-end="url(#orders-arrow)"/>
+          <text class="edge-label" x="450" y="80" text-anchor="middle">publish</text>
+        </g>
+        <g data-from="kafka" data-to="worker" data-kind="kafka">
+          <path d="M 640 88 H 716" marker-end="url(#orders-arrow)"/>
+          <text class="edge-label" x="678" y="80" text-anchor="middle">deliver</text>
+        </g>
+        <g data-from="api" data-to="database" data-kind="sql">
+          <path d="M 336 120 V 208" marker-end="url(#orders-arrow)"/>
+          <text class="edge-label" x="356" y="168" text-anchor="middle">SQL</text>
+        </g>
+        <g data-node="gateway" data-role="entry" aria-label="Gateway">
+          <rect class="node-box" x="32" y="56" width="152" height="64" rx="6"/>
+          <path class="glyph" transform="translate(44 68)" d="M2 10 H16 M10 4 L16 10 L10 16"/>
+          <text class="name" x="72" y="84">Gateway</text>
+          <text class="purpose" x="44" y="105">HTTP entry</text>
+        </g>
+        <g data-node="api" data-role="service" aria-label="API">
+          <rect class="node-box" x="260" y="56" width="152" height="64" rx="6"/>
+          <path class="glyph" transform="translate(272 68)" d="M7 4 L2 10 L7 16 M13 4 L18 10 L13 16"/>
+          <text class="name" x="300" y="84">API</text>
+          <text class="purpose" x="272" y="105">Order service</text>
+        </g>
+        <g data-node="kafka" data-role="broker" aria-label="Kafka">
+          <rect class="node-box" x="488" y="56" width="152" height="64" rx="6"/>
+          <path class="glyph" transform="translate(500 68)" d="M2 4 H18 M2 10 H18 M2 16 H18"/>
+          <text class="name" x="528" y="84">Kafka</text>
+          <text class="purpose" x="500" y="105">Event broker</text>
+        </g>
+        <g data-node="worker" data-role="worker" aria-label="Worker">
+          <rect class="node-box" x="716" y="56" width="152" height="64" rx="6"/>
+          <path class="glyph" transform="translate(728 68)" d="M11 1 L3 12 H9 L8 19 L17 8 H11 Z"/>
+          <text class="name" x="756" y="84">Worker</text>
+          <text class="purpose" x="728" y="105">Fulfillment</text>
+        </g>
+        <g data-node="database" data-role="store" aria-label="Database">
+          <rect class="node-box" x="260" y="208" width="152" height="64" rx="6"/>
+          <path class="glyph" transform="translate(272 220)" d="M2 5 C2 1 18 1 18 5 S2 9 2 5 Z M2 5 V15 C2 19 18 19 18 15 V5"/>
+          <text class="name" x="300" y="236">Database</text>
+          <text class="purpose" x="272" y="257">Order store</text>
+        </g>
+      </svg>
+    </div>
+    <p role="status" data-status data-explore-ui hidden data-overview="All connection types enabled." data-none="No connection types selected.">All connection types enabled.</p>
+    </div>
+    <h2>Service directory</h2>
+    <dl>
+      <div data-detail="gateway"><dt>Gateway</dt><dd>Routes incoming order requests to the API over HTTP.</dd></div>
+      <div data-detail="api"><dt>API</dt><dd>Writes orders to the database and publishes order.created to Kafka.</dd></div>
+      <div data-detail="kafka"><dt>Kafka</dt><dd>Carries order.created events from the API to the worker.</dd></div>
+      <div data-detail="worker"><dt>Worker</dt><dd>Consumes order.created and starts fulfillment.</dd></div>
+      <div data-detail="database"><dt>Database</dt><dd>Stores orders written by the API through SQL.</dd></div>
+    </dl>
+  </main>
+  <script data-diagram-explore>
+    (() => {
+      if (new URLSearchParams(location.search).get('motion') === 'static' || document.documentElement.dataset.motion === 'static') return;
+
+      for (const root of document.querySelectorAll('[data-explore-root]')) {
+        const diagram = root.querySelector('svg');
+        const nodes = [...diagram.querySelectorAll('g[data-node]')];
+        const edges = [...diagram.querySelectorAll('g[data-from][data-to][data-kind]')];
+        const filters = [...root.querySelectorAll('input[data-filter]')];
+        const details = new Map([...root.querySelectorAll('[data-detail]')].map(detail => [detail.dataset.detail, detail]));
+        const status = root.querySelector('[data-status]');
+        let pinned = null;
+        let hovered = null;
+        let focused = null;
+
+        function render() {
+          const active = pinned || hovered || focused;
+          const kindEnabled = new Map(filters.map(filter => [filter.dataset.filter, filter.checked]));
+          const neighbors = new Set([active]);
+          for (const edge of edges) {
+            const { from, to, kind } = edge.dataset;
+            const visible = kindEnabled.get(kind) !== false;
+            const connected = from === active || to === active;
+            edge.classList.toggle('is-filtered', !visible);
+            edge.classList.toggle('is-dimmed', Boolean(active) && !connected);
+            if (visible && connected) {
+              neighbors.add(from);
+              neighbors.add(to);
+            }
+          }
+          for (const node of nodes) {
+            node.classList.toggle('is-dimmed', Boolean(active) && !neighbors.has(node.dataset.node));
+            node.setAttribute('aria-pressed', String(node.dataset.node === pinned));
+          }
+          for (const [id, detail] of details) detail.classList.toggle('is-selected', id === pinned);
+          if (status) {
+            const detail = details.get(pinned);
+            const selected = nodes.find(node => node.dataset.node === pinned);
+            const names = filters.filter(filter => filter.checked).map(filter => filter.labels[0]?.textContent.trim() || filter.dataset.filter);
+            const summary = names.length === filters.length ? status.dataset.overview : names.join(' · ') || status.dataset.none;
+            const message = [selected?.getAttribute('aria-label'), detail?.querySelector('dd')?.textContent, summary].filter(Boolean).join(' · ');
+            if (status.textContent !== message) status.textContent = message;
+          }
+        }
+
+        function reset() {
+          pinned = hovered = focused = null;
+          for (const filter of filters) filter.checked = true;
+          render();
+        }
+
+        diagram.setAttribute('role', 'group');
+        for (const node of nodes) {
+          const id = node.dataset.node;
+          node.setAttribute('role', 'button');
+          node.setAttribute('tabindex', '0');
+          node.addEventListener('pointerenter', event => {
+            if (event.pointerType === 'touch') return;
+            hovered = id;
+            render();
+          });
+          node.addEventListener('pointerleave', () => {
+            hovered = null;
+            render();
+          });
+          node.addEventListener('focus', () => {
+            hovered = null;
+            focused = id;
+            render();
+          });
+          node.addEventListener('blur', () => {
+            focused = null;
+            render();
+          });
+          function pin() {
+            pinned = id;
+            render();
+          }
+          node.addEventListener('click', pin);
+          node.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              pin();
+            }
+          });
+        }
+        diagram.addEventListener('click', event => {
+          if (!event.target.closest('[data-node]')) reset();
+        });
+        root.addEventListener('keydown', event => {
+          if (event.key === 'Escape') reset();
+        });
+        root.querySelector('[data-reset]')?.addEventListener('click', reset);
+        for (const filter of filters) filter.addEventListener('change', render);
+        for (const control of root.querySelectorAll('[data-explore-ui]')) control.hidden = false;
+        render();
+      }
+    })();
+  </script>
+</body>
+</html>
