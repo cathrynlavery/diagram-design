@@ -209,9 +209,18 @@ def run_batch(kind: str, pages: list[Path]) -> list[subprocess.CompletedProcess[
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch.object(sys, "argv", argv):
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                code = check()
+                try:
+                    code = check()
+                except SystemExit as exc:
+                    if exc.code is None:
+                        code = 0
+                    elif isinstance(exc.code, int):
+                        code = int(exc.code)
+                    else:
+                        print(exc.code, file=sys.stderr)
+                        code = 1
         results.append(subprocess.CompletedProcess(
-            [sys.executable, *argv], code, stdout.getvalue(), stderr.getvalue()))
+            [sys.executable, *argv], 0 if code is None else code, stdout.getvalue(), stderr.getvalue()))
     return results
 
 
@@ -232,21 +241,36 @@ class CheckQueue:
         self.jobs.append((kind, page, judge))
 
     def run(self) -> list[str]:
+        if not self.jobs:
+            return []
         workers = min(32, (os.cpu_count() or 1) * 2)
-        batches = {"slopegraph": [], "streamgraph": []}
-        with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as children:
-            for kind, page, _ in self.jobs:
-                if kind in batches:
-                    batches[kind].append(page)
-            pending = {kind: children.submit(run_batch, kind, pages[1:])
-                       for kind, pages in batches.items() if len(pages) > 1}
-            with ThreadPoolExecutor(max_workers=workers) as pool:
+        groups: dict[str, list[Path]] = {}
+        for kind, page, _ in self.jobs:
+            groups.setdefault(kind, []).append(page)
+        chunk_size = 16
+        chunks = [
+            (kind, pages[i:i + chunk_size])
+            for kind, pages in groups.items()
+            if len(pages) > 1
+            for i in range(1, len(pages), chunk_size)
+        ]
+        control_jobs = [(kind, pages[0]) for kind, pages in groups.items()]
+        with contextlib.ExitStack() as stack:
+            pending = []
+            if chunks:
+                pool_workers = min(len(chunks), os.cpu_count() or 2, 8)
+                children = stack.enter_context(ProcessPoolExecutor(
+                    max_workers=pool_workers,
+                    mp_context=multiprocessing.get_context("spawn"),
+                ))
+                pending = [(chunk_pages, children.submit(run_batch, kind, chunk_pages))
+                           for kind, chunk_pages in chunks]
+            with ThreadPoolExecutor(max_workers=min(workers, len(control_jobs))) as pool:
                 controls = {page: pool.submit(run_check, kind, page)
-                            for kind, page, _ in self.jobs
-                            if kind not in batches or page == batches[kind][0]}
+                            for kind, page in control_jobs}
             results = {page: future.result() for page, future in controls.items()}
-            for kind, future in pending.items():
-                results.update(zip(batches[kind][1:], future.result()))
+            for chunk_pages, future in pending:
+                results.update(zip(chunk_pages, future.result()))
         failures: list[str] = []
         for kind, page, judge in self.jobs:
             result = results[page]
