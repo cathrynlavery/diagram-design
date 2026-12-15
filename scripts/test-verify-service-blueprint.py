@@ -436,6 +436,8 @@ def main() -> int:
                 ("&amp; on both sides", "Welcome email &amp; SMS", "Welcome email &amp; SMS"),
                 ("numeric reference in the text", "Welcome email &amp; SMS", "Welcome email &#38; SMS"),
                 ("quoted name", "&quot;Welcome&quot; email", "&#34;Welcome&#x22; email"),
+                ("&nbsp; on both sides", "Welcome&nbsp;email", "Welcome&nbsp;email"),
+                ("&nbsp; in the name, &#160; in the text", "Welcome&nbsp;email", "Welcome&#160;email"),
             ):
                 escaped = source.replace(name_attr, f'data-name="{attr}"', 1).replace(name_text, f">{text}<", 1)
                 code, output = run(str(write(directory, "escaped-name.html", escaped)))

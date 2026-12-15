@@ -954,7 +954,10 @@ def check_printed(source: str, cells: list[Cell], errors: list[str]) -> None:
         # data-name when that cell's own collected parts are concatenated with
         # whitespace removed. Do not strip whitespace across neighbouring cells.
         compact = "".join(re.sub(r"\s+", "", part) for part in collected)
-        if cell.name not in haystack and cell.name not in compact:
+        # Collapse whitespace in the name the same way as the text bodies, so
+        # a non-breaking space on both sides still matches.
+        wanted = re.sub(r"\s+", " ", cell.name).strip()
+        if wanted not in haystack and wanted not in compact:
             errors.append(
                 f"printed: cell {cell.name!r} has no visible text containing its "
                 "data-name"
