@@ -283,7 +283,7 @@ def page_styles(source: str) -> tuple[dict[str, str], list[str]]:
                 name = CSS_PREFIX.sub("", name)
                 if name in GEOMETRY_CSS:
                     errors.append(f"stylesheet declares {name}, which can move context map marks")
-                elif name in {"fill", "stroke"}:
+                elif name in {"fill", "stroke", "stroke-dasharray"}:
                     errors.append(f"stylesheet declares {name}, which can repaint or hide context map marks; "
                                   "paint them with attributes")
                 elif name in {"font-size", "font"} and tiny_font(name, value):
@@ -615,6 +615,10 @@ def check_map(svg: ET.Element, accents: set[tuple[int, int, int]] = ACCENTS,
                 relationship.points = points
             if not inked(connector, "stroke"):
                 errors.append(f"{label}: connector is missing, hidden or too faint")
+            dashes = inherited(connector, "stroke-dasharray", "none").strip().lower()
+            if dashes != "none":
+                errors.append(f"{label}: connector is dashed (stroke-dasharray {dashes}); a dash pattern can paint "
+                              "nothing along the line, so relationship lines are solid")
         relationships[identity] = relationship
 
         if names[0] in contexts and names[1] in contexts and relationship.points:

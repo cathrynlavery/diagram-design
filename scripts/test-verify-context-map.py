@@ -290,6 +290,16 @@ def hiding() -> None:
            "too faint")
     expect("connector faded", in_line(SOURCE, R2_REL, 'stroke-width="1"/>', 'stroke-width="1" stroke-opacity="0.1"/>'),
            "connector is missing, hidden or too faint")
+    expect("connector dashed to nothing",
+           in_line(SOURCE, R2_REL, 'stroke-width="1"/>', 'stroke-width="1" stroke-dasharray="0 1000"/>'),
+           "connector is dashed")
+    expect("connector dashed inline", in_line(SOURCE, R2_REL, 'stroke-width="1"/>',
+                                              'stroke-width="1" style="stroke-dasharray:0 1000"/>'),
+           "connector is dashed")
+    expect("connector dashed through its group", once(SOURCE, R2_REL, R2_REL + ' stroke-dasharray="0 1000"'),
+           "connector is dashed")
+    expect("stylesheet dashes connectors", once(SOURCE, "</style>", "line { stroke-dasharray: 0 1000; }\n</style>"),
+           "stylesheet declares stroke-dasharray")
     expect("stylesheet hides chips", once(SOURCE, "</style>", "[data-cm-chip] { display: none; }\n</style>"),
            "display")
     expect("stylesheet fades chips", once(SOURCE, "</style>", "[data-cm-chip] { opacity: 0; }\n</style>"), "opacity")
