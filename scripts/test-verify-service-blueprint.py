@@ -424,6 +424,36 @@ def main() -> int:
             else:
                 print("OK: scripts/fixtures/service-blueprint-japanese-two-line.html passes")
 
+        # A name with "&" must be escaped in both the attribute and the text
+        # body. The browser decodes both sides, so the printed check must too,
+        # whichever character reference the author used on each side.
+        name_attr = 'data-name="Welcome email"'
+        name_text = ">Welcome email<"
+        if name_attr not in source or name_text not in source:
+            failures.append("could not build the escaped-name fixtures (anchor missing)")
+        else:
+            for label, attr, text in (
+                ("&amp; on both sides", "Welcome email &amp; SMS", "Welcome email &amp; SMS"),
+                ("numeric reference in the text", "Welcome email &amp; SMS", "Welcome email &#38; SMS"),
+                ("quoted name", "&quot;Welcome&quot; email", "&#34;Welcome&#x22; email"),
+                ("&nbsp; on both sides", "Welcome&nbsp;email", "Welcome&nbsp;email"),
+                ("&nbsp; in the name, &#160; in the text", "Welcome&nbsp;email", "Welcome&#160;email"),
+            ):
+                escaped = source.replace(name_attr, f'data-name="{attr}"', 1).replace(name_text, f">{text}<", 1)
+                code, output = run(str(write(directory, "escaped-name.html", escaped)))
+                if code != 0:
+                    failures.append(f"escaped cell name ({label}) should pass:\n{output}")
+                else:
+                    print(f"OK: escaped cell name passes ({label})")
+            escaped = source.replace(name_attr, 'data-name="Welcome email &amp; SMS"', 1).replace(
+                name_text, ">Welcome email &amp; push<", 1
+            )
+            code, output = run(str(write(directory, "escaped-name-mismatch.html", escaped)))
+            if code == 0 or "printed: cell 'Welcome email & SMS'" not in output:
+                failures.append(f"escaped name with different text should fail printed check, got:\n{output}")
+            else:
+                print("OK: escaped name with different text fails printed check")
+
         # Single-quoted attributes are valid SVG; a cell written that way
         # must still be checked. Evidence cells are not in the census, so a
         # skipped one could sit below the line without any finding.

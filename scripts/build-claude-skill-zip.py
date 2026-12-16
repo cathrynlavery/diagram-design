@@ -39,17 +39,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import io
 import re
 import stat
-import subprocess
 import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
 
-from git_index import index_entries  # noqa: E402
+from git_index import index_entries, read_blobs as _read_blobs, run_git  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_PREFIX = "skills/diagram-design/"
@@ -87,33 +85,11 @@ UNPARSED = "\0unparsed"
 
 
 def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
-    result = subprocess.run(
-        ["git", "--literal-pathspecs", "-C", str(root), *args],
-        input=data,
-        capture_output=True,
-    )
-    if result.returncode != 0:
-        raise SystemExit(
-            f"build-claude-skill-zip: git {' '.join(args)} failed: "
-            f"{result.stderr.decode('utf-8', 'replace').strip()}"
-        )
-    return result.stdout
+    return run_git("build-claude-skill-zip", root, *args, data=data)
 
 
 def read_blobs(root: Path, blobs: list[str]) -> list[bytes]:
-    """Read blob contents in one `git cat-file --batch` round-trip."""
-    if not blobs:
-        return []
-    stream = io.BytesIO(git(root, "cat-file", "--batch", data="\n".join(blobs).encode() + b"\n"))
-    contents = []
-    for blob in blobs:
-        header = stream.readline().split()
-        if len(header) != 3 or header[0].decode() != blob:
-            raise SystemExit(f"build-claude-skill-zip: could not read blob {blob}")
-        size = int(header[2])
-        contents.append(stream.read(size))
-        stream.read(1)  # trailing newline
-    return contents
+    return _read_blobs(git, "build-claude-skill-zip", root, blobs)
 
 
 def is_gallery_or_ci_variant(name: str) -> bool:

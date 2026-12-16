@@ -9,7 +9,9 @@ that names it. Existing diagrams must stay untouched by the new vocabulary.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 from dataclasses import replace
 import json
 import re
@@ -17,9 +19,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
+VERIFIER = SCRIPTS / "verify-procedure-chart.py"
 ASSETS = ROOT / "skills/diagram-design/assets"
 EXAMPLE = ASSETS / "example-procedure-chart.html"
 FULL = ASSETS / "example-procedure-chart-full.html"
@@ -35,9 +39,35 @@ def load(name: str, path: Path):
     return module
 
 
-verify = load("verify_procedure_chart", SCRIPTS / "verify-procedure-chart.py")
+verify = load("verify_procedure_chart", VERIFIER)
 build = load("build_procedure_chart_examples", SCRIPTS / "build-procedure-chart-examples.py")
 failures: list[str] = []
+
+
+def invoke_cli(
+    flag: list[str], fixture: Path, *, use_subprocess: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Reuse verify.main() for individual mutations; keep subprocess CLI checks where requested."""
+    argv = [str(VERIFIER), *flag, str(fixture)]
+    if use_subprocess:
+        return subprocess.run(
+            [sys.executable, *argv],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with patch.object(sys, "argv", argv):
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                code = verify.main()
+            except SystemExit as exc:
+                if exc.code is None:
+                    code = 0
+                elif isinstance(exc.code, int):
+                    code = int(exc.code)
+                else:
+                    print(exc.code, file=stderr)
+                    code = 1
+    return subprocess.CompletedProcess([sys.executable, *argv], code, stdout.getvalue(), stderr.getvalue())
 
 
 def run(source: str) -> list[str]:
@@ -319,7 +349,7 @@ def fictional_packet_regressions() -> None:
     match = verify.SVG_RE.search(source)
     assert match is not None
 
-    def case(name, change=None, needle=None, rewrite=lambda s: s):
+    def case(name, change=None, needle=None, rewrite=lambda s: s, *, use_subprocess: bool = False):
         svg = verify.ET.fromstring(match.group())
         blocks = {e.get("data-block-id"): e for e in svg.iter() if e.get("data-block-id")}
         marker = next(e for e in svg.iter() if verify.local(e.tag) == "marker")
@@ -332,10 +362,7 @@ def fictional_packet_regressions() -> None:
             fixture = Path(tmp) / path.name
             fixture.write_text(markup, encoding="utf-8")
             for flag in ([], ["--registry"]):
-                result = subprocess.run(
-                    [sys.executable, str(SCRIPTS / "verify-procedure-chart.py"), *flag, str(fixture)],
-                    capture_output=True, text=True, encoding="utf-8",
-                )
+                result = invoke_cli(flag, fixture, use_subprocess=use_subprocess)
                 if needle is not None:
                     if result.returncode != 1 or needle not in result.stderr or result.stdout:
                         failures.append(f"{name} {flag}: expected {needle!r}; got {result}")
@@ -372,7 +399,7 @@ def fictional_packet_regressions() -> None:
         group = verify.ET.SubElement(marker, ns + "g", {"stroke": "#26323c", "fill": "none"})
         verify.ET.SubElement(group, ns + "path", {"d": "M 0,0 L 8,3 L 0,6"})
 
-    case("fictional packet valid with filled arrowhead")
+    case("fictional packet valid with filled arrowhead", use_subprocess=True)
     case("rotated diamond start", lambda b, m, f: reorder(b["pkt-inspected"], (1, 2, 3, 0)))
     case("reversed diamond winding", lambda b, m, f: reorder(b["pkt-inspected"], (3, 2, 1, 0)))
     case("crossing diamond edges", lambda b, m, f: reorder(b["pkt-inspected"], (0, 2, 1, 3)),

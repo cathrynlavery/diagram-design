@@ -294,14 +294,26 @@ def check_review_regressions(tmp: Path) -> None:
     ):
         fail(f"undirected class direction analysis drifted: {cls_undir['analysis']}")
 
+    for name, second in (
+        ("dir-parallel.puml", "A -- B"),
+        ("dir-parallel-reversed.puml", "B -- A"),
+    ):
+        body = f"class A\nclass B\nA -- B : owns\n{second} : audits"
+        parallel = extract_json(write_puml(tmp, name, body))
+        if [edge["label"] for edge in parallel["edges"]] != ["owns", "audits"]:
+            fail(f"expected both named associations in {name}: {parallel['edges']}")
+        if parallel["analysis"]["has_cycle"] is not False:
+            fail(f"parallel associations reported as a cycle in {name}")
+
     for name, body in (
+        ("dir-self.puml", "class A\nA -- A"),
         ("dir-tri-ca.puml", "class A\nclass B\nclass C\nA -- B\nB -- C\nC -- A"),
         ("dir-tri-ac.puml", "class A\nclass B\nclass C\nA -- B\nB -- C\nA -- C"),
         ("dir-mixed-cycle.puml", "class A\nclass B\nclass C\nA --> B\nB -- C\nC --> A"),
     ):
-        tri = extract_json(write_puml(tmp, name, body))
-        if tri["analysis"]["has_cycle"] is not True:
-            fail(f"expected cycle in {name}: {tri['analysis']}")
+        diagram = extract_json(write_puml(tmp, name, body))
+        if diagram["analysis"]["has_cycle"] is not True:
+            fail(f"expected cycle in {name}: {diagram['analysis']}")
     ok("relationship direction analysis honors one-way, bidirectional, undirected, and mixed cycles")
     expect_error([str(write_puml(tmp, "class-junk.puml", "class A extends B\nA --> C"))], "malformed statement at line 2")
 

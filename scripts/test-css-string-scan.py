@@ -15,12 +15,16 @@ verified mark.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import multiprocessing
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from unittest.mock import patch
 
 import css_property_scan as property_scan
@@ -153,7 +157,7 @@ BARE_RULE = "[{a}] {{ width: 1px; height: 1px }}"
 
 # Marimekko gates width and height on whether the selector can reach a segment rect.
 MARIMEKKO_SELECTOR_CASES = tuple(
-    (f"[data-segment={quote}Linux{quote}] {{ {declaration} }}")
+    (f"[data-segment={quote}Linux{quote}] {{ {declaration} }}", declaration.partition(":")[0])
     for quote in "\"'"
     for declaration in ("width: 1px", "height: 1px", "x: 1px", "y: 1px", "transform: translate(1px)")
 )
@@ -188,13 +192,43 @@ def run_check(kind: str, page: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def verified_one(kind: str, page: Path, stdout: str) -> bool:
+    if kind in ("polar", "steps"):
+        return f"OK {page}" in stdout.splitlines()
+    # A skipped input also reports "1 file(s)" in a parenthetical suffix.
+    return re.search(r"^OK [^:\r\n]+: 1 file\(s\)(?:[,; ]|$)", stdout, re.MULTILINE) is not None
+
+
+def run_batch(kind: str, pages: list[Path]) -> list[subprocess.CompletedProcess[str]]:
+    """Only in a child process. These checkers read argv and write to global streams."""
+    script = str(ROOT / f"scripts/verify-{kind}.py")
+    check = runpy.run_path(script)["main"]
+    results = []
+    for page in pages:
+        argv = [script, str(page)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", argv):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                try:
+                    code = check()
+                except SystemExit as exc:
+                    if exc.code is None:
+                        code = 0
+                    elif isinstance(exc.code, int):
+                        code = int(exc.code)
+                    else:
+                        print(exc.code, file=sys.stderr)
+                        code = 1
+        results.append(subprocess.CompletedProcess(
+            [sys.executable, *argv], 0 if code is None else code, stdout.getvalue(), stderr.getvalue()))
+    return results
+
+
 class CheckQueue:
     """Collect verifier runs, then run them in parallel and judge them in order.
 
-    Each run is a separate Python process that spends most of its time starting
-    up, so running a few hundred of them one at a time dominated this test. Every
-    queued fixture gets its own file, and judges run in the order they were
-    queued, so failure output is the same as a serial run.
+    Keep one real CLI control per batched verifier in each group. Every fixture
+    gets its own file and judges run in queue order, including selector baselines.
     """
 
     def __init__(self, scratch: str) -> None:
@@ -207,23 +241,58 @@ class CheckQueue:
         self.jobs.append((kind, page, judge))
 
     def run(self) -> list[str]:
+        if not self.jobs:
+            return []
         workers = min(32, (os.cpu_count() or 1) * 2)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(lambda job: run_check(job[0], job[1]), self.jobs))
+        groups: dict[str, list[Path]] = {}
+        for kind, page, _ in self.jobs:
+            groups.setdefault(kind, []).append(page)
+        chunk_size = 16
+        chunks = [
+            (kind, pages[i:i + chunk_size])
+            for kind, pages in groups.items()
+            if len(pages) > 1
+            for i in range(1, len(pages), chunk_size)
+        ]
+        control_jobs = [(kind, pages[0]) for kind, pages in groups.items()]
+        with contextlib.ExitStack() as stack:
+            pending = []
+            if chunks:
+                pool_workers = min(len(chunks), os.cpu_count() or 2, 8)
+                children = stack.enter_context(ProcessPoolExecutor(
+                    max_workers=pool_workers,
+                    mp_context=multiprocessing.get_context("spawn"),
+                ))
+                pending = [(chunk_pages, children.submit(run_batch, kind, chunk_pages))
+                           for kind, chunk_pages in chunks]
+            with ThreadPoolExecutor(max_workers=min(workers, len(control_jobs))) as pool:
+                controls = {page: pool.submit(run_check, kind, page)
+                            for kind, page in control_jobs}
+            results = {page: future.result() for page, future in controls.items()}
+            for chunk_pages, future in pending:
+                results.update(zip(chunk_pages, future.result()))
         failures: list[str] = []
-        for (_, _, judge), result in zip(self.jobs, results):
+        for kind, page, judge in self.jobs:
+            result = results[page]
+            if result.stderr or result.returncode not in (0, 1):
+                failures.append(f"{page.name}: verifier error {result.returncode}: "
+                                f"{result.stderr or result.stdout}")
+                continue
+            if result.returncode == 0 and not verified_one(kind, page, result.stdout):
+                failures.append(f"{page.name}: no verified diagram: {result.stdout}")
+                continue
             failures.extend(judge(result))
         self.jobs = []
         return failures
 
 
-def expect(passes: bool, subject: str, diagnostic: str | None = None):
+def expect(passes: bool, subject: str, diagnostic: str | None):
     """Judge one run: it must pass or fail as expected, and a failing run must print diagnostic."""
     def judge(result: subprocess.CompletedProcess[str]) -> list[str]:
         if (result.returncode == 0) != passes:
             return [f"{subject} should {'pass' if passes else 'fail'}"]
-        if not passes and diagnostic is not None and diagnostic not in result.stdout:
-            return [f"{subject} missed the escaped-property diagnostic"]
+        if not passes and (not diagnostic or diagnostic not in result.stdout):
+            return [f"{subject} expected {diagnostic!r}, got {result.stdout!r}"]
         return []
     return judge
 
@@ -428,6 +497,53 @@ def check_fixture_bytes(scratch: str) -> list[str]:
 ESCAPED_DIAGNOSTIC = "escaped CSS property names are unsupported"
 
 
+def geometry_diagnostic(kind: str, where: str, css: str) -> str:
+    if kind == "polar":
+        return {"head": "CSS geometry properties", "svg": "unsupported SVG element <style>",
+                "inline": "inline styles are forbidden"}[where]
+    if kind == "steps":
+        if where == "svg":
+            return "<style> is unsupported"
+        if where == "inline":
+            return "carries style"
+        return "CSS escapes are unsupported" if "\\" in css else "transform: stylesheet rule"
+    if kind == "unit-grid":
+        return "style attribute on" if where == "inline" else "CSS transform"
+    if kind == "architecture-delta":
+        return "CSS geometry overrides"
+    if kind in ("arc-diagram", "box-plot", "git-graph"):
+        if kind == "box-plot" and ".a\\62" in css:
+            return "selector contains a backslash escape"
+        return "positions a mark"
+    if where == "inline":
+        return "carries style"
+    return ("CSS 'transform'" if kind in ("waterfall", "service-blueprint")
+            else "CSS `transform`")
+
+
+SIZE_DIAGNOSTICS = {
+    "architecture-delta": "CSS geometry overrides",
+    "box-plot": "positions a mark",
+    "marimekko": "CSS `width`",
+    "polar": "CSS selectors must not target",
+    "service-blueprint": "can resize service-blueprint marks",
+    "steps": "sets width",
+    "unit-grid": "CSS width",
+}
+
+
+def guarded_diagnostic(kind: str, rule: str) -> str:
+    if "width:" in rule:
+        return SIZE_DIAGNOSTICS[kind]
+    if kind == "polar":
+        return "CSS visibility" if "display:" in rule else "CSS stylesheet loading"
+    if kind == "arc-diagram":
+        return "hides or resets" if "display:" in rule else "sets stroke or fill"
+    if kind == "architecture-delta":
+        return "CSS must not hide"
+    return "hidden by display"
+
+
 def check_escaped_properties(queue: CheckQueue) -> None:
     for kind in ESCAPED_PROPERTY_TYPES:
         example = sorted(ASSET_DIR.glob(f"example-{kind}*.html"))[0]
@@ -443,7 +559,7 @@ def check_escaped_properties(queue: CheckQueue) -> None:
                                   "escaped declaration in custom block data"))
                 queue.add(kind, place(source, kind, where, css), expect(
                     expected, f"{kind}: {label} ({where})",
-                    None if passes else ESCAPED_DIAGNOSTIC))
+                    "backslash escape" if passes and not expected else ESCAPED_DIAGNOSTIC))
         for label, passes, where, css in (
             ("nested escaped property", False, "head", r"@media screen { * { tr\61nsform: translate(9px) } }"),
             ("escaped property in a nested rule", False, "head", r"* { &:hover { tr\61nsform: translate(9px) } }"),
@@ -464,7 +580,7 @@ def check_escaped_properties(queue: CheckQueue) -> None:
                 ("escaped selector", "escaped pseudo-class selector", "escaped string in selector"))
             queue.add(kind, place(source, kind, where, css), expect(
                 expected, f"{kind}: {label}",
-                None if passes else ESCAPED_DIAGNOSTIC))
+                "selector contains a backslash escape" if passes and not expected else ESCAPED_DIAGNOSTIC))
 
 
 def check_review_cli(queue: CheckQueue) -> None:
@@ -486,6 +602,9 @@ def check_review_cli(queue: CheckQueue) -> None:
 def main() -> int:
     failures: list[str] = check_property_contexts() + check_review_regressions()
     with tempfile.TemporaryDirectory() as scratch:
+        skipped = "OK slopegraph: no slopegraph found to check (1 file(s) skipped as out of scope)"
+        if verified_one("slopegraph", Path(scratch) / "empty.html", skipped):
+            failures.append("a skipped diagram was counted as verified")
         queue = CheckQueue(scratch)
         check_review_cli(queue)
         failures.extend(queue.run())
@@ -502,20 +621,28 @@ def main() -> int:
                 passes = passes and not (kind in ("polar", "steps") and where != "head")
                 passes = passes and not (kind == "unit-grid" and where == "inline")
                 queue.add(kind, place(source, kind, where, css),
-                          expect(passes, f"{kind}: {label}"))
+                          expect(passes, f"{kind}: {label}", geometry_diagnostic(kind, where, css)))
             attribute = MARKS[kind][1]
 
             def record_bare(result, kind=kind):
+                errors = expect(kind not in SIZE_DIAGNOSTICS, f"{kind}: bare selector",
+                                SIZE_DIAGNOSTICS.get(kind))(result)
+                if errors:
+                    return errors
                 bare[kind] = result.returncode == 0
                 return []
 
             queue.add(kind, place(source, kind, "head", BARE_RULE.format(a=attribute)), record_bare)
             for label, rule in SELECTOR_RULES:
                 # Judged after the bare rule above, which was queued first.
-                def like_bare(result, kind=kind, label=label, attribute=attribute):
-                    if (result.returncode == 0) != bare[kind]:
-                        return [f"{kind}: {label} should {'pass' if bare[kind] else 'fail'} like [{attribute}]"]
-                    return []
+                diagnostic = SIZE_DIAGNOSTICS.get(kind)
+                if kind == "steps" and "data-q=" in rule:
+                    diagnostic = "unsupported stylesheet structure"
+
+                def like_bare(result, kind=kind, label=label, attribute=attribute, diagnostic=diagnostic):
+                    if kind not in bare:
+                        return [f"{kind}: no valid baseline for [{attribute}]"]
+                    return expect(bare[kind], f"{kind}: {label}", diagnostic)(result)
 
                 queue.add(kind, place(source, kind, "head", rule.format(a=attribute)), like_bare)
         for kind, rules in GUARDED_RULES.items():
@@ -523,11 +650,11 @@ def main() -> int:
             for rule in rules:
                 for label, wrapper in (("bare", "{rule}"), *WRAPPERS):
                     queue.add(kind, place(source, kind, "head", wrapper.format(rule=rule)),
-                              expect(False, f"{kind}: {rule} ({label})"))
+                              expect(False, f"{kind}: {rule} ({label})", guarded_diagnostic(kind, rule)))
         source = sorted(ASSET_DIR.glob("example-marimekko*.html"))[0].read_text(encoding="utf-8")
-        for rule in MARIMEKKO_SELECTOR_CASES:
+        for rule, prop in MARIMEKKO_SELECTOR_CASES:
             queue.add("marimekko", place(source, "marimekko", "head", rule),
-                      expect(False, f"marimekko: {rule}"))
+                      expect(False, f"marimekko: {rule}", f"CSS `{prop}`"))
         failures.extend(queue.run())
     for failure in failures:
         print(f"FAIL: {failure}")
