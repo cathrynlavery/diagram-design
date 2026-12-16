@@ -33,14 +33,21 @@ Exit: 0 all pass, 1 a case failed.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "scripts/verify-ridgeline.py"
+if str(CHECKER.parent) not in sys.path:
+    sys.path.insert(0, str(CHECKER.parent))
+checker_main = runpy.run_path(str(CHECKER))["main"]
 GOOD = ROOT / "skills/diagram-design/assets/example-ridgeline.html"
 
 # The sibling Line-variant gates. Any that exists in the tree must skip the
@@ -78,8 +85,13 @@ def invoke(argv):
     return result.returncode, (result.stdout or "") + (result.stderr or "")
 
 
-def run(*paths):
-    return invoke([sys.executable, str(CHECKER), *(str(p) for p in paths)])
+def run(path: Path) -> tuple[int, str]:
+    """Reuse the checker for mutations. The pristine example exercises the CLI."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with patch.object(sys, "argv", [str(CHECKER), str(path)]):
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = checker_main()
+    return code, stdout.getvalue() + stderr.getvalue()
 
 
 def write(directory, name, source):
@@ -170,7 +182,7 @@ def main() -> int:
         directory = Path(raw)
 
         # 1. The shipped example must pass untouched.
-        code, output = run(GOOD)
+        code, output = invoke([sys.executable, str(CHECKER), str(GOOD)])
         if code != 0:
             failures.append("clean example was rejected: %s" % output.strip())
         else:

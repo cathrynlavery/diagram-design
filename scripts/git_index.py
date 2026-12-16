@@ -1,14 +1,49 @@
 """Read staged files from the git index for the plugin ZIP builders.
 
 build-claude-skill-zip.py and build-openai-plugin-zip.py package files as they
-are staged, not as they sit in the working tree. Each builder passes its own
-`git` runner, so a failed git call still names the builder that ran it.
+are staged, not as they sit in the working tree. Callers supply their program
+name so failed git or blob reads still name the builder that ran them.
 """
 
 from __future__ import annotations
 
+import io
+import subprocess
 from pathlib import Path
 from typing import Callable
+
+
+def run_git(prog: str, root: Path, *args: str, data: bytes | None = None) -> bytes:
+    """Run git with literal pathspecs so caller-supplied paths are never globbed."""
+    result = subprocess.run(
+        ["git", "--literal-pathspecs", "-C", str(root), *args],
+        input=data,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        raise SystemExit(
+            f"{prog}: git {' '.join(args)} failed: "
+            f"{result.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    return result.stdout
+
+
+def read_blobs(
+    git: Callable[..., bytes], prog: str, root: Path, blobs: list[str]
+) -> list[bytes]:
+    """Read blob contents in one `git cat-file --batch` round-trip."""
+    if not blobs:
+        return []
+    stream = io.BytesIO(git(root, "cat-file", "--batch", data="\n".join(blobs).encode() + b"\n"))
+    contents = []
+    for blob in blobs:
+        header = stream.readline().split()
+        if len(header) != 3 or header[0].decode() != blob:
+            raise SystemExit(f"{prog}: could not read blob {blob}")
+        size = int(header[2])
+        contents.append(stream.read(size))
+        stream.read(1)  # trailing newline
+    return contents
 
 
 def index_entries(
