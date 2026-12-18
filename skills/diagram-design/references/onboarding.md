@@ -36,7 +36,7 @@ future diagrams use verified tokens
 
 Gate-only choices use the same finish:
 
-- **(d) Manual:** accept the user's tokens, write them under a new `Custom tokens` section in `style-guide.md`, then offer to save a named profile.
+- **(d) Manual:** map pasted colors to semantic roles and any supplied fonts to typography roles. Run the Step 3 constraint checks and show the Step 4 diff. In Step 5, apply the approved values to the existing `### Semantic roles` and `## Typography` rows in `style-guide.md`. Then offer to save a named profile.
 - **(e) Default:** proceed with the shipped skin. To persist that choice for this project, offer to write a `.diagram-design` marker containing exactly `profile: default`; write it only with explicit consent.
 
 ---
@@ -155,7 +155,7 @@ If any check fails, propose an adjusted value and explain why.
 
 ## Step 4 — preview the diff
 
-Show the user what will change in `style-guide.md`. Only the tokens table — everything else stays the same.
+Show the proposed changes to the semantic-role and typography rows in `style-guide.md`. Keep the current values for roles the user has not approved changing.
 
 ```diff
 -| `paper`  | `#f5f4ed` | `#1c1a17` |
