@@ -32,6 +32,7 @@ Versioning note: pull requests do not edit the plugin version. After each merge 
 
 ### Fixed
 
+- Manual onboarding and brand handoff apply approved colors and fonts to the style-guide rows used to resolve the active skin (#672).
 - Documentation cites a repository-only script with the checkout it lives in. Eleven runnable commands on ten lines across seven reference files named a `scripts/` path that is absent from the installed skill, so an agent that followed one got `No such file`. `verify-docs-sync.py` now also judges an inline-code path followed by a flag, not only a `python3` prefix, so the three that escaped the old rule stay caught.
 - The packaged self-check rejects a document that stopped early — a truncated file, a mojibake byte, or unbalanced container markup — instead of passing the part that survived.
 - Gallery numbering uses one number per diagram type, 44 in total.
