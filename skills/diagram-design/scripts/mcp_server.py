@@ -183,6 +183,15 @@ def export(arguments: dict) -> list[dict]:
     fmt = arguments.get("format")
     if not isinstance(fmt, str) or fmt not in {"svg", "png", "pdf"}:
         raise ToolError("format must be svg, png or pdf")
+    # The checks are the skill's contract; exporting a file that fails them now
+    # would ship the defect instead of reporting it, so refuse before writing.
+    problems = load("self_check").verify(path) + load("verify_geometry").check(path)
+    if problems:
+        raise ToolError(
+            f"{path.name} fails {len(problems)} check(s), so nothing was exported:\n"
+            + "\n".join(f"- {problem}" for problem in problems)
+            + "\nFix them as each says, then export again."
+        )
     out = path.with_suffix(f".{fmt}")
     if out.is_dir():
         raise ToolError(f"{out} is a folder; move it before exporting")
