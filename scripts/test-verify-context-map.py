@@ -290,6 +290,11 @@ def hiding() -> None:
            "too faint")
     expect("connector faded", in_line(SOURCE, R2_REL, 'stroke-width="1"/>', 'stroke-width="1" stroke-opacity="0.1"/>'),
            "connector is missing, hidden or too faint")
+    expect("role painted with a transparent currentColor",
+           in_line(SOURCE, R3_DOWN, '<text x="880" y="249" fill="#2d3142"',
+                   '<text x="880" y="249" fill="currentColor" color="transparent"'), "currentColor")
+    expect("connector painted with currentColor",
+           in_line(SOURCE, R2_REL, 'stroke="#4f5d75"', 'stroke="currentColor" color="#4f5d75"'), "currentColor")
     expect("connector dashed to nothing",
            in_line(SOURCE, R2_REL, 'stroke-width="1"/>', 'stroke-width="1" stroke-dasharray="0 1000"/>'),
            "connector is dashed")

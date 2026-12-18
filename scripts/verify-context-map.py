@@ -375,7 +375,7 @@ def check_map(svg: ET.Element, accents: set[tuple[int, int, int]] = ACCENTS,
         """Painted in a colour that shows on the paper, and not hidden or faded."""
         ink = inherited(node, key, "black" if key == "fill" else "none")
         parsed = color(ink, variables)
-        if ink in {"none", "transparent"} or parsed is None and ink not in {"black", "currentcolor"}:
+        if ink in {"none", "transparent"} or parsed is None and ink != "black":
             return False
         if parsed is not None and (parsed[1] < min_alpha or paper is not None and parsed[0] == paper[0]):
             return False
@@ -413,10 +413,10 @@ def check_map(svg: ET.Element, accents: set[tuple[int, int, int]] = ACCENTS,
             errors.append(f'label "{text_of(node)}" is shifted by dx or dy; position it with x and y')
         for key in ("fill", "stroke"):
             for value in properties(node, key):
-                if value not in {"none", "transparent", "currentcolor", "inherit"} and not value.startswith("url(") \
+                if value not in {"none", "transparent", "inherit"} and not value.startswith("url(") \
                         and color(value, variables) is None:
                     errors.append(f"{key}={value!r} on <{tag}>: write context map colours as hex, rgb() or hsl() "
-                                  "so this check can read them")
+                                  "so this check can read them (currentColor hides the colour in another property)")
         if tag in {"text", "tspan"} and drawn(node):
             backdrop = next((item for item in chain(node)
                              if {"data-context-id", "data-cm-chip"} & set(item.attrib)), None)
