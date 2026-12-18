@@ -421,6 +421,42 @@ def main() -> int:
             "external-asset: non-fragment CSS url() is not allowed",
             directory,
         )
+        off_palette_rgb_svg = VALID_SVG.replace(
+            "fixture-title", "off-palette-rgb-title"
+        ).replace("fixture-desc", "off-palette-rgb-desc")
+        require_lint_finding(
+            "off-palette-rgb",
+            off_palette_rgb_svg.replace("<rect ", '<rect fill="rgb(255, 0, 0)" '),
+            "color: rgb(255, 0, 0) is not derived from an allowed palette color",
+            directory,
+        )
+        palette_rgb_svg = VALID_SVG.replace(
+            "fixture-title", "palette-rgb-title"
+        ).replace("fixture-desc", "palette-rgb-desc")
+        require_pass(
+            "palette-rgb",
+            palette_rgb_svg.replace("<rect ", '<rect fill="rgb(45, 49, 66)" '),
+            directory,
+        )
+        # Pure black keeps its one pure-black finding, as #000000 does.
+        black_rgb = directory / "black-rgb.html"
+        black_rgb.write_text(
+            VALID_SVG.replace("fixture-title", "black-rgb-title")
+            .replace("fixture-desc", "black-rgb-desc")
+            .replace("<rect ", '<rect fill="rgb(0, 0, 0)" '),
+            encoding="utf-8",
+        )
+        result = run_linter(black_rgb)
+        if result.stdout.count("pure-black: pure black rgb(0,0,0)") != 1 or "not derived" in result.stdout:
+            raise AssertionError(f"black-rgb: expected only the pure-black finding\n{result.stdout}")
+        print("OK: black-rgb rejected once, as pure black")
+        # A function whose name ends in rgb, as in code quoted in a label, is not a color.
+        code_label_svg = VALID_SVG.replace(
+            "fixture-title", "code-label-rgb-title"
+        ).replace("fixture-desc", "code-label-rgb-desc").replace(
+            "a fixture connected to a result", "hexToRgb(255, 0, 0) returning a color"
+        )
+        require_pass("code-label-rgb", code_label_svg, directory)
         arbitrary_font_svg = VALID_SVG.replace(
             "fixture-title", "arbitrary-font-title"
         ).replace("fixture-desc", "arbitrary-font-desc")
