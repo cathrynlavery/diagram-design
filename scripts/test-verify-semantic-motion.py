@@ -122,6 +122,17 @@ def main() -> int:
                 )
             print("OK: missing problem-investigation route is rejected")
 
+            missing_route = scratch / "missing-route-strip.md"
+            missing_route.write_text(
+                original_skill.read_text(encoding="utf-8").replace(
+                    "**Route strip** → Timeline", "Timeline"
+                ), encoding="utf-8",
+            )
+            module.SKILL = missing_route
+            errors = module.verify_markdown()
+            if not any("does not route semantic pattern: Route strip" in e for e in errors):
+                raise AssertionError(f"missing Route strip route was accepted: {errors}")
+
             # The byte cap is inclusive and measures LF-normalized bytes, so a
             # checkout with core.autocrlf=true measures the same as the
             # committed file (#246). Pad the real SKILL.md after its final
