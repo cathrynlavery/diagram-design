@@ -1279,15 +1279,47 @@ def css_blocks(css: str):
                 start = index + 1
 
 
-CSS_QUOTED_NAME = r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')'''
+CSS_ESCAPE_ATOM = r"\\(?:[0-9a-fA-F]{1,6}[ \t\r\n\f]?|[^\r\n\f])"
+CSS_IDENT_START = r"(?:[A-Za-z_\x80-\U0010ffff]|" + CSS_ESCAPE_ATOM + r")"
+CSS_IDENT_CHAR = r"(?:[A-Za-z0-9_-\x80-\U0010ffff]|" + CSS_ESCAPE_ATOM + r")"
+CSS_CUSTOM_IDENT_BODY = r"(?:--|-?" + CSS_IDENT_START + r")" + CSS_IDENT_CHAR + r"*"
+CSS_CUSTOM_IDENT_RE = re.compile(r"^" + CSS_CUSTOM_IDENT_BODY + r"$")
+CSS_QUOTED_NAME = (
+    r'''(?:"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*')'''
+)
 KEYFRAME_RE = re.compile(
-    r"^@(?:-webkit-)?keyframes\s+(" + CSS_QUOTED_NAME + r"|[-\w]+)\s*$",
+    r"^@(?:-webkit-)?keyframes\s+(" + CSS_QUOTED_NAME + r"|" + CSS_CUSTOM_IDENT_BODY + r")\s*$",
     re.IGNORECASE,
 )
 CSS_IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
-ANIMATION_TOKEN_RE = re.compile(
-    CSS_QUOTED_NAME + r"|[-+]?(?:\d*\.\d+|\d+)(?:[a-zA-Z%]+)?|[-\w]+",
+CSS_WIDE_KEYWORDS = {"initial", "inherit", "unset", "revert", "revert-layer"}
+CSS_OPACITY_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$", re.IGNORECASE)
+CSS_SIGNED_NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$", re.IGNORECASE)
+CSS_NUMERIC_PREFIX_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?", re.IGNORECASE)
+DISPLAY_OUTSIDE_KEYWORDS = {"block", "inline", "run-in"}
+DISPLAY_INSIDE_KEYWORDS = {"flow", "flow-root", "table", "flex", "grid", "ruby"}
+DISPLAY_SINGLE_KEYWORDS = (
+    DISPLAY_OUTSIDE_KEYWORDS
+    | DISPLAY_INSIDE_KEYWORDS
+    | CSS_WIDE_KEYWORDS
+    | {
+        "none", "contents", "list-item",
+        "inline-block", "inline-table", "inline-flex", "inline-grid",
+        "table-row-group", "table-header-group", "table-footer-group",
+        "table-row", "table-cell", "table-column-group", "table-column",
+        "table-caption", "ruby-base", "ruby-text",
+        "ruby-base-container", "ruby-text-container",
+        "-webkit-box", "-webkit-inline-box",
+    }
 )
+ANIMATION_TIMING_KEYWORDS = {
+    "linear", "ease", "ease-in", "ease-out", "ease-in-out", "step-start", "step-end",
+}
+ANIMATION_FILL_KEYWORDS = {"none", "forwards", "backwards", "both"}
+ANIMATION_DIRECTION_KEYWORDS = {"normal", "reverse", "alternate", "alternate-reverse"}
+ANIMATION_PLAY_KEYWORDS = {"running", "paused"}
+ANIMATION_FORBIDDEN_NAMES = CSS_WIDE_KEYWORDS | {"default"}
+ANIMATION_MATH_FUNCTIONS = ("calc(", "min(", "max(", "clamp(", "var(", "env(")
 KEYFRAME_LABEL_RE = re.compile(r"^(?:from|to|(?:100|0)(?:\.0*)?%)$", re.IGNORECASE)
 KEYFRAME_OPEN_RE = re.compile(
     r"(?:^|(?<=[{;}]))\s*(@(?:-(?:webkit|moz)-)?keyframes(?![-\w\x80-\U0010ffff])[^{};]*\{)",
@@ -1332,23 +1364,53 @@ def css_declarations(css: str):
             yield name.strip().lower(), value.strip(), bool(important)
 
 
+def valid_display_tokens(tokens: list) -> bool:
+    """Whether decoded lowercase identifier tokens spell a valid CSS display value."""
+    if not tokens or len(tokens) != len(set(tokens)):
+        return False
+    if len(tokens) == 1:
+        return tokens[0] in DISPLAY_SINGLE_KEYWORDS
+    rest = set(tokens)
+    if "list-item" in rest:
+        rest.remove("list-item")
+        return (
+            rest <= (DISPLAY_OUTSIDE_KEYWORDS | {"flow", "flow-root"})
+            and len(rest & DISPLAY_OUTSIDE_KEYWORDS) <= 1
+            and len(rest & {"flow", "flow-root"}) <= 1
+        )
+    return (
+        len(tokens) == 2
+        and bool(rest & DISPLAY_OUTSIDE_KEYWORDS)
+        and bool(rest & DISPLAY_INSIDE_KEYWORDS)
+    )
+
+
 def terminal_visibility(css: str):
     """Return terminal visibility for each independently animated property."""
     state = {}
     for name, value, important in css_declarations(css):
-        if important:
+        if important or not value:
             continue
-        value = value.lower()
         if name == "display":
-            state["display"] = value == "none"
+            raw_tokens = value.split()
+            if not all(CSS_CUSTOM_IDENT_RE.fullmatch(tok) for tok in raw_tokens):
+                continue
+            tokens = [decode_css_escapes(tok).lower() for tok in raw_tokens]
+            if valid_display_tokens(tokens):
+                state["display"] = tokens == ["none"]
         elif name == "visibility":
-            state["visibility"] = value in {"hidden", "collapse"}
+            if not CSS_CUSTOM_IDENT_RE.fullmatch(value):
+                continue
+            keyword = decode_css_escapes(value).lower()
+            if keyword in {"hidden", "collapse"}:
+                state["visibility"] = True
+            elif keyword == "visible" or keyword in CSS_WIDE_KEYWORDS:
+                state["visibility"] = False
         elif name == "opacity":
-            try:
-                amount = number(value.rstrip("%"))
-            except (TypeError, ValueError):
-                amount = None
-            state["opacity"] = amount is not None and amount <= 0
+            if CSS_OPACITY_RE.fullmatch(value):
+                state["opacity"] = float(value.rstrip("%")) <= 0
+            elif CSS_CUSTOM_IDENT_RE.fullmatch(value) and decode_css_escapes(value).lower() in CSS_WIDE_KEYWORDS:
+                state["opacity"] = False
     return state
 
 
@@ -1359,38 +1421,358 @@ def nested_css_blocks(css: str):
         yield from nested_css_blocks(body)
 
 
-def split_css_list(value: str) -> list:
-    """Split a CSS comma list without splitting functions or quoted strings."""
+def split_css_commas(value: str):
+    """Split a CSS comma list outside functions and strings, or None if malformed."""
+    if not value.strip():
+        return None
     parts, start, depth, quote = [], 0, 0, None
     index = 0
     while index < len(value):
         char = value[index]
         if quote:
             if char == "\\":
-                index += 2
+                if index + 1 >= len(value):
+                    return None
+                index += 3 if value[index + 1:index + 3] == "\r\n" else 2
                 continue
+            if char in "\r\n\f":
+                return None
             if char == quote:
                 quote = None
+        elif char == "\\":
+            if index + 1 >= len(value) or value[index + 1] in "\r\n\f":
+                return None
+            index += 2
+            continue
         elif char in "\"'":
             quote = char
         elif char == "(":
             depth += 1
-        elif char == ")" and depth:
+        elif char == ")":
+            if depth == 0:
+                return None
             depth -= 1
         elif char == "," and depth == 0:
-            parts.append(value[start:index].strip())
+            item = value[start:index].strip()
+            if not item:
+                return None
+            parts.append(item)
             start = index + 1
         index += 1
-    parts.append(value[start:].strip())
-    return [part for part in parts if part]
+    if quote is not None or depth != 0:
+        return None
+    last = value[start:].strip()
+    if not last:
+        return None
+    parts.append(last)
+    return parts
 
 
-def animation_name(token: str) -> str:
+def animation_tokens(spec: str):
+    """Tokenize one <single-animation> item into strings, functions and raw tokens, or None."""
+    tokens = []
+    index, length = 0, len(spec)
+    while index < length:
+        if spec[index] in " \t\r\n\f":
+            index += 1
+            continue
+        if spec[index] in "\"'":
+            quote = spec[index]
+            end = index + 1
+            while end < length:
+                if spec[end] == "\\":
+                    if end + 1 >= length:
+                        return None
+                    end += 3 if spec[end + 1:end + 3] == "\r\n" else 2
+                    continue
+                if spec[end] in "\r\n\f":
+                    return None
+                if spec[end] == quote:
+                    break
+                end += 1
+            else:
+                return None
+            tokens.append(spec[index:end + 1])
+            index = end + 1
+            continue
+        if spec[index] in "()":
+            return None
+        start = index
+        depth = 0
+        quote = None
+        while index < length:
+            char = spec[index]
+            if quote:
+                if char == "\\":
+                    if index + 1 >= length:
+                        return None
+                    index += 3 if spec[index + 1:index + 3] == "\r\n" else 2
+                    continue
+                if char in "\r\n\f":
+                    return None
+                if char == quote:
+                    quote = None
+                index += 1
+                continue
+            if char == "\\":
+                if index + 1 >= length or spec[index + 1] in "\r\n\f":
+                    return None
+                index += 2
+                continue
+            if char in "\"'":
+                if depth == 0:
+                    break
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                if depth == 0:
+                    return None
+                depth -= 1
+                if depth == 0:
+                    index += 1
+                    break
+            elif depth == 0 and char in " \t\r\n\f":
+                break
+            index += 1
+        if quote is not None or depth != 0:
+            return None
+        tokens.append(spec[start:index])
+    return tokens or None
+
+
+def split_css_function(token: str):
+    """Return (decoded lowercase function name, inner arguments) for a function token, or None."""
+    index = 0
+    while index < len(token):
+        if token[index] == "\\":
+            index += 2
+            continue
+        if token[index] == "(":
+            raw_name = token[:index]
+            if not CSS_CUSTOM_IDENT_RE.fullmatch(raw_name) or not token.endswith(")"):
+                return None
+            return decode_css_escapes(raw_name).lower(), token[index + 1:-1]
+        index += 1
+    return None
+
+
+def valid_easing_function(fname: str, args_str: str) -> bool:
+    """Validate cubic-bezier(), steps() and linear() arguments."""
+    parts = split_css_commas(args_str)
+    if parts is None:
+        return False
+    if fname == "cubic-bezier":
+        if len(parts) != 4:
+            return False
+        for index, part in enumerate(parts):
+            if CSS_SIGNED_NUMBER_RE.fullmatch(part):
+                if index in (0, 2) and not (0.0 <= float(part) <= 1.0):
+                    return False
+            elif not (
+                (ftoks := animation_tokens(part)) is not None
+                and len(ftoks) == 1
+                and ftoks[0].lower().startswith(ANIMATION_MATH_FUNCTIONS)
+            ):
+                return False
+        return True
+    if fname == "steps":
+        if len(parts) not in (1, 2):
+            return False
+        min_steps = 1
+        if len(parts) == 2:
+            pos = parts[1]
+            if CSS_CUSTOM_IDENT_RE.fullmatch(pos):
+                pos_kw = decode_css_escapes(pos).lower()
+                if pos_kw not in {"jump-start", "jump-end", "jump-none", "jump-both", "start", "end"}:
+                    return False
+                if pos_kw == "jump-none":
+                    min_steps = 2
+            elif not (
+                (ftoks := animation_tokens(pos)) is not None
+                and len(ftoks) == 1
+                and ftoks[0].lower().startswith(("var(", "env("))
+            ):
+                return False
+        first = parts[0]
+        if re.fullmatch(r"[+]?\d+", first):
+            return int(first) >= min_steps
+        return (
+            (ftoks := animation_tokens(first)) is not None
+            and len(ftoks) == 1
+            and ftoks[0].lower().startswith(ANIMATION_MATH_FUNCTIONS)
+        )
+    if fname == "linear":
+        for stop in parts:
+            stoks = animation_tokens(stop)
+            if stoks is None or not (1 <= len(stoks) <= 3):
+                return False
+            if any(tok.lower().startswith(("var(", "env(")) for tok in stoks):
+                continue
+            plain_nums = sum(bool(CSS_SIGNED_NUMBER_RE.fullmatch(tok)) for tok in stoks)
+            math_fns = sum(bool(tok.lower().startswith(ANIMATION_MATH_FUNCTIONS)) for tok in stoks)
+            pcts = sum(
+                bool(tok.endswith("%") and CSS_OPACITY_RE.fullmatch(tok))
+                for tok in stoks
+            )
+            if plain_nums > 1 or plain_nums + math_fns < 1 or plain_nums + math_fns + pcts != len(stoks):
+                return False
+        return True
+    return False
+
+
+def animation_name(token: str):
     if token.startswith(("'", '"')):
-        return token[1:-1]
-    if token.lower() in {"none", "initial", "inherit", "unset", "revert", "revert-layer"}:
-        return ""
-    return token
+        return decode_css_escapes(re.sub(r"\\(?:\r\n|[\r\n\f])", "", token[1:-1]))
+    decoded = decode_css_escapes(token)
+    if decoded.lower() in {"none"} | ANIMATION_FORBIDDEN_NAMES:
+        return None
+    return decoded
+
+
+def parse_single_animation(spec: str):
+    """Parse one CSS <single-animation> in spec disambiguation order, or None if invalid."""
+    tokens = animation_tokens(spec)
+    if tokens is None:
+        return None
+    has_duration = has_delay = has_timing = has_play = has_name = False
+    count = direction = fill = name = None
+    for token in tokens:
+        if token[0] in "\"'":
+            if has_name:
+                return None
+            has_name = True
+            name = animation_name(token)
+            continue
+        if token.endswith(")") and not CSS_CUSTOM_IDENT_RE.fullmatch(token):
+            fn = split_css_function(token)
+            if fn is None:
+                return None
+            fname, args_str = fn
+            if fname in {"cubic-bezier", "steps", "linear"}:
+                if has_timing or not valid_easing_function(fname, args_str):
+                    return None
+                has_timing = True
+            elif fname in {"calc", "min", "max", "clamp"}:
+                if not args_str.strip() or (has_duration and has_delay and count is not None):
+                    return None
+                if not has_duration:
+                    has_duration = True
+                elif not has_delay:
+                    has_delay = True
+                else:
+                    count = token
+            elif fname in {"var", "env"}:
+                if not args_str.strip():
+                    return None
+            else:
+                return None
+            continue
+        if token[0] in "+-.0123456789":
+            num_match = CSS_NUMERIC_PREFIX_RE.match(token)
+            if num_match is None:
+                return None
+            num_str, raw_unit = num_match.group(0), token[num_match.end():]
+            if not raw_unit:
+                if count is not None or float(num_str) < 0:
+                    return None
+                count = num_str
+            else:
+                if not CSS_CUSTOM_IDENT_RE.fullmatch(raw_unit):
+                    return None
+                unit = decode_css_escapes(raw_unit).lower()
+                if unit not in {"s", "ms"}:
+                    return None
+                if not has_duration:
+                    if float(num_str) < 0:
+                        return None
+                    has_duration = True
+                elif not has_delay:
+                    has_delay = True
+                else:
+                    return None
+            continue
+        if not CSS_CUSTOM_IDENT_RE.fullmatch(token):
+            return None
+        decoded = decode_css_escapes(token)
+        low = decoded.lower()
+        if low in ANIMATION_FORBIDDEN_NAMES:
+            return None
+        if low in ANIMATION_TIMING_KEYWORDS and not has_timing:
+            has_timing = True
+        elif low == "infinite" and count is None:
+            count = "infinite"
+        elif low in ANIMATION_DIRECTION_KEYWORDS and direction is None:
+            direction = low
+        elif low in ANIMATION_FILL_KEYWORDS and fill is None:
+            fill = low
+        elif low in ANIMATION_PLAY_KEYWORDS and not has_play:
+            has_play = True
+        elif not has_name:
+            has_name = True
+            name = None if low == "none" else decoded
+        else:
+            return None
+    return name, fill or "none", direction or "normal", count or "1"
+
+
+def parse_animation_longhand(longhand: str, value: str):
+    """Parse one tracked animation-* longhand value list, or None if invalid."""
+    if not value:
+        return None
+    if CSS_CUSTOM_IDENT_RE.fullmatch(value) and decode_css_escapes(value).lower() in CSS_WIDE_KEYWORDS:
+        return [None] if longhand == "name" else [
+            {"fill-mode": "none", "direction": "normal", "iteration-count": "1"}[longhand]
+        ]
+    parts = split_css_commas(value)
+    if parts is None:
+        return None
+    parsed = []
+    for part in parts:
+        if longhand == "name":
+            tokens = animation_tokens(part)
+            if tokens is None or len(tokens) != 1:
+                return None
+            tok = tokens[0]
+            if tok[0] in "\"'":
+                parsed.append(animation_name(tok))
+            elif CSS_CUSTOM_IDENT_RE.fullmatch(tok):
+                decoded = decode_css_escapes(tok)
+                if decoded.lower() in ANIMATION_FORBIDDEN_NAMES:
+                    return None
+                parsed.append(None if decoded.lower() == "none" else decoded)
+            else:
+                return None
+        elif longhand == "fill-mode":
+            if not CSS_CUSTOM_IDENT_RE.fullmatch(part):
+                return None
+            kw = decode_css_escapes(part).lower()
+            if kw not in ANIMATION_FILL_KEYWORDS:
+                return None
+            parsed.append(kw)
+        elif longhand == "direction":
+            if not CSS_CUSTOM_IDENT_RE.fullmatch(part):
+                return None
+            kw = decode_css_escapes(part).lower()
+            if kw not in ANIMATION_DIRECTION_KEYWORDS:
+                return None
+            parsed.append(kw)
+        elif longhand == "iteration-count":
+            if CSS_CUSTOM_IDENT_RE.fullmatch(part) and decode_css_escapes(part).lower() == "infinite":
+                parsed.append("infinite")
+            elif CSS_SIGNED_NUMBER_RE.fullmatch(part) and float(part) >= 0:
+                parsed.append(part.lower())
+            elif (
+                (ftoks := animation_tokens(part)) is not None
+                and len(ftoks) == 1
+                and (fn := split_css_function(ftoks[0])) is not None
+                and fn[0] in {"calc", "min", "max", "clamp"}
+                and fn[1].strip()
+            ):
+                parsed.append(part.lower())
+            else:
+                return None
+    return parsed
 
 
 def keyframe_visibility(source: str, document) -> dict:
@@ -1400,6 +1782,9 @@ def keyframe_visibility(source: str, document) -> dict:
         for prelude, body in nested_css_blocks(style_body(style, document)):
             match = KEYFRAME_RE.match(prelude)
             if not match:
+                continue
+            kname = animation_name(match.group(1))
+            if kname is None:
                 continue
             frames = {}
             for frame, declarations in css_blocks(body):
@@ -1414,7 +1799,7 @@ def keyframe_visibility(source: str, document) -> dict:
                     values = frames.setdefault(position, {})
                     values.update(terminal_visibility(declarations))
             # The last definition controls even when it has no explicit endpoint.
-            found[animation_name(match.group(1))] = frames
+            found[kname] = frames
     return found
 
 
@@ -1501,22 +1886,23 @@ def declares_hidden_animation(css: str, keyframes: dict, locked: frozenset = fro
             important_properties.add(prop)
 
     def shorthand_parts(value, important):
+        if CSS_CUSTOM_IDENT_RE.fullmatch(value) and decode_css_escapes(value).lower() in CSS_WIDE_KEYWORDS:
+            for prop, default in zip(state, ([None], ["none"], ["normal"], ["1"])):
+                remember(prop, default, important)
+            return
+        specs = split_css_commas(value)
+        if specs is None:
+            return
         names, fills, directions, counts = [], [], [], []
-        for spec in split_css_list(value):
-            token_spec = re.sub(
-                CSS_QUOTED_NAME + r"|[\w-]+\([^)]*\)",
-                lambda match: match.group() if match.group().startswith(("'", '"')) else " ",
-                spec,
-            )
-            tokens = ANIMATION_TOKEN_RE.findall(token_spec)
-            lowered = [token.lower() for token in tokens if not token.startswith(("'", '"'))]
-            names.append(next((name for name in map(animation_name, tokens) if name and name in keyframes), ""))
-            fills.append(next((token for token in lowered
-                               if token in {"forwards", "backwards", "both", "none"}), "none"))
-            directions.append(next((token for token in lowered
-                                    if token in {"normal", "reverse", "alternate", "alternate-reverse"}), "normal"))
-            counts.append(next((token for token in lowered
-                                if token == "infinite" or re.fullmatch(r"\d+(?:\.\d+)?", token)), "1"))
+        for spec in specs:
+            parsed = parse_single_animation(spec)
+            if parsed is None:
+                return
+            name, fill, direction, count = parsed
+            names.append(name)
+            fills.append(fill)
+            directions.append(direction)
+            counts.append(count)
         for prop, values in zip(state, (names, fills, directions, counts)):
             remember(prop, values, important)
 
@@ -1525,15 +1911,15 @@ def declares_hidden_animation(css: str, keyframes: dict, locked: frozenset = fro
         if prop == "animation":
             shorthand_parts(value, important)
         elif prop.startswith("animation-") and (longhand := prop.removeprefix("animation-")) in state:
-            parts = split_css_list(value)
-            remember(longhand, [animation_name(part) if longhand == "name" else part.lower()
-                                for part in parts], important)
+            parsed = parse_animation_longhand(longhand, value)
+            if parsed is not None:
+                remember(longhand, parsed, important)
 
     names = state["name"]
     retained = {}
     for index, name in enumerate(names):
         fill = state["fill-mode"][index % len(state["fill-mode"])] if state["fill-mode"] else "none"
-        if not name or name not in keyframes or fill not in {"forwards", "both"}:
+        if name is None or name not in keyframes or fill not in {"forwards", "both"}:
             continue
         direction = state["direction"][index % len(state["direction"])] if state["direction"] else "normal"
         count = state["iteration-count"][index % len(state["iteration-count"])] if state["iteration-count"] else "1"
@@ -1869,21 +2255,29 @@ def css_matches(tag: str, tokens: set, chain: list, rules: list, at=None) -> boo
     return False
 
 
-TSPAN_TAG_RE = re.compile(r"<(?P<close>/?)tspan\b(?P<attrs>" + TAG_BODY + r"*?)(?P<selfclose>/?)>", re.IGNORECASE)
+LABEL_TAG_RE = re.compile(
+    r"<(?P<close>/?)(?P<tag>tspan|a|switch|g)\b(?P<attrs>" + TAG_BODY + r"*?)(?P<selfclose>/?)>",
+    re.IGNORECASE,
+)
 
 
 def tspan_chains(body: str, chain: list, body_at: int) -> list:
-    """(tokens, strict ancestors, position) for every <tspan> in a label."""
+    """(attrs, tokens, strict ancestors, position) for every <tspan> in a label."""
     found, stack = [], []
-    for tag in TSPAN_TAG_RE.finditer(body):
+    for tag in LABEL_TAG_RE.finditer(body):
+        kind = tag.group("tag").lower()
         if tag.group("close"):
-            if stack:
-                stack.pop()
+            for index in range(len(stack) - 1, -1, -1):
+                if stack[index][0] == kind:
+                    del stack[index:]
+                    break
             continue
-        tokens = element_tokens(attrs_of(tag.group("attrs")))
-        found.append((tokens, chain + stack, body_at + tag.start()))
+        s_attrs = attrs_of(tag.group("attrs"))
+        tokens = element_tokens(s_attrs)
+        if kind == "tspan":
+            found.append((s_attrs, tokens, chain + stack, body_at + tag.start()))
         if not tag.group("selfclose"):
-            stack.append(("tspan", tokens))
+            stack.append((kind, tokens))
     return found
 
 
@@ -2393,10 +2787,11 @@ def parse_series(source: str, findings: list, name: str) -> list:
                 )
             at = body_at + text.start()
             text_chain = chain_at(at) + [("text", element_tokens(tattrs))]
+            tspans = tspan_chains(text.group("body"), text_chain,
+                                  body_at + text.start("body"))
             # A series already reported never drawn takes its label with it.
             if hides(tattrs) or any(
-                    hides(attrs_of(tspan.group("attrs")))
-                    for tspan in TSPAN_RE.finditer(text.group("body"))) or (
+                    hides(s_attrs) for s_attrs, _tokens, _ancestors, _position in tspans) or (
                     drawn and (
                         page_hides_labels or inside_span(at, label_hiding)
                         # A hiding container inside the label (an animated <a> around its
@@ -2405,14 +2800,12 @@ def parse_series(source: str, findings: list, name: str) -> list:
                                < body_at + text.end("body")
                                for span_start, _span_end in label_hiding)
                         or hides_mark("text", tattrs, chain_at(at), at)
-                        or any(hides_mark("tspan", attrs_of(tspan.group("attrs")), text_chain)
-                               for tspan in TSPAN_RE.finditer(text.group("body")))
+                        or any(hides_mark("tspan", s_attrs, ancestors, position)
+                               for s_attrs, _tokens, ancestors, position in tspans)
                         or css_matches("text", element_tokens(tattrs), chain_at(at),
                                        label_hide_rules, at)
                         or any(css_matches("tspan", tokens, ancestors, label_hide_rules, position)
-                               for tokens, ancestors, position in tspan_chains(
-                                   text.group("body"), text_chain,
-                                   body_at + text.start("body"))))):
+                               for _s_attrs, tokens, ancestors, position in tspans))):
                 findings.append(
                     "%s: series %r hides its bound label — the name the "
                     "checker reads is not the name a reader sees"

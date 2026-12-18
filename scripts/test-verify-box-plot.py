@@ -1602,6 +1602,153 @@ def run_cases(h: Harness) -> int:
                           % (wrapper, AUTH_LABEL, wrapper))),
             1, "hides its bound label",
         )
+    # Greptile 2026-12-17 (head 09fcb5f): tspan positions, invalid keyframe values, shorthand options.
+    tspan_label = (AUTH_LABEL, AUTH_LABEL.replace(">Auth</text>", "><tspan>Auth</tspan></text>"))
+    nested_tspan_label = (
+        AUTH_LABEL,
+        AUTH_LABEL.replace(
+            ">Auth</text>",
+            '><tspan class="outer"><tspan class="inner">Auth</tspan></tspan></text>',
+        ),
+    )
+    h.expect_clean(
+        "an unmatched sibling opacity rule does not hide a label tspan",
+        shipped_with(styled(".missing + tspan { opacity: 0 }"), tspan_label),
+    )
+    h.expect_clean(
+        "an unmatched sibling animation rule does not hide a label tspan",
+        shipped_with(styled(
+            "@keyframes vanish { to { opacity: 0 } } "
+            ".missing + tspan { animation: vanish 1s forwards }"
+        ), tspan_label),
+    )
+    h.expect_clean(
+        "an inverted nested tspan animation rule does not hide a label",
+        shipped_with(styled(
+            "@keyframes vanish { to { opacity: 0 } } "
+            ".inner .outer { animation: vanish 1s forwards }"
+        ), nested_tspan_label),
+    )
+    h.expect_findings(
+        "a matching sibling animation rule on a label tspan hides the label",
+        shipped_with(
+            styled(
+                "@keyframes vanish { to { opacity: 0 } } "
+                "tspan + tspan { animation: vanish 1s forwards }"
+            ),
+            (AUTH_LABEL, AUTH_LABEL.replace(">Auth</text>", "><tspan>A</tspan><tspan>uth</tspan></text>")),
+        ),
+        1, "hides its bound label",
+    )
+    h.expect_findings(
+        "a matching nested tspan animation rule hides the label",
+        shipped_with(styled(
+            "@keyframes vanish { to { opacity: 0 } } "
+            ".outer .inner { animation: vanish 1s forwards }"
+        ), nested_tspan_label),
+        1, "hides its bound label",
+    )
+    h.expect_findings(
+        "an animation rule matching an <a> ancestor inside a label hides its tspan",
+        shipped_with(
+            styled(
+                "@keyframes vanish { to { opacity: 0 } } "
+                "a.lnk tspan { animation: vanish 1s forwards }"
+            ),
+            (AUTH_LABEL, AUTH_LABEL.replace(">Auth</text>", '><a class="lnk"><tspan>Auth</tspan></a></text>')),
+        ),
+        1, "hides its bound label",
+    )
+    for label, keyframe_body in (
+        ("an invalid length opacity", "to { opacity: 0; opacity: 1px }"),
+        ("a trailing-dot opacity", "to { opacity: 0; opacity: 1. }"),
+        ("an escaped-digit opacity ident", r"to { opacity: 0; opacity: \31 }"),
+        ("an invalid visibility keyword", "to { visibility: hidden; visibility: none }"),
+        ("an invalid display keyword", "to { display: none; display: visible }"),
+        ("an invalid duplicate endpoint block", "to { opacity: 0 } to { opacity: 1px }"),
+    ):
+        h.expect_findings(
+            "%s does not erase an earlier hidden keyframe endpoint" % label,
+            shipped_with(styled(
+                "@keyframes vanish { " + keyframe_body + " } "
+                + median_selector + "{ animation: vanish 1s forwards }"
+            )),
+            1, "never drawn",
+        )
+    h.expect_findings(
+        "a later animation with only an invalid opacity does not erase an earlier hidden opacity",
+        shipped_with(styled(
+            "@keyframes vanish { to { opacity: 0 } } "
+            "@keyframes broken { to { opacity: 1px } } "
+            + median_selector + "{ animation: vanish 1s forwards, broken 1s forwards }"
+        )),
+        1, "never drawn",
+    )
+    for label, keyframe_body in (
+        ("a valid later opacity", "to { opacity: 0; opacity: 1 }"),
+        ("a valid CSS-wide opacity reset", "to { opacity: 0; opacity: initial }"),
+        ("a valid later visibility", "to { visibility: hidden; visibility: visible }"),
+        ("a valid later single-keyword display", "to { display: none; display: inline }"),
+        ("a valid later multi-keyword display", "to { display: none; display: inline flex }"),
+        ("only invalid keyframe values on a visible mark", "to { opacity: 1px; visibility: none; display: visible }"),
+    ):
+        h.expect_clean(
+            "%s leaves the mark visible" % label,
+            shipped_with(styled(
+                "@keyframes appear { " + keyframe_body + " } "
+                + median_selector + "{ animation: appear 1s forwards }"
+            )),
+        )
+    for label, rules in (
+        ("timing keyword ease before animation name fade",
+         "@keyframes ease { to { opacity: 0 } } @keyframes fade { to { opacity: 1 } } "
+         + median_selector + "{ animation: 1s ease fade forwards }"),
+        ("timing keyword ease before an undefined animation name",
+         "@keyframes ease { to { opacity: 0 } } "
+         + median_selector + "{ animation: 1s ease fade forwards }"),
+        ("case-insensitive timing keyword Ease before animation name fade",
+         "@keyframes Ease { to { opacity: 0 } } @keyframes fade { to { opacity: 1 } } "
+         + median_selector + "{ animation: 1s Ease fade forwards }"),
+        ("direction keyword reverse before animation name steady",
+         "@keyframes reverse { from { opacity: 0 } to { opacity: 0 } } "
+         "@keyframes steady { from { opacity: 1 } to { opacity: 1 } } "
+         + median_selector + "{ animation: 1s reverse steady forwards }"),
+        ("play-state keyword running before animation name fade",
+         "@keyframes running { to { opacity: 0 } } @keyframes fade { to { opacity: 1 } } "
+         + median_selector + "{ animation: 1s running fade forwards }"),
+        ("fill keyword none before animation name forwards",
+         "@keyframes forwards { to { opacity: 0 } } "
+         + median_selector + "{ animation: none 1s forwards }"),
+    ):
+        h.expect_clean(
+            "shorthand %s leaves the mark visible" % label,
+            shipped_with(styled(rules)),
+        )
+    for label, rules in (
+        ("a second timing keyword after linear names the animation",
+         "@keyframes ease { to { opacity: 0 } } "
+         + median_selector + "{ animation: 1s linear ease forwards }"),
+        ("a timing keyword after cubic-bezier() names the animation",
+         "@keyframes ease { to { opacity: 0 } } "
+         + median_selector + "{ animation: 1s cubic-bezier(0.42, 0, 1, 1) ease forwards }"),
+        ("a quoted timing keyword names the animation directly",
+         '@keyframes "ease" { to { opacity: 0 } } '
+         + median_selector + '{ animation: 1s "ease" forwards }'),
+        ("a second fill keyword names the animation",
+         "@keyframes forwards { to { opacity: 0 } } "
+         + median_selector + "{ animation: 1s forwards forwards }"),
+        ("an invalid later shorthand does not erase an earlier hiding animation",
+         "@keyframes vanish { to { opacity: 0 } } "
+         + median_selector + "{ animation: vanish 1s forwards; animation: 1s 2s 3s }"),
+        ("an invalid later fill-mode longhand does not erase an earlier hiding animation",
+         "@keyframes vanish { to { opacity: 0 } } "
+         + median_selector + "{ animation: vanish 1s forwards; animation-fill-mode: bogus }"),
+    ):
+        h.expect_findings(
+            "%s still reports the hidden mark" % label,
+            shipped_with(styled(rules)),
+            1, "never drawn",
+        )
     h.expect_findings(
         "animation-direction longhand is read independently",
         shipped_with(styled(
