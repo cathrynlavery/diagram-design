@@ -107,7 +107,7 @@ Prefer CSS custom properties when the site exposes them (`:root { --accent: …;
 
 Read the rendered `font-family` stack of:
 
-- `<h1>` → `title` family
+- `<h1>` → `title` family. For an all-sans brand, retain Instrument Serif for `title` and `callout` unless the user requested a brand match; for a requested match, use the detected heading family for both roles (see [`style-guide.md` § Constraints](style-guide.md#constraints-dont-break-these))
 - `<body>` → `node-name` family  
 - `<code>`, `<pre>`, or any mono-styled element → `sublabel` family
 
