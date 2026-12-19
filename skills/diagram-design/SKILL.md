@@ -68,7 +68,7 @@ Before drawing, ask: *Would the reader learn more from this than from a well-wri
 
 ## 3. Selection: semantic pattern, then visual type
 
-When behavior, state, enforcement, or risk carries the meaning, first load [`references/semantic-patterns.md`](references/semantic-patterns.md) and choose one primary pattern. Then choose the nearest visual type for layout. If no pattern matches, choose the type directly.
+For behavior, state, enforcement, risk or distance, load [`references/semantic-patterns.md`](references/semantic-patterns.md) and choose one primary pattern. Use its nearest type for layout. If none fits, choose a type directly.
 
 | Behavioral trigger | Semantic pattern → nearest type |
 |---|---|
@@ -82,6 +82,7 @@ When behavior, state, enforcement, or risk carries the meaning, first load [`ref
 | Hierarchical, ID-addressable decomposition needing per-block I/O, constraints, and a code link | **Traceable block decomposition** → Tree |
 | One subject progresses through phases, waits, retries, cancellation, and terminal outcomes | **Lifecycle phase map** → State Machine |
 | An agreed problem needs investigation questions, shared information dependencies, and one integration decision | **Problem-investigation decomposition** → Dependency graph |
+| Sites along a linear asset to scale; span lengths; a declared axis break | **Route strip** → Timeline |
 
 The pattern owns semantic primitives and its tighter budget; the type owns layout grammar. Use [`references/animation.md`](references/animation.md) only when motion is requested or materially clarifies ordered change; static remains the default.
 

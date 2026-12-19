@@ -18,6 +18,7 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 | Which sub-elements a system decomposes into, each independently citable and traced to its implementation | **Traceable block decomposition** | Tree |
 | How one subject progresses through phases, waits, retries, cancellation, and terminal outcomes | **Lifecycle phase map** | State Machine |
 | An agreed problem needs investigation questions, shared information dependencies and one integration decision | **Problem-investigation decomposition** | Dependency graph |
+| Where things sit along a linear asset, and how long each stretch is | **Route strip** | Timeline |
 
 ## 1. Fan-in queue / bottleneck
 
@@ -162,6 +163,25 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 **Nearest visual type:** **Dependency graph**. It already owns ranked acyclic layers, directed edges and fan-in. This pattern specializes the semantics: findings travel from prerequisite questions to dependent questions, and investigation ends at one focal integration question. Use Tree directly for strict one-parent decomposition.
 
 The pattern can be produced by the calling agent from supplied problem material without an external APASES service. Bind each question and dependency with the `data-problem-*` contract checked by the installed `scripts/verify_problem_investigation.py`, and mark illustrative input explicitly.
+
+## 11. Route strip
+
+**Selection triggers:** A reader needs to locate sites and intermediate drops along one linear asset, compare span lengths or see exactly how much distance a break omits.
+
+**Required primitives:** Use one `data-grammar="route-strip"` root with a nonempty `data-route-strip` name, positive `data-total-m` and `data-scale-px-per-m`, a single `data-unit="m"` and `data-grid-tolerance="4"`.
+
+- Give each site an `id`. Draw each span as one 16px-high `<rect>` from the centre of `data-a` to the centre of `data-z` (site IDs). Record its full `data-length-m`, `data-install` and `data-basis`, even across a break. Installation is one of `buried`, `duct`, `aerial`, `surface`, `indoor`, `subsea`.
+- Record cumulative `data-pos-m` and snapped `data-cx` on sites, drops and ticks. Markers also carry `data-kind` and `data-basis`. Choose `measured`, `surveyed` or `estimated` for the basis. Draw estimated marks hollow.
+- Centre each end marker on `data-cx` in a 16×16 box. The six kinds are `terminal` (square), `station` (circle), `junction` (diamond), `enclosure` (vertical rectangle), `chamber` (hexagon) and `support` (triangle). The only additional kind is `drop`, a circle of `r=4` with a hairline leader. Ticks have no kind.
+- Declare the omitted length in `data-axis-break`, its bounds in `data-from-m` and `data-to-m`, and its snapped centre in `data-cx`. Subtract omitted metres before scaling. Keep breaks strictly inside the route and apart from each other. Leave at least 16px to a site, 8px to a drop and 4px to a tick.
+
+**Complexity budget:** Up to 9 sites, 8 spans, 6 drops, 2 breaks and 1 coral element. Include a legend above two marker kinds. Split excess detail into an overview and individual spans.
+
+**Anti-patterns:** Equal spacing for unequal distances, silent compression, events at or inside a break, or estimates drawn as measured sites.
+
+**Static fallback:** Keep site IDs, span lengths, omission amounts and the hollow estimate key visible in print. In a repository checkout, `scripts/verify-route-strip.py` checks the contract.
+
+**Nearest visual type:** [Timeline](type-timeline.md).
 
 ## Composition rules
 
