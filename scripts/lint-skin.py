@@ -36,7 +36,7 @@ RGBA_RE = re.compile(
     r"(?<![\w-])rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([^)]+))?\)",
     re.IGNORECASE,
 )
-BLACK_RGB_RE = re.compile(r"rgb\(\s*0\s*,\s*0\s*,\s*0\s*\)", re.IGNORECASE)
+BLACK_RGB_RE = re.compile(r"(?<![\w-])rgba?\(\s*0\s*,\s*0\s*,\s*0\s*\)", re.IGNORECASE)
 SCRIPT_OPEN_RE = re.compile(r"<script\b(?P<attrs>[^>]*)>", re.IGNORECASE | re.DOTALL)
 SCRIPT_BLOCK_RE = re.compile(
     r"<script\b(?P<attrs>[^>]*)>(?P<body>.*?)</script\s*>",

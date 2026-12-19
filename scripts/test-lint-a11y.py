@@ -438,25 +438,31 @@ def main() -> int:
             palette_rgb_svg.replace("<rect ", '<rect fill="rgb(45, 49, 66)" '),
             directory,
         )
-        # Pure black keeps its one pure-black finding, as #000000 does.
-        black_rgb = directory / "black-rgb.html"
-        black_rgb.write_text(
-            VALID_SVG.replace("fixture-title", "black-rgb-title")
-            .replace("fixture-desc", "black-rgb-desc")
-            .replace("<rect ", '<rect fill="rgb(0, 0, 0)" '),
-            encoding="utf-8",
-        )
-        result = run_linter(black_rgb)
-        if result.stdout.count("pure-black: pure black rgb(0,0,0)") != 1 or "not derived" in result.stdout:
-            raise AssertionError(f"black-rgb: expected only the pure-black finding\n{result.stdout}")
-        print("OK: black-rgb rejected once, as pure black")
+        # Pure black keeps its one pure-black finding, as #000000 does, in either spelling.
+        for name, black in (("black-rgb", "rgb(0, 0, 0)"), ("black-rgba", "rgba(0, 0, 0)")):
+            black_path = directory / f"{name}.html"
+            black_path.write_text(
+                VALID_SVG.replace("fixture-title", f"{name}-title")
+                .replace("fixture-desc", f"{name}-desc")
+                .replace("<rect ", f'<rect fill="{black}" '),
+                encoding="utf-8",
+            )
+            result = run_linter(black_path)
+            if result.stdout.count("pure-black: pure black rgb(0,0,0)") != 1 or "not derived" in result.stdout:
+                raise AssertionError(f"{name}: expected only the pure-black finding\n{result.stdout}")
+            print(f"OK: {name} rejected once, as pure black")
         # A function whose name ends in rgb, as in code quoted in a label, is not a color.
-        code_label_svg = VALID_SVG.replace(
-            "fixture-title", "code-label-rgb-title"
-        ).replace("fixture-desc", "code-label-rgb-desc").replace(
-            "a fixture connected to a result", "hexToRgb(255, 0, 0) returning a color"
-        )
-        require_pass("code-label-rgb", code_label_svg, directory)
+        for name, call in (
+            ("code-label-rgb", "hexToRgb(255, 0, 0)"),
+            ("code-label-black", "hexToRgb(0, 0, 0)"),
+        ):
+            require_pass(
+                name,
+                VALID_SVG.replace("fixture-title", f"{name}-title")
+                .replace("fixture-desc", f"{name}-desc")
+                .replace("a fixture connected to a result", f"{call} returning a color"),
+                directory,
+            )
         arbitrary_font_svg = VALID_SVG.replace(
             "fixture-title", "arbitrary-font-title"
         ).replace("fixture-desc", "arbitrary-font-desc")
