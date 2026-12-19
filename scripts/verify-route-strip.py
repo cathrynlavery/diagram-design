@@ -19,6 +19,18 @@ VOCAB = {
     'data-install': {'buried', 'duct', 'aerial', 'surface', 'indoor', 'subsea'},
     'data-basis': {'measured', 'surveyed', 'estimated'},
 }
+SPAN = {'data-a', 'data-z', 'data-length-m'}
+# Spans need both vocabulary fields; markers need a basis.
+REQUIRED = {'span': ('data-install', 'data-basis'), 'marker': ('data-basis',)}
+SHAPES = {
+    'terminal': 'a 16x16 square rect',
+    'station': 'a circle of r=8',
+    'junction': 'a diamond polygon in a 16x16 box',
+    'enclosure': 'a 16 px high rect narrower than 16 px',
+    'chamber': 'a hexagon polygon in a 16x16 box',
+    'support': 'a triangle polygon in a 16x16 box',
+    'drop': 'a circle of r=4',
+}
 COORDS = set('x y width height cx cy x1 y1 x2 y2 points data-cx'.split())
 GRID = 4
 
@@ -74,6 +86,7 @@ class Break(NamedTuple):
     start: float
     end: float
     x: float | None
+    drawn: bool
     node: Element
 
 
@@ -82,10 +95,23 @@ def coordinates(key, value):
     return [number(part) for part in parts]
 
 
+def descendants(node):
+    for child in node.children:
+        yield child
+        yield from descendants(child)
+
+
+def shape_of(node):
+    if node.tag != 'g':
+        return node
+    shapes = [c for c in node.children if c.tag in ('circle', 'rect', 'polygon')]
+    return shapes[0] if len(shapes) == 1 else None
+
+
 def centre(node):
     if node.tag == 'g':
-        shapes = [c for c in node.children if c.tag in ('circle', 'rect', 'polygon')]
-        return centre(shapes[0]) if len(shapes) == 1 else None
+        shape = shape_of(node)
+        return centre(shape) if shape else None
     if node.tag == 'circle':
         return node.num('cx')
     if node.tag == 'rect':
@@ -99,24 +125,98 @@ def centre(node):
     return None
 
 
+def drawn_x(node):
+    """Where a mark is drawn: a vertical tick line's x, or a shape's centre."""
+    if node.tag == 'line':
+        x1, x2 = node.num('x1'), node.num('x2')
+        return x1 if x1 is not None and x1 == x2 else None
+    return centre(node)
+
+
+def shape_error(kind, node):
+    """Return a message if the drawn shape does not match its marker kind."""
+    shape = shape_of(node)
+    wanted = f'{kind} must be {SHAPES[kind]}'
+    if shape is None:
+        return wanted
+    if kind in ('station', 'drop'):
+        ok = shape.tag == 'circle' and shape.num('r') == (8 if kind == 'station' else 4)
+    elif kind in ('terminal', 'enclosure'):
+        width, height = shape.num('width'), shape.num('height')
+        ok = (shape.tag == 'rect' and None not in (width, height) and height == 16
+              and (width == 16 if kind == 'terminal' else 0 < width < 16))
+    else:
+        coords = coordinates('points', shape.attrs.get('points', ''))
+        sides = {'junction': 4, 'chamber': 6, 'support': 3}[kind]
+        ok = (shape.tag == 'polygon' and None not in coords and len(coords) == 2 * sides)
+        if ok:
+            xs, ys = coords[::2], coords[1::2]
+            left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
+            ok = right - left == 16 and bottom - top == 16 and len(set(zip(xs, ys))) == sides
+            if ok and kind == 'junction':
+                mx, my = (left + right) / 2, (top + bottom) / 2
+                ok = all((x == mx and y in (top, bottom)) or (y == my and x in (left, right))
+                         for x, y in zip(xs, ys))
+    return None if ok else wanted
+
+
+def break_drawn(node, x):
+    """True when the break's slashes and masks are centred on its data-cx."""
+    rows = {}
+    for child in descendants(node):
+        mid = centre(child) if child.tag == 'rect' else x
+        if mid is None or abs(mid - x) > .01:
+            return False
+        if child.tag != 'line':
+            continue
+        x1, y1, x2, y2 = map(child.num, ('x1', 'y1', 'x2', 'y2'))
+        if None in (x1, y1, x2, y2) or x1 == x2:
+            continue
+        rows.setdefault((min(y1, y2), max(y1, y2)), []).append((x1, x2))
+    if not rows:
+        return False
+    for slashes in rows.values():
+        xs = [v for pair in slashes for v in pair]
+        if abs((min(xs) + max(xs)) / 2 - x) > .01:
+            return False
+        if any(abs((x1 + x2) / 2 - x) > GRID for x1, x2 in slashes):
+            return False
+    return True
+
+
 def check_sections(nodes, points, total, fail):
-    sites = {p.node.attrs['id']: p for p in points if 'id' in p.node.attrs}
+    sites = [p for p in points if p.node.attrs.get('data-kind') not in (None, 'drop')]
+    by_id = {p.node.attrs['id']: p for p in sites if 'id' in p.node.attrs}
+
+    def name(p):
+        return p.node.attrs.get('id') or f'{p.m:g} m'
+
+    # Each neighbouring pair of sites needs exactly one band, so overlaps
+    # cannot hide a gap that the length sum alone would miss.
+    expected = {(name(p), name(q)): q for p, q in zip(sites, sites[1:])}
     lengths = []
     seen = set()
     for node in nodes:
         attrs = node.attrs
-        if not {'data-a', 'data-z', 'data-length-m'}.intersection(attrs):
+        if not SPAN.intersection(attrs):
             continue
         ends = (attrs.get('data-a'), attrs.get('data-z'))
-        a, z = (sites.get(key) for key in ends)
+        a, z = (by_id.get(key) for key in ends)
         length, x, width = node.num('data-length-m'), node.num('x'), node.num('width')
         lengths.append(length)
-        if (node.tag != 'rect' or ends in seen or not a or not z
+        if ends not in expected and a and z:
+            fail(node, 'section.width', f'band {ends[0]} to {ends[1]} must join neighbouring sites')
+        elif (node.tag != 'rect' or ends in seen or not a or not z
                 or None in (length, x, width) or length <= 0 or width <= 0
+                or node.num('height') != 16
                 or abs(x - a.x) > .01 or abs(x + width - z.x) > .01
                 or abs(length - (z.m - a.m)) > .05 + 1e-9):
-            fail(node, 'section.width', f'expected one band between {ends[0]} and {ends[1]}')
+            fail(node, 'section.width',
+                 f'expected one 16 px high band between {ends[0]} and {ends[1]}')
         seen.add(ends)
+    for ends, q in expected.items():
+        if ends not in seen:
+            fail(q.node, 'section.width', f'missing band between {ends[0]} and {ends[1]}')
     if (not points or None in lengths or
             any(abs(sum(lengths) - n) > .05 + 1e-9 for n in
                 (total, points[-1].m - points[0].m) if n is not None)):
@@ -137,7 +237,7 @@ def read_breaks(nodes, points, fail):
             continue
         if amount is None or abs(amount - (end - start)) > .05 + 1e-9:
             fail(node, 'break.range', 'omitted length must equal end minus start')
-        breaks.append(Break(start, end, x, node))
+        breaks.append(Break(start, end, x, x is not None and break_drawn(node, x), node))
     return breaks
 
 
@@ -186,6 +286,8 @@ def check_axis(root, points, breaks, scale, fail):
             expected = before.x + (visible(b.start) - visible(before.m)) * scale
         if b.x is None or (before and abs(b.x - expected) > GRID):
             fail(b.node, 'break.position', 'align the break centre with the last visible point')
+        elif not b.drawn:
+            fail(b.node, 'break.position', 'centre the drawn slashes and masks on data-cx')
 
     def error(p, q):
         return q.x - p.x - (visible(q.m) - visible(p.m)) * scale
@@ -200,8 +302,15 @@ def check_axis(root, points, breaks, scale, fail):
             code = 'axis.scale' if delta > 0 else 'axis.break-undeclared'
         fail(q.node, code, f'{p.m:g} to {q.m:g} m deviates by {delta:g} px')
         failed = True
-    if pairs and not failed and abs(error(axis[0], axis[-1])) > GRID:
-        fail(root, 'axis.scale', 'cumulative drift exceeds 4 px')
+    # Every pair, not just neighbours and ends, must stay within the grid
+    # tolerance: that holds exactly when the offsets span at most 4 px.
+    if pairs and not failed:
+        offsets = sorted(axis, key=lambda p: p.x - visible(p.m) * scale)
+        low, high = offsets[0], offsets[-1]
+        drift = error(low, high)
+        if abs(drift) > GRID:
+            p, q = sorted((low, high), key=lambda p: p.m)
+            fail(root, 'axis.scale', f'cumulative drift from {p.m:g} to {q.m:g} m exceeds 4 px')
 
 
 def check(path: Path) -> list[str]:
@@ -227,6 +336,10 @@ def check(path: Path) -> list[str]:
     points = []
     for node in nodes:
         attrs = node.attrs
+        role = 'span' if SPAN.intersection(attrs) else 'marker' if 'data-kind' in attrs else None
+        for key in REQUIRED.get(role, ()):
+            if key not in attrs:
+                fail(node, 'strip.vocab', f'missing {key}')
         for key, allowed in VOCAB.items():
             if key in attrs and attrs[key] not in allowed:
                 fail(node, 'strip.vocab', f'unknown {key}={attrs[key]!r}')
@@ -240,11 +353,15 @@ def check(path: Path) -> list[str]:
             else:
                 points.append(Point(m, x, node))
         if 'data-kind' in attrs:
-            if attrs['data-kind'] not in KINDS:
-                fail(node, 'marker.kind', 'unknown marker kind')
-            drawn = centre(node)
+            kind = attrs['data-kind']
+            message = 'unknown marker kind' if kind not in KINDS else shape_error(kind, node)
+            if message:
+                fail(node, 'marker.kind', message)
+        # Ticks are checked where they are drawn, not only by their data-cx.
+        if 'data-kind' in attrs or ('data-pos-m' in attrs and x is not None):
+            drawn = drawn_x(node)
             if x is None or drawn is None or abs(drawn - x) > .01:
-                fail(node, 'marker.centre', 'align the marker with data-cx')
+                fail(node, 'marker.centre', 'draw the mark at data-cx')
     points.sort(key=lambda p: p.m)
     check_sections(nodes, points, total, fail)
     breaks = read_breaks(nodes, points, fail)
