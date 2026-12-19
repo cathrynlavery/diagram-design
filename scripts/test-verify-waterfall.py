@@ -354,6 +354,18 @@ def main() -> int:
         # The comment view must agree with the browser's tokenizer, not a regex.
         bar = commented_marks[0][1]
         _, deleted_bar = run(str(write(d, "deleted-bar.html", source.replace(bar, ""))))
+        carry = commented_marks[1][1]
+        _, deleted_carry = run(str(write(d, "deleted-carry.html", source.replace(carry, ""))))
+        for name, prefix in (
+            ("a bogus <!note comment", "<!note "),
+            ("a processing instruction <?pi", "<?pi "),
+            ("a bogus </123 end-tag comment", "</123 "),
+        ):
+            code, output = run(str(write(d, "bogus-carry.html", source.replace(carry, prefix + carry, 1))))
+            if code != 1 or findings(output) != findings(deleted_carry) or "Traceback" in output:
+                failures.append(f"a carry hidden by {name} must read as deleted:\n{output}")
+            else:
+                print(f"OK: a carry hidden by {name} reads as deleted")
         # A self-closing SVG `<style/>` opens no raw text, so a later comment still hides the bar.
         code, output = run(str(write(d, "svg-style.html", source.replace(bar, "<style/><!--" + bar + "-->", 1))))
         if code != 1 or findings(output) != findings(deleted_bar):

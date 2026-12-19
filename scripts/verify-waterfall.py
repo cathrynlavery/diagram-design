@@ -174,8 +174,7 @@ class _CommentSpans(_Styles):
         self.fed += len(data)
         super().feed(data)
 
-    def parse_comment(self, i: int, report: bool = True) -> int:
-        end = super().parse_comment(i, report)
+    def _record_span(self, i: int, end: int) -> int:
         if end == -1:
             # The browser ends an unterminated comment at EOF; the source is fed whole.
             end = len(self.rawdata)
@@ -183,6 +182,15 @@ class _CommentSpans(_Styles):
             base = self.fed - len(self.rawdata)
             self.spans.append((base + i, base + end))
         return end
+
+    def parse_comment(self, i: int, report: bool = True) -> int:
+        return self._record_span(i, super().parse_comment(i, report))
+
+    def parse_bogus_comment(self, i: int, report: int = 1) -> int:
+        return self._record_span(i, super().parse_bogus_comment(i, report))
+
+    def parse_pi(self, i: int) -> int:
+        return self._record_span(i, super().parse_pi(i))
 
 
 def scan_source(source: str) -> tuple[list[str], str]:
