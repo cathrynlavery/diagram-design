@@ -164,7 +164,7 @@ RGB_RE = re.compile(r"rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)",
 
 def invisible_stroke(value: str) -> bool:
     """Check literal paint before rgb_of discards the alpha channel."""
-    text = value.strip().casefold()
+    text = blank_comments_outside_strings(value).strip().casefold()
     if text in ("none", "transparent"):
         return True
     found = HEX_RE.fullmatch(text)
@@ -173,6 +173,8 @@ def invisible_stroke(value: str) -> bool:
         return ((len(digits) == 4 and digits.endswith("0"))
                 or (len(digits) == 8 and digits.endswith("00")))
     if text.startswith(("rgb(", "rgba(")):
+        if not text.endswith(")"):
+            return True
         # Both names allow a fourth comma-separated channel or a slash alpha.
         channels, slash, alpha = text[:-1].partition("/")
         if slash:

@@ -554,7 +554,9 @@ def run_cases(h: Harness) -> int:
 
     for stroke in ("none", " Transparent ", "#abc0", "#2d314200",
                    "rgba(45,49,66,0)", "RGB(45 49 66 / 0%)", "rgba(0,0,0,-.1)",
-                   "rgb(45 49 66 / none)"):
+                   "rgb(45 49 66 / none)", "rgba(45,49,66,/*note*/0)",
+                   "rgb(45 49 66 /*c*/ / /*note*/ 0%)",
+                   "rgba(45,49,66,/*unclosed)"):
         h.expect_findings(
             "an invisible %s stroke leaves the import undrawn" % stroke,
             honest().replace(INK, stroke, 1),
@@ -562,7 +564,7 @@ def run_cases(h: Harness) -> int:
         )
 
     for stroke in ("#abc1", "#2d314201", "rgb(0,0,0)", "rgba(45,49,66,0.28)",
-                   "rgb(45 49 66 / 1%)"):
+                   "rgb(45 49 66 / 1%)", "rgba(45,49,66,/*note*/0.28)"):
         h.expect_clean(
             "a visible %s stroke passes" % stroke,
             honest().replace(INK, stroke, 1),
