@@ -203,6 +203,17 @@ class RouteTests(unittest.TestCase):
                 self.assertIn(old, SOURCE)
                 self.expect(SOURCE.replace(old, new, 1), 'strip.vocab')
 
+    def test_polygon_closing_point(self):
+        for kind in ('junction', 'chamber', 'support'):
+            with self.subTest(kind=kind):
+                source = figure(kinds=['station', kind, 'station', 'station', 'station'])
+                polygon = marker(kind, 100)
+                first = polygon.split('"')[1].split()[0]
+                closed = polygon[:-1] + ' ' + first + '"'
+                self.expect(source.replace(polygon, closed))
+                self.expect(source.replace(polygon, polygon[:-1] + ' 100,40"'), 'marker.kind')
+                self.expect(source.replace(polygon, closed[:-1] + ' ' + first + '"'), 'marker.kind')
+
     def test_marker_shapes(self):
         for old, new in [
             ('data-kind="station"', 'data-kind="terminal"'),

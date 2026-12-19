@@ -148,6 +148,8 @@ def shape_error(kind, node):
     else:
         coords = coordinates('points', shape.attrs.get('points', ''))
         sides = {'junction': 4, 'chamber': 6, 'support': 3}[kind]
+        if len(coords) == 2 * (sides + 1) and coords[-2:] == coords[:2]:
+            coords = coords[:-2]
         ok = (shape.tag == 'polygon' and None not in coords and len(coords) == 2 * sides)
         if ok:
             xs, ys = coords[::2], coords[1::2]
