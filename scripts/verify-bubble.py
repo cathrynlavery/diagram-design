@@ -157,11 +157,13 @@ DIGIT_RE = re.compile(r"\d")
 DECLARES_BUBBLE_RE = re.compile(r"\bdata-size\s*=", re.IGNORECASE)
 HTML_COMMENT_RE = re.compile(r"<!--(?:-?>|.*?--!?>)", re.DOTALL)
 
-# The accent stroke on either skin, hex or rgba. The focal count keys on the
+# The accent stroke on either skin, hex, rgb or rgba. The focal count keys on the
 # STROKE because the fill is a translucent tint the paper shows through; the
 # stroke is the mark's edge and the thing a reader identifies the accent by.
 ACCENT_RE = re.compile(
-    r"#bf4520\b|#f08a59\b|rgba\(\s*191\s*,\s*69\s*,\s*32\b|rgba\(\s*240\s*,\s*138\s*,\s*89\b",
+    r"#bf4520\b|#f08a59\b|\brgba?\(\s*"
+    r"(?:191(?:\.0+)?\s*,\s*69(?:\.0+)?\s*,\s*32(?:\.0+)?"
+    r"|240(?:\.0+)?\s*,\s*138(?:\.0+)?\s*,\s*89(?:\.0+)?)\s*[,)]",
     re.IGNORECASE,
 )
 
