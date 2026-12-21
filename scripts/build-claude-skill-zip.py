@@ -81,6 +81,7 @@ MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
 FRONTMATTER_FIELD = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$")
 BLOCK_SCALAR = re.compile(r"^([|>])(?:([+-])([1-9])?|([1-9])?([+-])?)?\s*(?:#.*)?$")
+QUOTED_SCALAR = re.compile(r"""('(?:[^']|'')*'|"(?:[^"\\]|\\.)*")(?:[ \t]+#.*)?""")
 UNPARSED = "\0unparsed"
 
 
@@ -179,6 +180,25 @@ def fold_block(lines: list[str]) -> str:
     return out
 
 
+def strip_plain_comment(line: str) -> str:
+    """In a plain YAML scalar, only a separated hash starts a comment."""
+    return re.split(r"(?:^|[ \t])#", line, maxsplit=1)[0].strip()
+
+
+def decode_yaml_escape(match: re.Match[str]) -> str:
+    escape = match.group(1)
+    if len(escape) > 1:
+        code = int(escape[1:], 16)
+        if 0xD800 <= code <= 0xDFFF or code > 0x10FFFF:
+            raise ValueError("invalid Unicode scalar")
+        return chr(code)
+    return {
+        "0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n",
+        "v": "\v", "f": "\f", "r": "\r", "e": "\x1b", " ": " ", '"': '"',
+        "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029",
+    }[escape]
+
+
 def parse_frontmatter(text: str) -> dict[str, str]:
     """Read top-level scalar fields from YAML frontmatter without a YAML library.
 
@@ -232,14 +252,30 @@ def parse_frontmatter(text: str) -> dict[str, str]:
                 value += "\n"
             fields[key] = value
             continue
-        if value[:1] in "|>&*!{[" or (value[:1] in "\"'" and body):
+        body = [line for line in body if not line.lstrip().startswith("#")]
+        if value.startswith(("'", '"')):
+            quoted = QUOTED_SCALAR.fullmatch(value)
+            if not quoted or body:
+                fields[key] = UNPARSED
+            elif value.startswith("'"):
+                fields[key] = quoted.group(1)[1:-1].replace("''", "'")
+            else:
+                try:
+                    fields[key] = re.sub(
+                        r"\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|.)",
+                        decode_yaml_escape, quoted.group(1)[1:-1], flags=re.ASCII,
+                    )
+                except (KeyError, ValueError):
+                    fields[key] = UNPARSED
+            continue
+        value = strip_plain_comment(value)
+        if not value:
+            fields[key] = UNPARSED if any(line.strip() for line in body) else ""
+            continue
+        if value[0] in "|>&*!{[":
             fields[key] = UNPARSED
             continue
-        if body:
-            value = fold_block([value] + [line.strip() for line in body])
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        fields[key] = value
+        fields[key] = fold_block([value] + [strip_plain_comment(line) for line in body])
     return fields
 
 

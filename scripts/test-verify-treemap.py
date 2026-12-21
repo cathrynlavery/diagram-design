@@ -304,6 +304,41 @@ def main() -> int:
             else:
                 print("OK: a label overflowing the top edge is rejected")
 
+        # A quarter turn sends the 48px advance down or up and the ascent
+        # to the right or left. Keep the anchor inside the first cell.
+        cells = "".join(
+            f'<rect x="{x}" y="0" width="100" height="100" data-share="33.33"/>'
+            for x in (0, 100, 200)
+        )
+        for angle, anchor, x, y, overflow in (
+            (90, "start", 50, 10, ""),
+            (-90, "start", 50, 10, "38.0 top"),
+            (90, "start", 50, 90, "38.0 bottom"),
+            (-90, "start", 50, 90, ""),
+            (90, "end", 50, 10, "38.0 top"),
+            (-90, "end", 50, 10, ""),
+            (90, "middle", 50, 90, "14.0 bottom"),
+            (-90, "middle", 50, 10, "14.0 top"),
+            (90, "middle", 96, 50, "3.4 right"),
+            (-90, "middle", 96, 50, ""),
+            (90, "middle", 4, 50, ""),
+            (-90, "middle", 4, 50, "3.4 left"),
+        ):
+            svg = (
+                f'<svg>{cells}<text x="{x}" y="{y}" font-size="10" text-anchor="{anchor}" '
+                f'transform="rotate({angle} {x} {y})">MMMMMMMM</text></svg>'
+            )
+            findings = VERIFY_NAMESPACE["check"](write(directory, "rotated.html", svg))
+            if overflow:
+                passed = len(findings) == 1 and overflow in findings[0]
+            else:
+                passed = not findings
+            if not passed:
+                failures.append(
+                    f"rotate({angle}) {anchor} at ({x}, {y}): "
+                    f"expected {overflow or 'fit'}, got {findings}"
+                )
+
         # 4e. A sliver can be narrower than the fixed 10px information-mark
         #     disc. The marker must never cross into the neighbouring cell.
         marker_over = source.replace(

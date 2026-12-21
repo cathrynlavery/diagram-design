@@ -552,6 +552,35 @@ def run_cases(h: Harness) -> int:
         "no readable x",
     )
 
+    for stroke in ("none", " Transparent ", "#abc0", "#2d314200",
+                   "rgba(45,49,66,0)", "RGB(45 49 66 / 0%)", "rgba(0,0,0,-.1)",
+                   "rgb(45 49 66 / none)", "rgba(45,49,66,/*note*/0)",
+                   "rgb(45 49 66 /*c*/ / /*note*/ 0%)",
+                   "rgba(45,49,66,/*unclosed)"):
+        h.expect_findings(
+            "an invisible %s stroke leaves the import undrawn" % stroke,
+            honest().replace(INK, stroke, 1),
+            1, "arc A→B has an invisible stroke",
+        )
+
+    for stroke in ("#abc1", "#2d314201", "rgb(0,0,0)", "rgba(45,49,66,0.28)",
+                   "rgb(45 49 66 / 1%)", "rgba(45,49,66,/*note*/0.28)"):
+        h.expect_clean(
+            "a visible %s stroke passes" % stroke,
+            honest().replace(INK, stroke, 1),
+        )
+
+    h.expect_named(
+        "an invisible import does not count toward the three required arcs",
+        document(
+            node("A", 0), node("B", 1), node("C", 2), node("D", 3),
+            arc("A", "B", 1, 0, 1),
+            arc("B", "C", 1, 1, 2),
+            arc("A", "D", 3, 0, 3, stroke="none"),
+        ),
+        "2 verifiable arc(s)",
+    )
+
     for title, paint in (
         ("a CSS-variable stroke is a finding", 'stroke="var(--color-accent)"'),
         ("a currentColor stroke is a finding", 'stroke="currentColor"'),

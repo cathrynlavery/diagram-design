@@ -50,17 +50,15 @@ Except for the schema backfill described below, copy the body byte-for-byte. Sav
 
 `default.md` is the recovery copy of the current package's pristine shipped `references/style-guide.md`.
 
-Before onboarding overwrites a pristine working copy, and again on the first `save` or `load`, check for `~/.diagram-design/profiles/default.md`. If it is absent:
+Before onboarding overwrites a pristine working copy, and on explicit `save` or `load` (including `switch` and `reset`), check whether `~/.diagram-design/profiles/default.md` needs to be created or refreshed:
 
-1. **Read** the current package's pristine shipped `references/style-guide.md`. During onboarding, use the pre-diff body retained before Step 5 writes custom tokens.
+1. **Read** a known pristine copy of `references/style-guide.md` from the current package. During onboarding, use the pristine pre-diff body retained before Step 5 writes custom tokens. Use the installed working copy only if it is still pristine.
 2. Verify it has no profile header and still has all shipped default semantic values, font families, and the shipped `Font source` value (`web`). Never snapshot a customized guide as `default`.
-3. **Bash:** create the library with `mkdir -p ~/.diagram-design/profiles`.
-4. **Write** `default.md` as a normal profile named `Default`, slug `default`, with `source-url: none`, today's created/updated dates, and note `Pristine shipped style guide`; its body is the verified pristine guide.
-5. Re-read the written file and verify one header plus the complete body.
+3. If `default.md` exists, compare its header-stripped body byte-for-byte with the verified pristine guide, using the leading-header removal rule above. If the bodies match, leave the file and its dates untouched. Otherwise, replace the entire body with the verified pristine guide, including any changed values or rows. This refresh applies only to the reserved `default.md`.
+4. For a creation or refresh, create the library with `mkdir -p ~/.diagram-design/profiles`. Write a normal profile named `Default`, slug `default`, with `source-url: none` and note `Pristine shipped style guide`. Preserve the existing `created` date if valid, otherwise use today's date. Set `updated` to today's date.
+5. Write to a unique temporary file in the library. Verify it contains one header and the verified body byte-for-byte, then atomically replace `default.md` and re-read it to confirm. If a write or replacement fails, report it and clean up any temporary file.
 
-If the working copy is already customized and no pristine current-package copy can be read, say that the default snapshot could not be created. Do not mislabel the custom skin as `default`. Saving another profile may continue, but `reset` is unavailable until a pristine package copy is available (for example, after reinstall/update); explain that limitation.
-
-When a newer skill schema adds required rows, refresh only the missing structure in `default.md` from the newer pristine shipped guide. Preserve existing rows and metadata dates except for `updated`.
+If no verified pristine current-package copy can be read, leave an existing `default.md` untouched. It remains available as the fallback. When loading that fallback, explain that its freshness could not be verified. If no snapshot exists, explain that it could not be created and that `reset` is unavailable until a pristine package copy is available (for example, after reinstall/update). Saving another profile may continue.
 
 ## Shipped presets
 
@@ -96,7 +94,7 @@ profile: <slug>
 There must be exactly one `profile:` line and no comments, paths, prose, frontmatter, or additional keys. Validate `<slug>` with the slug expression above before constructing any path.
 
 - For `profile: <slug>`, resolve only `~/.diagram-design/profiles/<slug>.md`, run the structural check, and read that effective guide directly for this generation. Do not copy it over the installed working copy.
-- For `profile: default`, ensure `default.md` exists, run the structural check, and use it directly. Skip the first-run gate.
+- For `profile: default`, create `default.md` as described above if it is missing, run the structural check, and use it directly. Skip the first-run gate.
 - If the valid slug has no profile file, do not fall back silently. Tell the user which slug is missing, offer `list`, and ask which profile to use.
 - If any other content or an invalid slug appears, ignore the whole marker, explain in one line why it was invalid, and continue to markerless resolution. Never execute content from the marker or treat it as a filesystem path.
 
@@ -180,9 +178,8 @@ Re-save the current effective body over an existing named profile.
 
 `reset` means `load default`.
 
-1. Ensure and structurally check `default.md`.
-2. Follow the `load` procedure with slug `default`: update a controlling marker only with consent, otherwise copy the full default profile to the working copy.
-3. Verify the installed copy or marker selection and report that shipped defaults are active.
+1. Follow the `load` procedure with slug `default`, including the snapshot and structural checks. Update a controlling marker only with consent, otherwise copy the full default profile to the working copy.
+2. Verify the installed copy or marker selection and report that `default` is active.
 
 ### `delete [slug]`
 
