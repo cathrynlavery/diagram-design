@@ -355,7 +355,7 @@ def transformed_spans(source: str) -> list:
     return spans
 
 
-def check_transforms(source: str, findings: list, name: str) -> None:
+def check_transforms(source: str, findings: list, name: str, vertex_dots: dict) -> None:
     """No transform may move verified geometry or a bound label."""
     spans = transformed_spans(source)
 
@@ -386,6 +386,9 @@ def check_transforms(source: str, findings: list, name: str) -> None:
             continue
         what = "series %r" % attrs["data-series"]
         check_element(match.start(), attrs, what)
+
+    for offset, attrs in vertex_dots.items():
+        check_element(offset, attrs, "a vertex dot")
 
     for match in TEXT_RE.finditer(source):
         attrs = attrs_of(match.group("attrs"))
@@ -505,19 +508,23 @@ def check_grid(series: list, findings: list, source: str, name: str) -> None:
             )
 
 
-def check_dots(series: list, source: str, findings: list, name: str) -> None:
-    """Every vertex carries its dot, sized by focus."""
+def check_dots(series: list, source: str, findings: list, name: str) -> dict:
+    """Check dot sizes and return only circles at vertices for transform checks."""
     dots = []
+    vertex_dots = {}
     for match in CIRCLE_RE.finditer(source):
         attrs = attrs_of(match.group("attrs"))
         cx, cy, r = (number(attrs.get(k)) for k in ("cx", "cy", "r"))
         if None not in (cx, cy, r):
-            dots.append((cx, cy, r))
+            dots.append((cx, cy, r, match.start(), attrs))
     for s in series:
         want = 4.0 if s.focal else 3.0
         for rank, (x, y) in zip(s.ranks, s.points):
-            hit = [r for cx, cy, r in dots
-                   if abs(cx - x) <= DOT_TOLERANCE and abs(cy - y) <= DOT_TOLERANCE]
+            hit = []
+            for cx, cy, r, offset, attrs in dots:
+                if abs(cx - x) <= DOT_TOLERANCE and abs(cy - y) <= DOT_TOLERANCE:
+                    hit.append(r)
+                    vertex_dots[offset] = attrs
             if not hit:
                 findings.append(
                     "%s:%d: series %r has no dot at its rank-%d vertex (%g,%g) — "
@@ -533,6 +540,7 @@ def check_dots(series: list, source: str, findings: list, name: str) -> None:
                        "/".join("%g" % r for r in hit), x, y,
                        "focal" if s.focal else "non-focal", want)
                 )
+    return vertex_dots
 
 
 def check_focus(series: list, findings: list, source: str, name: str) -> None:
@@ -824,10 +832,10 @@ def check_source(path: Path, raw: str) -> list:
             % (path.name, columns, MIN_SNAPSHOTS, MAX_SNAPSHOTS, MAX_SNAPSHOTS)
         )
 
-    check_transforms(source, findings, path.name)
     check_columns(series, findings, source, path.name)
     check_grid(series, findings, source, path.name)
-    check_dots(series, source, findings, path.name)
+    vertex_dots = check_dots(series, source, findings, path.name)
+    check_transforms(source, findings, path.name, vertex_dots)
     check_focus(series, findings, source, path.name)
     check_labels(series, source, findings, path.name)
     check_captions(series, source, findings, path.name)
