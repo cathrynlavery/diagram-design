@@ -122,25 +122,26 @@ def main() -> int:
                 )
             print("OK: missing problem-investigation route is rejected")
 
-            # The byte cap is inclusive and measures LF-normalized bytes, so a
+            # The body cap (frontmatter excluded) is inclusive and LF-normalized, so a
             # checkout with core.autocrlf=true measures the same as the
             # committed file (#246). Pad the real SKILL.md after its final
             # newline so every other check still reads the shipped content,
             # and run each boundary with LF and CRLF line endings.
             skill_bytes = original_skill.read_bytes().replace(b"\r\n", b"\n")
-            if len(skill_bytes) > 40_000:
+            body_size = len(skill_bytes.split(b"\n---\n", 1)[1])
+            if body_size > 24_000:
                 raise AssertionError(
-                    f"shipped SKILL.md is already {len(skill_bytes)} bytes; "
-                    "the boundary cases need it at or under 40000"
+                    f"shipped SKILL.md body is already {body_size} bytes; "
+                    "the boundary cases need it at or under 24000"
                 )
             if skill_bytes.count(b"\n") < 100:
                 raise AssertionError("shipped SKILL.md has too few lines to test CRLF")
             for size, expected in (
                 (None, []),
-                (40_000, []),
-                (40_001, ["SKILL.md exceeds 40000 bytes: 40001 bytes"]),
+                (24_000, []),
+                (24_001, ["SKILL.md body exceeds 24000 bytes: 24001 bytes"]),
             ):
-                lf = skill_bytes if size is None else skill_bytes + b" " * (size - len(skill_bytes))
+                lf = skill_bytes if size is None else skill_bytes + b" " * (size - body_size)
                 for label, content in (("LF", lf), ("CRLF", lf.replace(b"\n", b"\r\n"))):
                     padded = scratch / f"skill-{size}-{label}.md"
                     padded.write_bytes(content)
@@ -148,20 +149,20 @@ def main() -> int:
                     errors = module.verify_markdown()
                     if errors != expected:
                         raise AssertionError(
-                            f"SKILL.md byte cap, {label}, "
-                            f"{size or 'shipped'} normalized bytes: expected {expected}, got {errors}"
+                            f"SKILL.md body cap, {label}, "
+                            f"{size or 'shipped'} normalized body bytes: expected {expected}, got {errors}"
                         )
             # Mixed endings normalize the same way and still fail past the cap.
-            over = skill_bytes + b" " * (40_001 - len(skill_bytes))
+            over = skill_bytes + b" " * (24_001 - body_size)
             head, tail = over[: len(over) // 2], over[len(over) // 2 :]
             mixed = scratch / "skill-mixed.md"
             mixed.write_bytes(head.replace(b"\n", b"\r\n") + tail)
             module.SKILL = mixed
-            if module.verify_markdown() != ["SKILL.md exceeds 40000 bytes: 40001 bytes"]:
+            if module.verify_markdown() != ["SKILL.md body exceeds 24000 bytes: 24001 bytes"]:
                 raise AssertionError(f"mixed line endings loosened the cap: {module.verify_markdown()}")
             print(
-                "OK: SKILL.md passes at 40000 LF-normalized bytes and is rejected at "
-                "40001, with LF, CRLF, and mixed line endings alike"
+                "OK: SKILL.md body passes at 24000 LF-normalized bytes and is rejected at "
+                "24001, with LF, CRLF, and mixed line endings alike"
             )
 
             # The repository pins SKILL.md to LF, so the committed file is what
