@@ -321,7 +321,8 @@ def main() -> int:
         saved_stdin = sys.stdin
         sys.stdin = io.StringIO(stdin_log)
         try:
-            with fake_gh(None), contextlib.redirect_stdout(io.StringIO()) as out:
+            gh = FakeGh()
+            with fake_gh(gh), contextlib.redirect_stdout(io.StringIO()) as out:
                 code = module.main([
                     "bug", "--title", "self_check.py rejects a valid file", "--area", "Style guide / skin / linter",
                     "--what", "It flags a valid title.", "--steps", "1. Run self_check.py", "--log", "-",
@@ -335,7 +336,7 @@ def main() -> int:
         check("CLI draft never includes diagram contents", SENTINEL not in printed, printed)
         check("CLI draft scrubs stdin log", EMAIL not in printed and GITHUB_TOKEN not in printed and scratch not in printed, printed)
         check("CLI draft prints scrub counts", re.search(r"Scrubbed: .*email", printed) is not None, printed)
-        check("CLI draft says the duplicate check was skipped without gh", "duplicate" in printed.lower(), printed)
+        check("CLI draft stays local even when gh is installed", not gh.calls, repr(gh.calls))
 
         with fake_gh(None), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             try:

@@ -398,7 +398,7 @@ def print_draft(draft: dict, duplicates: list | None) -> None:
     scrubbed = ", ".join(f"{count} {kind}" for kind, count in sorted(draft["scrubbed"].items()))
     print(f"Scrubbed: {scrubbed or 'nothing'}")
     if duplicates is None:
-        print("Duplicate check skipped: gh is not available. Search open issues before filing.")
+        print("Duplicate check skipped. Use --check-duplicates with gh to search GitHub.")
     elif duplicates:
         print("Possible duplicates (comment on one of these instead if it is the same problem):")
         for issue in duplicates:
@@ -435,6 +435,7 @@ def main(argv: list | None = None) -> int:
             sub.add_argument("--proposal", default="", help="proposed solution")
             sub.add_argument("--scope", required=True, choices=FEATURE_SCOPES)
         sub.add_argument("--file", help="diagram file involved; only its name is included")
+        sub.add_argument("--check-duplicates", action="store_true", help="search GitHub using words from the scrubbed title")
         sub.add_argument("--submit", action="store_true", help="file it with gh instead of only printing the draft")
     args = parser.parse_args(argv)
 
@@ -448,7 +449,7 @@ def main(argv: list | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print_draft(draft, find_duplicates(draft["title"]))
+    print_draft(draft, find_duplicates(draft["title"]) if args.check_duplicates else None)
     if args.submit:
         print()
         return submit(draft)
