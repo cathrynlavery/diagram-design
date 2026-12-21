@@ -206,7 +206,7 @@ HIDE_DECL_RE = re.compile(
     re.IGNORECASE,
 )
 ANIMATION_DECL_RE = re.compile(
-    r"(?:^|[{;])\s*((?:-webkit-)?animation(?:-name|-fill-mode|-direction|-iteration-count|-duration)?)\s*:\s*([^;}{]+)",
+    r"(?:^|[{;])\s*((?:-webkit-)?animation(?:-name|-fill-mode|-direction|-iteration-count|-duration|-delay|-play-state)?)\s*:\s*([^;}{]+)",
     re.IGNORECASE,
 )
 TAG_RE = re.compile(r"<" + TAG_BODY + r"+>")
@@ -1320,7 +1320,28 @@ ANIMATION_DIRECTION_KEYWORDS = {"normal", "reverse", "alternate", "alternate-rev
 ANIMATION_PLAY_KEYWORDS = {"running", "paused"}
 ANIMATION_FORBIDDEN_NAMES = CSS_WIDE_KEYWORDS | {"default"}
 ANIMATION_MATH_FUNCTIONS = ("calc(", "min(", "max(", "clamp(", "var(", "env(")
-KEYFRAME_LABEL_RE = re.compile(r"^(?:from|to|(?:100|0)(?:\.0*)?%)$", re.IGNORECASE)
+KEYFRAME_LABEL_RE = re.compile(r"^(?:from|to|[+]?(?:\d+(?:\.\d+)?|\.\d+)%)$", re.IGNORECASE)
+CSS_MATH_FUNCTIONS = {"calc", "min", "max", "clamp"}
+# Valid CSS whose value this checker does not work out.
+CSS_UNRESOLVED_FUNCTIONS = {
+    "var", "env", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin",
+    "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+}
+CSS_MATH_TOKEN_RE = re.compile(
+    r"\s+(?P<sum>[+-])\s+"
+    r"|\s*(?:(?P<num>[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(?P<unit>%|[a-z]+)?"
+    r"|(?P<func>[a-z-][a-z0-9-]*)\(|(?P<word>[a-z-]+)|(?P<op>[*/(),]))",
+    re.IGNORECASE,
+)
+# An animation setting that is valid CSS but whose value is not worked out here.
+UNKNOWN = object()
+# Easings that can reach an endpoint value before the interval ends.
+ABRUPT_EASING_RE = re.compile(r"\b(?:step-start|step-end|(?:steps|cubic-bezier|linear|var|env)\()",
+                              re.IGNORECASE)
+ANIMATION_DEFAULTS = {
+    "name": None, "fill-mode": "none", "direction": "normal", "iteration-count": "1",
+    "duration": 0.0, "delay": 0.0, "play-state": "running",
+}
 KEYFRAME_OPEN_RE = re.compile(
     r"(?:^|(?<=[{;}]))\s*(@(?:-(?:webkit|moz)-)?keyframes(?![-\w\x80-\U0010ffff])[^{};]*\{)",
     re.IGNORECASE,
@@ -1362,6 +1383,122 @@ def css_declarations(css: str):
             if important:
                 value = value[:important.start()]
             yield name.strip().lower(), value.strip(), bool(important)
+
+
+class UnresolvedMath(Exception):
+    """A math function that may be valid CSS but is not evaluated here."""
+
+
+def css_math(text: str):
+    """(unit, value) of a CSS math function, UNKNOWN if unresolved, None if invalid.
+
+    The unit is "" for a number, "%" for a percentage or "s" for a time.
+    """
+    text = text.strip()
+    tokens, index = [], 0
+    while index < len(text):
+        match = CSS_MATH_TOKEN_RE.match(text, index)
+        if match is None:
+            if not text[index:].strip():
+                break
+            return UNKNOWN if "\\" in text or "#" in text else None
+        kind = match.lastgroup if match.lastgroup != "unit" else "num"
+        if kind == "num":
+            tokens.append((kind, (float(match.group("num")), (match.group("unit") or "").lower())))
+        else:
+            tokens.append((kind, match.group(kind).lower()))
+        index = match.end()
+    at = 0
+
+    def take(kind, value=None):
+        nonlocal at
+        if at < len(tokens) and tokens[at][0] == kind and value in (None, tokens[at][1]):
+            at += 1
+            return tokens[at - 1][1]
+        return None
+
+    def total():
+        unit, value = product()
+        while (sign := take("sum")) is not None:
+            other, amount = product()
+            if other != unit:
+                raise ValueError
+            value += amount if sign == "+" else -amount
+        return unit, value
+
+    def product():
+        unit, value = term()
+        while True:
+            if take("op", "*"):
+                other, amount = term()
+                if unit and other:
+                    raise ValueError
+                unit, value = unit or other, value * amount
+            elif take("op", "/"):
+                other, amount = term()
+                if other or not amount:
+                    raise UnresolvedMath
+                value /= amount
+            else:
+                return unit, value
+
+    def term():
+        literal = take("num")
+        if literal is not None:
+            value, unit = literal
+            if unit == "ms":
+                return "s", value / 1000
+            if unit not in ("", "%", "s"):
+                raise UnresolvedMath
+            return unit, value
+        if take("op", "("):
+            result = total()
+            if not take("op", ")"):
+                raise ValueError
+            return result
+        name = take("func")
+        if name is None:
+            if take("word") is not None:
+                raise UnresolvedMath
+            raise ValueError
+        if name in CSS_UNRESOLVED_FUNCTIONS:
+            raise UnresolvedMath
+        if name not in CSS_MATH_FUNCTIONS:
+            raise ValueError
+        args = [total()]
+        while take("op", ","):
+            args.append(total())
+        if not take("op", ")") or len({unit for unit, _value in args}) != 1:
+            raise ValueError
+        unit, values = args[0][0], [value for _unit, value in args]
+        if name == "calc" and len(values) == 1:
+            return unit, values[0]
+        if name == "clamp" and len(values) == 3:
+            return unit, max(values[0], min(values[1], values[2]))
+        if name in ("min", "max"):
+            return unit, (min if name == "min" else max)(values)
+        raise ValueError
+
+    try:
+        result = total()
+    except UnresolvedMath:
+        return UNKNOWN
+    except (ValueError, OverflowError):
+        return None
+    if at != len(tokens):
+        return None
+    return result if math.isfinite(result[1]) else UNKNOWN
+
+
+def css_function_value(value: str):
+    """css_math() for a value that is one known function, else None."""
+    tokens = animation_tokens(value)
+    if tokens is None or len(tokens) != 1:
+        return None
+    function = split_css_function(tokens[0])
+    if function is None or function[0] not in CSS_MATH_FUNCTIONS | CSS_UNRESOLVED_FUNCTIONS:
+        return None
+    return css_math(function[0] + "(" + function[1] + ")") if function[1].strip() else None
 
 
 def valid_display_tokens(tokens: list) -> bool:
@@ -1411,6 +1548,13 @@ def terminal_visibility(css: str):
                 state["opacity"] = float(value.rstrip("%")) <= 0
             elif CSS_CUSTOM_IDENT_RE.fullmatch(value) and decode_css_escapes(value).lower() in CSS_WIDE_KEYWORDS:
                 state["opacity"] = False
+            else:
+                resolved = css_function_value(value)
+                if resolved is UNKNOWN:
+                    # Valid, but it may resolve to 0: fail closed.
+                    state["opacity"] = True
+                elif resolved is not None and resolved[0] != "s":
+                    state["opacity"] = resolved[1] <= 0
     return state
 
 
@@ -1603,6 +1747,8 @@ def valid_easing_function(fname: str, args_str: str) -> bool:
             and ftoks[0].lower().startswith(ANIMATION_MATH_FUNCTIONS)
         )
     if fname == "linear":
+        if len(parts) < 2 and not re.search(r"\b(?:var|env)\(", args_str, re.IGNORECASE):
+            return False
         for stop in parts:
             stoks = animation_tokens(stop)
             if stoks is None or not (1 <= len(stoks) <= 3):
@@ -1631,12 +1777,12 @@ def animation_name(token: str):
 
 
 def parse_single_animation(spec: str):
-    """Parse one CSS <single-animation> in spec disambiguation order, or None if invalid."""
+    """Settings of one CSS <single-animation> in spec disambiguation order, or None if invalid."""
     tokens = animation_tokens(spec)
     if tokens is None:
         return None
-    has_duration = has_delay = has_timing = has_play = has_name = False
-    count = direction = fill = name = None
+    has_timing = has_name = ambiguous = False
+    duration = delay = count = direction = fill = play = name = None
     for token in tokens:
         if token[0] in "\"'":
             if has_name:
@@ -1654,24 +1800,38 @@ def parse_single_animation(spec: str):
                     return None
                 has_timing = True
             elif fname in {"calc", "min", "max", "clamp"}:
-                if not args_str.strip() or (has_duration and has_delay and count is not None):
+                resolved = css_function_value(token)
+                if resolved is None or (resolved is not UNKNOWN and resolved[0] == "%"):
                     return None
-                if not has_duration:
-                    has_duration = True
-                elif not has_delay:
-                    has_delay = True
+                if resolved is UNKNOWN:
+                    # A time or an iteration count: which one is not known.
+                    ambiguous = True
+                    if duration is None:
+                        duration = UNKNOWN
+                    elif delay is None:
+                        delay = UNKNOWN
+                    elif count is None:
+                        count = UNKNOWN
+                    else:
+                        return None
+                elif resolved[0] == "":
+                    if count is not None:
+                        return None
+                    count = str(max(0.0, resolved[1]))
+                elif duration is None:
+                    duration = max(0.0, resolved[1])
+                elif delay is None:
+                    delay = resolved[1]
                 else:
-                    count = token
+                    return None
             elif fname in {"var", "env"}:
                 if not args_str.strip():
                     return None
             else:
                 return None
             continue
-        if token[0] in "+-.0123456789":
-            num_match = CSS_NUMERIC_PREFIX_RE.match(token)
-            if num_match is None:
-                return None
+        num_match = CSS_NUMERIC_PREFIX_RE.match(token)
+        if num_match is not None:
             num_str, raw_unit = num_match.group(0), token[num_match.end():]
             if not raw_unit:
                 if count is not None or float(num_str) < 0:
@@ -1683,12 +1843,13 @@ def parse_single_animation(spec: str):
                 unit = decode_css_escapes(raw_unit).lower()
                 if unit not in {"s", "ms"}:
                     return None
-                if not has_duration:
-                    if float(num_str) < 0:
+                seconds = float(num_str) / (1000 if unit == "ms" else 1)
+                if duration is None:
+                    if seconds < 0:
                         return None
-                    has_duration = True
-                elif not has_delay:
-                    has_delay = True
+                    duration = seconds
+                elif delay is None:
+                    delay = seconds
                 else:
                     return None
             continue
@@ -1706,14 +1867,19 @@ def parse_single_animation(spec: str):
             direction = low
         elif low in ANIMATION_FILL_KEYWORDS and fill is None:
             fill = low
-        elif low in ANIMATION_PLAY_KEYWORDS and not has_play:
-            has_play = True
+        elif low in ANIMATION_PLAY_KEYWORDS and play is None:
+            play = low
         elif not has_name:
             has_name = True
             name = None if low == "none" else decoded
         else:
             return None
-    return name, fill or "none", direction or "normal", count or "1"
+    if ambiguous and count is None:
+        count = UNKNOWN
+    found = {"name": name, "fill-mode": fill, "direction": direction, "iteration-count": count,
+             "duration": duration, "delay": delay, "play-state": play}
+    return {prop: ANIMATION_DEFAULTS[prop] if value is None else value
+            for prop, value in found.items()}
 
 
 def parse_animation_longhand(longhand: str, value: str):
@@ -1721,9 +1887,10 @@ def parse_animation_longhand(longhand: str, value: str):
     if not value:
         return None
     if CSS_CUSTOM_IDENT_RE.fullmatch(value) and decode_css_escapes(value).lower() in CSS_WIDE_KEYWORDS:
-        return [None] if longhand == "name" else [
-            {"fill-mode": "none", "direction": "normal", "iteration-count": "1"}[longhand]
-        ]
+        # The parent's value is not read here, so an inherited one stays unknown. No
+        # animation property inherits by default: the other keywords mean the initial value.
+        inherited = decode_css_escapes(value).lower() == "inherit"
+        return [UNKNOWN if inherited else ANIMATION_DEFAULTS[longhand]]
     parts = split_css_commas(value)
     if parts is None:
         return None
@@ -1762,21 +1929,44 @@ def parse_animation_longhand(longhand: str, value: str):
                 parsed.append("infinite")
             elif CSS_SIGNED_NUMBER_RE.fullmatch(part) and float(part) >= 0:
                 parsed.append(part.lower())
-            elif (
-                (ftoks := animation_tokens(part)) is not None
-                and len(ftoks) == 1
-                and (fn := split_css_function(ftoks[0])) is not None
-                and fn[0] in {"calc", "min", "max", "clamp"}
-                and fn[1].strip()
-            ):
-                parsed.append(part.lower())
             else:
+                resolved = css_function_value(part)
+                if resolved is UNKNOWN:
+                    parsed.append(UNKNOWN)
+                elif resolved is not None and resolved[0] == "":
+                    parsed.append(str(max(0.0, resolved[1])))
+                else:
+                    return None
+        elif longhand == "play-state":
+            if not CSS_CUSTOM_IDENT_RE.fullmatch(part):
                 return None
+            kw = decode_css_escapes(part).lower()
+            if kw not in ANIMATION_PLAY_KEYWORDS:
+                return None
+            parsed.append(kw)
+        elif longhand in ("duration", "delay"):
+            literal = re.fullmatch(r"(" + CSS_NUMERIC_PREFIX_RE.pattern.lstrip("^") + r")(m?s)",
+                                   part, re.IGNORECASE)
+            if literal:
+                seconds = float(literal.group(1)) / (1000 if literal.group(2).lower() == "ms" else 1)
+                if longhand == "duration" and seconds < 0:
+                    return None
+            else:
+                resolved = css_function_value(part)
+                if resolved is None or (resolved is not UNKNOWN and resolved[0] != "s"):
+                    return None
+                seconds = UNKNOWN if resolved is UNKNOWN else resolved[1]
+                if longhand == "duration" and seconds is not UNKNOWN:
+                    seconds = max(0.0, seconds)
+            parsed.append(seconds)
     return parsed
 
 
 def keyframe_visibility(source: str, document) -> dict:
-    """Return explicit 0% and 100% visibility states for CSS keyframes."""
+    """Visibility states of CSS keyframes at 0%, at 100% and anywhere between ("mid").
+
+    "abrupt" says an easing inside the keyframes may jump to or past an endpoint.
+    """
     found = {}
     for style in STYLE_RE.finditer(source):
         for prelude, body in nested_css_blocks(style_body(style, document)):
@@ -1786,42 +1976,91 @@ def keyframe_visibility(source: str, document) -> dict:
             kname = animation_name(match.group(1))
             if kname is None:
                 continue
-            frames = {}
+            frames = {"abrupt": bool(ABRUPT_EASING_RE.search(blank_css_comments(body)))}
             for frame, declarations in css_blocks(body):
                 for label in frame.split(","):
                     label = label.strip().lower()
                     if not KEYFRAME_LABEL_RE.fullmatch(label):
                         continue
-                    try:
-                        position = 0 if label == "from" or label.startswith("0") else 1
-                    except (TypeError, ValueError):
+                    percent = {"from": 0.0, "to": 100.0}.get(label)
+                    if percent is None:
+                        percent = float(label.rstrip("%"))
+                    if percent > 100:
                         continue
-                    values = frames.setdefault(position, {})
-                    values.update(terminal_visibility(declarations))
+                    visibility = terminal_visibility(declarations)
+                    if percent in (0, 100):
+                        frames.setdefault(int(percent // 100), {}).update(visibility)
+                        continue
+                    middle = frames.setdefault("mid", {})
+                    for prop, hidden in visibility.items():
+                        middle[prop] = middle.get(prop, False) or hidden
             # The last definition controls even when it has no explicit endpoint.
             found[kname] = frames
     return found
 
 
-def animation_terminal_direction(direction: str, iterations: str):
-    """Return the retained keyframe endpoint, or None for unsupported timing."""
-    direction = direction.strip().lower()
-    if direction not in {"normal", "reverse", "alternate", "alternate-reverse"}:
-        return None
-    try:
-        count = float(iterations.strip())
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(count) or count <= 0 or not count.is_integer():
-        return None
-    count = int(count)
-    if direction == "normal":
-        return 1
-    if direction == "reverse":
-        return 0
-    if direction == "alternate":
-        return 1 if count % 2 else 0
-    return 0 if count % 2 else 1
+def frames_between(frames: dict, abrupt: bool) -> dict:
+    """Visibility partway through an iteration, hidden wherever it cannot be ruled out.
+
+    Opacity eased smoothly between a drawn and a transparent endpoint is above 0, and
+    visibility and display stay drawn for the whole interval, so one hidden endpoint
+    is not enough unless the easing can jump to it.
+    """
+    start, end, middle = (frames.get(key, {}) for key in (0, 1, "mid"))
+    return {
+        prop: middle.get(prop, False)
+        or (start.get(prop, False) and end.get(prop, False))
+        or ((abrupt or frames["abrupt"]) and (start.get(prop, False) or end.get(prop, False)))
+        for prop in {*start, *end, *middle}
+    }
+
+
+def frames_after(frames: dict, direction, count, abrupt: bool) -> list:
+    """Keyframe values an animation may stop on after `count` iterations."""
+    directions = ANIMATION_DIRECTION_KEYWORDS if direction is UNKNOWN else {direction}
+    if count is UNKNOWN:
+        return [frames.get(0, {}), frames.get(1, {}), frames_between(frames, abrupt)]
+    if count == "infinite":
+        return [{}]
+    count = float(count)
+    if not math.isfinite(count):
+        return [{}]
+    if not count.is_integer():
+        return [frames_between(frames, abrupt)]
+    found = []
+    for each in directions:
+        # The last iteration plays backwards on `reverse` and every other `alternate` turn.
+        last = max(int(count) - 1, 0)
+        backwards = each.endswith("reverse") != (each.startswith("alternate") and last % 2 == 1)
+        # Zero iterations hold the first frame of the first one.
+        found.append(frames.get(int((count > 0) != backwards), {}))
+    return found
+
+
+def frames_paused(frames: dict, setting: dict, abrupt: bool) -> list:
+    """Keyframe values an animation that never leaves its starting time may show."""
+    duration, delay, fill = setting["duration"], setting["delay"], setting["fill-mode"]
+    first = frames_after(frames, setting["direction"], "0", abrupt)
+    ended = [{}] if fill in ("none", "backwards") else frames_after(
+        frames, setting["direction"], setting["iteration-count"], abrupt)
+    if fill is UNKNOWN:
+        ended = ended + [{}]
+    if delay is UNKNOWN or duration is UNKNOWN:
+        return first + ended + [frames_between(frames, abrupt), {}]
+    if delay > 0:
+        waiting = [{}] if fill in ("none", "forwards") else first
+        return waiting + [{}] if fill is UNKNOWN else waiting
+    count = setting["iteration-count"]
+    if count is UNKNOWN:
+        return first + ended + [frames_between(frames, abrupt)]
+    length = duration * (math.inf if count == "infinite" else float(count)) if duration else 0.0
+    if -delay >= length:
+        return ended
+    if delay == 0:
+        return first
+    return [frames_between(frames, abrupt), *first, *frames_after(
+        frames, setting["direction"], "1", abrupt)] if (-delay / duration).is_integer() \
+        else [frames_between(frames, abrupt)]
 
 
 CSS_NUMBER_RE = re.compile(r"[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?", re.IGNORECASE)
@@ -1876,7 +2115,7 @@ def declares_hidden_animation(css: str, keyframes: dict, locked: frozenset = fro
     `locked`: properties an important declaration fixes on the element. A CSS
     animation cannot override those, so their keyframe values never apply.
     """
-    state = {"name": [], "fill-mode": [], "direction": [], "iteration-count": []}
+    state = {prop: [default] for prop, default in ANIMATION_DEFAULTS.items()}
     important_properties = set()
 
     def remember(prop, values, important):
@@ -1885,49 +2124,51 @@ def declares_hidden_animation(css: str, keyframes: dict, locked: frozenset = fro
         if important:
             important_properties.add(prop)
 
-    def shorthand_parts(value, important):
-        if CSS_CUSTOM_IDENT_RE.fullmatch(value) and decode_css_escapes(value).lower() in CSS_WIDE_KEYWORDS:
-            for prop, default in zip(state, ([None], ["none"], ["normal"], ["1"])):
-                remember(prop, default, important)
-            return
-        specs = split_css_commas(value)
-        if specs is None:
-            return
-        names, fills, directions, counts = [], [], [], []
-        for spec in specs:
-            parsed = parse_single_animation(spec)
-            if parsed is None:
-                return
-            name, fill, direction, count = parsed
-            names.append(name)
-            fills.append(fill)
-            directions.append(direction)
-            counts.append(count)
-        for prop, values in zip(state, (names, fills, directions, counts)):
-            remember(prop, values, important)
-
+    abrupt = False
     for prop, value, important in css_declarations(css):
         prop = prop.removeprefix("-webkit-")
+        if prop.startswith("animation"):
+            abrupt = abrupt or bool(ABRUPT_EASING_RE.search(value))
         if prop == "animation":
-            shorthand_parts(value, important)
+            if CSS_CUSTOM_IDENT_RE.fullmatch(value) \
+                    and decode_css_escapes(value).lower() in CSS_WIDE_KEYWORDS:
+                for longhand in state:
+                    remember(longhand, parse_animation_longhand(longhand, value), important)
+                continue
+            settings = [parse_single_animation(spec) for spec in split_css_commas(value) or [""]]
+            if None not in settings:
+                for longhand in state:
+                    remember(longhand, [setting[longhand] for setting in settings], important)
         elif prop.startswith("animation-") and (longhand := prop.removeprefix("animation-")) in state:
             parsed = parse_animation_longhand(longhand, value)
             if parsed is not None:
                 remember(longhand, parsed, important)
 
-    names = state["name"]
+    # Per property, every value the animations may leave (True hides). A setting that is
+    # not known contributes each value it could give, so a possible hide fails closed.
     retained = {}
-    for index, name in enumerate(names):
-        fill = state["fill-mode"][index % len(state["fill-mode"])] if state["fill-mode"] else "none"
-        if name is None or name not in keyframes or fill not in {"forwards", "both"}:
-            continue
-        direction = state["direction"][index % len(state["direction"])] if state["direction"] else "normal"
-        count = state["iteration-count"][index % len(state["iteration-count"])] if state["iteration-count"] else "1"
-        endpoint = animation_terminal_direction(direction, count)
-        if endpoint is not None:
-            # Later animations replace the values of properties they also animate.
-            retained.update(keyframes[name].get(endpoint, {}))
-    return any(hidden for prop, hidden in retained.items() if prop not in locked)
+    for index, name in enumerate(state["name"]):
+        setting = {prop: values[index % len(values)] for prop, values in state.items()}
+        named = list(keyframes.values()) if name is UNKNOWN else [keyframes.get(name)]
+        outcomes = [{}] if name is UNKNOWN else []
+        for frames in named:
+            if frames is None:
+                continue
+            if setting["play-state"] != "running":
+                outcomes += frames_paused(frames, setting, abrupt)
+            if setting["play-state"] != "paused":
+                if setting["fill-mode"] in ("forwards", "both", UNKNOWN):
+                    outcomes += frames_after(
+                        frames, setting["direction"], setting["iteration-count"], abrupt)
+                if setting["fill-mode"] not in ("forwards", "both"):
+                    outcomes.append({})
+        for prop in {prop for outcome in outcomes for prop in outcome}:
+            values = {outcome[prop] for outcome in outcomes if prop in outcome}
+            # Later animations replace the values of properties they always animate.
+            if any(prop not in outcome for outcome in outcomes):
+                values |= retained.get(prop, set())
+            retained[prop] = values
+    return any(True in values for prop, values in retained.items() if prop not in locked)
 
 
 def animation_selector_rules(source: str, keyframes: dict, document=None) -> list:

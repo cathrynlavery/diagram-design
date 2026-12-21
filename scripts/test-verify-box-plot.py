@@ -1749,6 +1749,77 @@ def run_cases(h: Harness) -> int:
             shipped_with(styled(rules)),
             1, "never drawn",
         )
+    vanish_to = "@keyframes vanish { to { opacity: 0 } } "
+    gone = "@keyframes vanish { from { opacity: 0 } to { opacity: 0 } } "
+    fade_in = "@keyframes vanish { from { opacity: 0 } to { opacity: 1 } } "
+    for label, frames, declarations in (
+        ("a name starting with a hyphen", "@keyframes -vanish { to { opacity: 0 } } ",
+         "animation: -vanish 1s forwards"),
+        ("a name starting with two hyphens", "@keyframes --vanish { to { opacity: 0 } } ",
+         "animation: --vanish 1s forwards"),
+        ("calc() opacity 0", "@keyframes vanish { to { opacity: calc(0) } } ",
+         "animation: vanish 1s forwards"),
+        ("nested math opacity 0",
+         "@keyframes vanish { to { opacity: clamp(0, min(1, 2) - 1, calc(3 * (1 + 1))) } } ",
+         "animation: vanish 1s forwards"),
+        ("calc() opacity of mixed units, which is invalid",
+         "@keyframes vanish { to { opacity: 0; opacity: calc(1 + 50%) } } ",
+         "animation: vanish 1s forwards"),
+        ("an unresolved opacity", "@keyframes vanish { to { opacity: var(--end) } } ",
+         "animation: vanish 1s forwards"),
+        ("an inherited fill mode", vanish_to,
+         "animation: vanish 1s; animation-fill-mode: inherit"),
+        ("an inherited direction", fade_in,
+         "animation: vanish 1s forwards; animation-direction: inherit"),
+        ("an inherited animation", vanish_to, "animation: inherit"),
+        ("a fractional count between hidden endpoints", gone,
+         "animation: vanish 1s 1.5 forwards"),
+        ("a fractional count with a step easing", vanish_to,
+         "animation: vanish 1s step-start 1.5 forwards"),
+        ("a calc() count longhand", vanish_to,
+         "animation: vanish 1s forwards; animation-iteration-count: calc(1)"),
+        ("a calc() count in the shorthand", fade_in,
+         "animation: vanish 1s alternate calc(1 + 1) forwards"),
+        ("a zero count from a hidden first frame", fade_in, "animation: vanish 1s 0 forwards"),
+        ("pausing on a hidden first frame", fade_in, "animation: vanish 1s paused"),
+        ("a play-state longhand pausing on a hidden first frame", fade_in,
+         "animation: vanish 1s; animation-play-state: paused"),
+        ("pausing after a negative delay skips to the end", vanish_to,
+         "animation: vanish 1s -2s forwards paused"),
+        ("a later running play state", vanish_to,
+         "animation: vanish 1s forwards paused; animation-play-state: running"),
+        ("an invalid one-stop linear() that is dropped", vanish_to,
+         "animation: vanish 1s forwards; animation: 1s linear(1) forwards"),
+    ):
+        h.expect_findings(
+            "%s still reports the hidden mark" % label,
+            shipped_with(styled(frames + median_selector + "{ " + declarations + " }")),
+            1, "never drawn",
+        )
+    for label, frames, declarations in (
+        ("calc() opacity 1 after opacity 0",
+         "@keyframes vanish { to { opacity: 0; opacity: calc(1) } } ",
+         "animation: vanish 1s forwards"),
+        ("a percentage calc() opacity", "@keyframes vanish { to { opacity: calc(100% / 2) } } ",
+         "animation: vanish 1s forwards"),
+        ("a CSS-wide fill mode that resets to none", vanish_to,
+         "animation: vanish 1s forwards; animation-fill-mode: unset"),
+        ("a fractional count partway through a smooth fade", vanish_to,
+         "animation: vanish 1s 1.5 forwards"),
+        ("a calc() count that ends on the drawn frame", fade_in,
+         "animation: vanish 1s forwards; animation-iteration-count: calc(1)"),
+        ("pausing on a drawn first frame", vanish_to, "animation: vanish 1s forwards paused"),
+        ("a play-state longhand pausing on a drawn first frame", vanish_to,
+         "animation: vanish 1s forwards; animation-play-state: paused"),
+        ("pausing before a delay without a backwards fill", fade_in,
+         "animation: vanish 1s 1s forwards paused"),
+        ("a two-stop linear() that names no animation", vanish_to,
+         "animation: vanish 1s forwards; animation: 1s linear(0, 1) forwards"),
+    ):
+        h.expect_clean(
+            "%s leaves the mark visible" % label,
+            shipped_with(styled(frames + median_selector + "{ " + declarations + " }")),
+        )
     h.expect_findings(
         "animation-direction longhand is read independently",
         shipped_with(styled(
