@@ -390,15 +390,22 @@ def submit(draft: dict) -> int:
     return 0
 
 
-def print_draft(draft: dict, duplicates: list | None) -> None:
+def print_draft(draft: dict, *, check_duplicates: bool) -> None:
     print(f"Title: {draft['title']}")
     print(f"Labels: {', '.join(draft['labels'])}")
     print("Body:")
     print(draft["body"])
     scrubbed = ", ".join(f"{count} {kind}" for kind, count in sorted(draft["scrubbed"].items()))
     print(f"Scrubbed: {scrubbed or 'nothing'}")
-    if duplicates is None:
+    if not check_duplicates:
         print("Duplicate check skipped. Use --check-duplicates with gh to search GitHub.")
+        return
+    if not keywords(draft["title"]):
+        print("Duplicate check skipped. Add a descriptive word to the title.")
+        return
+    duplicates = find_duplicates(draft["title"])
+    if duplicates is None:
+        print("Duplicate search failed. Check that gh is installed and signed in with gh auth status.")
     elif duplicates:
         print("Possible duplicates (comment on one of these instead if it is the same problem):")
         for issue in duplicates:
@@ -449,7 +456,7 @@ def main(argv: list | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print_draft(draft, find_duplicates(draft["title"]) if args.check_duplicates else None)
+    print_draft(draft, check_duplicates=args.check_duplicates)
     if args.submit:
         print()
         return submit(draft)
