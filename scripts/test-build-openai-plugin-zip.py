@@ -449,16 +449,44 @@ def main() -> int:
         result = run("--root", str(root), "--check")
         check("skills at the repository root fails", result.returncode == 1, result.stdout + result.stderr)
 
-        # A truncated PNG is reported, not a traceback.
-        truncated = png(64, 64)[:20]
-        root = fixture(tmp, "truncated-png", interface(), logo=truncated)
+        # A PNG whose structure is incomplete is reported, not a traceback, and
+        # never passes on the strength of a well-formed header alone.
+        full = png(64, 64)
+        ihdr_end = 8 + 8 + 13 + 4  # signature, chunk header, IHDR body, CRC
+        iend = full[-12:]
+        empty_idat = struct.pack(">I", 0) + b"IDAT" + struct.pack(">I", zlib.crc32(b"IDAT"))
+        broken_pngs = {
+            "empty": b"",
+            "signature-only": full[:8],
+            "mid-ihdr": full[:20],
+            "ihdr-length-field": full[:24],
+            "mid-ihdr-crc": full[: ihdr_end - 2],
+            "ihdr-only": full[:ihdr_end],
+            "no-idat": full[:ihdr_end] + iend,
+            "empty-idat": full[:ihdr_end] + empty_idat + iend,
+            "mid-idat": full[: ihdr_end + 12],
+            "no-iend": full[:-12],
+            "mid-iend": full[:-1],
+            "zero-width": png(0, 64),
+        }
+        for label, data in broken_pngs.items():
+            root = fixture(tmp, f"broken-png-{label}", interface(), logo=data)
+            result = run("--root", str(root), "--check")
+            output = result.stdout + result.stderr
+            check(
+                f"{label} PNG is reported cleanly",
+                result.returncode == 1
+                and "Traceback" not in output
+                and "interface.logo file assets/logo.png is not a valid PNG" in output,
+                output,
+            )
+        root = fixture(tmp, "complete-png", interface(), logo=full)
         result = run("--root", str(root), "--check")
-        output = result.stdout + result.stderr
-        check(
-            "truncated PNG is reported cleanly",
-            result.returncode == 1 and "Traceback" not in output and "logo" in output,
-            output,
-        )
+        check("complete PNG passes", result.returncode == 0, result.stdout + result.stderr)
+        mixed = full[:ihdr_end] + empty_idat + full[ihdr_end:]
+        root = fixture(tmp, "mixed-idat-png", interface(), logo=mixed)
+        result = run("--root", str(root), "--check")
+        check("empty IDAT beside image data passes", result.returncode == 0, result.stdout + result.stderr)
 
         # Symlinks would ship as text files holding their target path.
         if hasattr(os, "symlink"):

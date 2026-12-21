@@ -47,7 +47,8 @@ Nine invariants:
    hidden (display none, visibility hidden, zero opacity) or sits inside a
    hidden ancestor or a non-rendered container (<defs>, <symbol>, <marker>,
    <mask>, <clipPath>, <pattern>) is refused: a seat readers cannot see
-   must not count toward a span. So is a <style> rule that hides or resets
+   must not count toward a span. An import needs a visible stroke to count.
+   The checker also refuses a <style> rule that hides or resets
    (display, visibility, zero opacity, zero stroke width or the all
    shorthand) when its subject can match an <svg> holding a checked mark,
    anything inside it or anything around it (by type, class, id or attribute
@@ -159,6 +160,28 @@ DEFAULT_ACCENTS = {(191, 69, 32), (240, 138, 89)}
 COLOR_ACCENT_RE = re.compile(r"--color-accent\s*:\s*(?P<value>[^;}]+)", re.IGNORECASE)
 HEX_RE = re.compile(r"#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})", re.IGNORECASE)
 RGB_RE = re.compile(r"rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)", re.IGNORECASE)
+
+
+def invisible_stroke(value: str) -> bool:
+    """Check literal paint before rgb_of discards the alpha channel."""
+    text = blank_comments_outside_strings(value).strip().casefold()
+    if text in ("none", "transparent"):
+        return True
+    found = HEX_RE.fullmatch(text)
+    if found:
+        digits = found.group(1)
+        return ((len(digits) == 4 and digits.endswith("0"))
+                or (len(digits) == 8 and digits.endswith("00")))
+    if text.startswith(("rgb(", "rgba(")):
+        if not text.endswith(")"):
+            return True
+        # Both names allow a fourth comma-separated channel or a slash alpha.
+        channels, slash, alpha = text[:-1].partition("/")
+        if slash:
+            return alpha.strip() == "none" or invisible_amount(alpha)
+        if channels.count(",") == 3:
+            return invisible_amount(channels.rsplit(",", 1)[1])
+    return False
 
 
 def rgb_of(value: str):
@@ -732,6 +755,13 @@ def parse_arcs(source: str, findings: list, name: str) -> list:
                 "style, so the one-accent rule can be checked"
                 % (where, attrs["data-from"], attrs["data-to"], stroke,
                    ", class/style set" if ("class" in attrs or "style" in attrs) else "")
+            )
+            continue
+        if invisible_stroke(stroke):
+            findings.append(
+                "%s: arc %s→%s has an invisible stroke %r — use a visible "
+                "color to draw the import"
+                % (where, attrs["data-from"], attrs["data-to"], stroke)
             )
             continue
         fill = (attrs.get("fill") or "").strip().casefold()
