@@ -56,7 +56,7 @@
       <desc id="swimlane-long-desc">Vertical swimlane diagram with four lanes: Requester, Budget Owner, Procurement and Finance. A requisition is raised, budget approved, the vendor validated, the purchase order created, an above-limit approval obtained, the order sent, goods confirmed and the invoice paid. Faint lane names repeat down each lane so the owner stays visible while scrolling.</desc>
         <defs>
           <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
-            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+            <circle cx="1" cy="1" r="0.9" fill="#2d3142" fill-opacity="0.10"/>
           </pattern>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -64,13 +64,13 @@
         <rect width="100%" height="100%" fill="#f5f5f5"/>
         <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
         <!-- Lane dividers (vertical lanes, each 230 wide, 1200 long) -->
-        <line x1="40"  y1="100" x2="40"  y2="1300" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
-        <line x1="270" y1="100" x2="270" y2="1300" stroke="rgba(45,49,66,0.10)" stroke-width="1"/>
-        <line x1="500" y1="100" x2="500" y2="1300" stroke="rgba(45,49,66,0.10)" stroke-width="1"/>
-        <line x1="730" y1="100" x2="730" y2="1300" stroke="rgba(45,49,66,0.10)" stroke-width="1"/>
-        <line x1="960" y1="100" x2="960" y2="1300" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
-        <line x1="40" y1="100"  x2="960" y2="100"  stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
-        <line x1="40" y1="1300" x2="960" y2="1300" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <line x1="40"  y1="100" x2="40"  y2="1300" stroke="#2d3142" stroke-opacity="0.22" stroke-width="1"/>
+        <line x1="270" y1="100" x2="270" y2="1300" stroke="#2d3142" stroke-opacity="0.10" stroke-width="1"/>
+        <line x1="500" y1="100" x2="500" y2="1300" stroke="#2d3142" stroke-opacity="0.10" stroke-width="1"/>
+        <line x1="730" y1="100" x2="730" y2="1300" stroke="#2d3142" stroke-opacity="0.10" stroke-width="1"/>
+        <line x1="960" y1="100" x2="960" y2="1300" stroke="#2d3142" stroke-opacity="0.22" stroke-width="1"/>
+        <line x1="40" y1="100"  x2="960" y2="100"  stroke="#2d3142" stroke-opacity="0.22" stroke-width="1"/>
+        <line x1="40" y1="1300" x2="960" y2="1300" stroke="#2d3142" stroke-opacity="0.22" stroke-width="1"/>
         <!-- Lane headers (full contrast, the real labels) -->
         <text x="52"  y="76" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.18em">REQUESTER</text>
         <text x="282" y="76" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.18em">BUDGET OWNER</text>
@@ -148,15 +148,15 @@
         <rect x="760" y="810" width="170" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="845" y="834" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Approve above limit</text>
         <text x="845" y="850" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">authority check</text>
-        <rect x="760" y="1150" width="170" height="56" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="760" y="1150" width="170" height="56" rx="6" fill="#bf4520" fill-opacity="0.08" stroke="#bf4520" stroke-width="1"/>
         <text x="845" y="1174" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Pay invoice</text>
         <text x="845" y="1190" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">three-way match</text>
         <!-- Legend -->
-        <line x1="40" y1="1328" x2="960" y2="1328" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <line x1="40" y1="1328" x2="960" y2="1328" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
         <text x="40" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
         <rect x="40" y="1360" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="60" y="1368" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Step</text>
-        <rect x="132" y="1360" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="132" y="1360" width="14" height="10" rx="2" fill="#bf4520" fill-opacity="0.08" stroke="#bf4520" stroke-width="1"/>
         <text x="152" y="1368" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Focal outcome</text>
         <line x1="268" y1="1366" x2="296" y2="1366" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
         <text x="304" y="1368" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Handoff</text>
