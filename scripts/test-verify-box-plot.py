@@ -1593,6 +1593,106 @@ def run_cases(h: Harness) -> int:
     ):
         h.expect_clean("%s passes" % title, shipped_with(styled(css)))
 
+    # #487 item 3: a fade that ends a bound mark at opacity 0. Only the plain
+    # case is reported; anything a browser would have to resolve stays quiet.
+    vanish = "@keyframes vanish{to{opacity:0}}"
+    medians = '[data-role="median"]'
+    fade = medians + "{animation:vanish 1s forwards}"
+    for title, swaps, count in (
+        ("every median", [styled(vanish + fade)], 5),
+        ("from/to with easing, delay and both",
+         [styled("@keyframes out{from{opacity:1}to{opacity:0}}"
+                 "line{animation:out .5s ease-in 200ms both}")], 5),
+        ("a selector list", [styled(vanish + medians + ', [data-role="box"]{animation:vanish 1s forwards}')], 5),
+        ("a class on the series group",
+         [styled(vanish + ".gone{animation:vanish 1s forwards}"),
+          (AUTH_G, '<g class="gone" data-name="Auth"')], 1),
+        ("an id on the series group",
+         [styled(vanish + "#auth-series{animation:vanish 1s forwards}"),
+          (AUTH_G, '<g id="auth-series" data-name="Auth"')], 1),
+        ("an inline style on one mark",
+         [styled(vanish), (AUTH_MEDIAN, AUTH_MEDIAN.replace(
+             "<line ", '<line style="animation:vanish 1s forwards" '))], 1),
+    ):
+        h.expect_findings("a plain fade on %s is %d finding(s)" % (title, count),
+                          shipped_with(*swaps), count, "fades to opacity 0")
+    for title, css in (
+        ("a repeating fade under prefers-reduced-motion",
+         vanish + "@media (prefers-reduced-motion:reduce){%s{animation:vanish 1s infinite}}" % medians),
+        ("a fade inside @media", vanish + "@media (max-width:1px){%s}" % fade),
+        ("a fade inside @supports inside @media",
+         vanish + "@media screen{@supports (display:grid){%s}}" % fade),
+        ("a fade cancelled under prefers-reduced-motion",
+         vanish + fade + "@media (prefers-reduced-motion:reduce){%s{animation:none}}" % medians),
+        ("keyframes inside @media", "@media print{%s}" % vanish + fade),
+        ("keyframes redefined later", vanish + fade + "@keyframes vanish{to{opacity:1}}"),
+        ("a fade-in", "@keyframes vanish{from{opacity:0}to{opacity:1}}" + fade),
+        ("a fade to half", "@keyframes vanish{to{opacity:.5}}" + fade),
+        ("a variable opacity", "@keyframes vanish{to{opacity:var(--o)}}" + fade),
+        ("a variable duration", vanish + medians + "{animation:vanish var(--t) forwards}"),
+        ("a fade with no fill mode", vanish + medians + "{animation:vanish 1s}"),
+        ("a repeating fade", vanish + medians + "{animation:vanish 1s infinite}"),
+        ("an alternating fade", vanish + medians + "{animation:vanish 1s 2 alternate forwards}"),
+        ("a reversed fade", vanish + medians + "{animation:vanish 1s reverse forwards}"),
+        ("a paused fade", vanish + medians + "{animation:vanish 1s forwards paused}"),
+        ("a longhand override", vanish + fade + medians + "{animation-fill-mode:none}"),
+        ("an important opacity", vanish + fade + medians + "{opacity:1 !important}"),
+        ("a pseudo-class", vanish + medians + ":hover{animation:vanish 1s forwards}"),
+        ("a combinator", vanish + ".missing line{animation:vanish 1s forwards}"),
+        ("a value in another case", vanish + '[data-name="auth"]{animation:vanish 1s forwards}'),
+        ("a class nothing carries", vanish + ".missing{animation:vanish 1s forwards}"),
+        ("a fade held inside brackets",
+         vanish + medians + "{color:rgb(0,0,0;animation:vanish 1s forwards;)}"),
+        ("a fade swallowed by an open string",
+         vanish + medians + "{content:';animation:vanish 1s forwards}"),
+        ("a fade quoted in a string",
+         vanish + medians + '{content:"a;animation:vanish 1s forwards;b"}'),
+        ("a no-break space in the shorthand", vanish + medians + "{animation:vanish\u00a01s forwards}"),
+        ("a vertical tab in the shorthand", vanish + medians + "{animation:vanish\x0b1s forwards}"),
+        ("a no-break space in a keyframe", "@keyframes vanish{to{\u00a0opacity:0}}" + fade),
+        ("keyframes named auto",
+         "@keyframes auto{to{opacity:0}}" + medians + "{animation:auto 1s forwards}"),
+        ("a string after the shorthand", vanish + medians + '{animation:vanish 1s forwards "x"}'),
+        ("a string in a keyframe", '@keyframes vanish{to{opacity:0 "x"}}' + fade),
+        ("brackets opened inside a string",
+         vanish + 'h1{color:(")"";}\n' + fade),
+        ("a linked sheet's import", "@import url(x.css);" + vanish + fade),
+    ):
+        h.expect_clean("%s stays quiet" % title, shipped_with(styled(css)))
+    h.expect_clean(
+        'a fade in a <style media="print"> block stays quiet',
+        shipped_with(("  </style>", '  </style>\n  <style media="print">%s</style>' % (vanish + fade))),
+    )
+    faded = styled(vanish + fade)
+    cancel = medians + "{animation:none !important}"
+    for title, swaps in (
+        ("a second sheet with a title",
+         [("  </style>", '  </style>\n  <style title="a">h1{color:red}</style>\n'
+                         '  <style title="b">%s</style>' % (vanish + fade))]),
+        ('an override closed by "</style >"',
+         [faded, ("  </style>", "  </style>\n  <style>%s</style >" % cancel)]),
+        ("an override between <!-- and -->", [styled(vanish + fade + "\n<!-- %s -->" % cancel)]),
+        ("a sheet shown as text",
+         [("  </style>", "  </style>\n  <textarea><style>%s</style></textarea>" % (vanish + fade))]),
+        ("a no-break space in a class",
+         [styled(vanish + ".gone{animation:vanish 1s forwards}"),
+          (AUTH_G, '<g class="a\u00a0gone" data-name="Auth"')]),
+        ("a faded group with no box",
+         [styled(vanish + ".gone{animation:vanish 1s forwards}"),
+          (AUTH_G, '<g class="gone" display="contents" data-name="Auth"')]),
+        ("a file with a script", [faded, ("  </style>", "  </style>\n  <script></script>")]),
+    ):
+        h.expect_clean("%s stays quiet" % title, shipped_with(*swaps))
+    h.expect_findings(
+        "a linked stylesheet is the only finding, not the fade it might cancel",
+        shipped_with(faded, ("  </style>", '  </style>\n  <link rel="stylesheet" href="motion.css">')),
+        1, "a stylesheet link other than the font link",
+    )
+    h.expect_clean(
+        "a commented-out fade stays quiet",
+        shipped_with(("  </style>", "  </style>\n  <!-- <style>%s</style> -->" % (vanish + fade))),
+    )
+
     for bogus in ("</ g>", "</>"):
         h.expect_findings(
             "a bogus end tag does not break a sibling hide (%s)" % bogus,

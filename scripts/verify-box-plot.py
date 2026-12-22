@@ -82,7 +82,9 @@ Ten invariants:
    bound box, median, whisker or cap whose own stated paint draws it nothing:
    a colour of `none`, or a stroke-width, stroke-opacity or fill-opacity of 0,
    leaves coordinates for a mark no reader sees. A channel the mark does not
-   state may be inherited, so it counts as drawn.
+   state may be inherited, so it counts as drawn. A plain, unconditional CSS
+   fade that ends a mark at opacity 0 is refused too, in a file with no other
+   animation or script; see plain_fade_test().
 
 10. FAIL CLOSED - a file that presents as a box plot but yields fewer than
    three series on three distinct medians is a finding, never a pass. Three
@@ -1108,6 +1110,120 @@ def declares_hidden(css: str, opacities) -> bool:
     return False
 
 
+# A CSS fade can end a bound mark at opacity 0 (#487). Only the plain case is
+# read: every animation declaration in the file is a FADE_RE shorthand naming a
+# fade to 0, in an inline style or a top-level rule. Whichever of those wins, the
+# mark ends at 0, so no cascade, variable or condition is resolved. Anything
+# else, including markup or CSS this cannot read exactly, keeps the check quiet.
+# `animation: <name> <duration> [easing] [delay] forwards|both`, in that order.
+FADE_RE = re.compile(
+    r"\s*animation\s*:\s*([A-Za-z_][\w-]*)\s+(?:\d*\.)?\d+m?s"
+    r"(?:\s+(?:linear|ease|ease-in|ease-out|ease-in-out))?"
+    r"(?:\s+(?:\d*\.)?\d+m?s)?\s+(?:forwards|both)\s*", re.IGNORECASE)
+FADE_FRAMES_RE = re.compile(
+    r"\s*(?:(?:from|0%)\s*\{\s*opacity\s*:\s*[\d.]+\s*;?\s*\}\s*)?"
+    r"(?:to|100%)\s*\{\s*opacity\s*:\s*0\s*;?\s*\}\s*")
+# Words the shorthand reads as a setting, so never a keyframes name.
+ANIMATION_WORDS = set(
+    "none auto default initial inherit unset revert revert-layer revert-rule linear "
+    "ease ease-in ease-out ease-in-out step-start step-end infinite normal reverse "
+    "alternate alternate-reverse forwards backwards both running paused".split())
+ANIMATION_RE = re.compile(r"(?<![\w-])(?:-\w+-)?animation(?:-[a-z-]+)?\s*:", re.IGNORECASE)
+KEYFRAMES_RE = re.compile(r"@(?:-\w+-)?keyframes\s+([^\s{]+)", re.IGNORECASE)
+# One type, .class, #id or [data-name="value"], compared as text with an element.
+FADE_SELECTOR_RE = re.compile(r"""[.#]?[A-Za-z][\w-]*|\[data-[a-z0-9-]+="[^"]*"\]""")
+# A top-level block with at most one level of blocks inside it (@keyframes, @media).
+BLOCK_RE = re.compile(r"([^{}]*)\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}")
+# Strings go first, then brackets. Closed ones holding no `;` or brace swallow nothing.
+QUOTED_RE = re.compile(r""""[^"\n{};]*"|'[^'\n{};]*'""")
+BRACKETED_RE = re.compile(r"""\([^()\[\]{};"']*\)|\[[^()\[\]{};"']*\]""")
+# Markup that runs code or another animation, shows a sheet as text, conditions a
+# sheet, or gives an element no box for opacity to apply to.
+FADE_DOUBT_RE = re.compile(
+    r"<(?:script|template|noscript|textarea|xmp|iframe|noembed|noframes|plaintext"
+    r"|set|animate\w*)\b|</?style(?!>)"
+    r"""|\son[a-z]+\s*=|\bdisplay\s*=\s*["']?\s*contents""", re.IGNORECASE)
+# CSS a text match would misread, or that outranks or voids an animation.
+CSS_DOUBT_RE = re.compile(
+    r"[^\t\n\f\r -~]|[\\&]"
+    r"|(?i:@import|@namespace|\bcontents\b|(?<![\w-])(?:all\s*:|opacity\s*:[^;{}]*!))")
+
+
+def has_loose_delimiter(css: str) -> bool:
+    """True if a bracket or quote is left open, or hides a `;` or a brace."""
+    for span in (QUOTED_RE, BRACKETED_RE, BRACKETED_RE, BRACKETED_RE):
+        css = span.sub("", css)
+    return any(char in css for char in "()[]\"'")
+
+
+def plain_fade_test(raw: str, source: str, document):
+    """A test by source offset: does a plain fade end this SVG element at opacity 0?"""
+    def quiet(_at):
+        return False
+
+    if not ANIMATION_RE.search(source):
+        return quiet
+    styles = list(STYLE_RE.finditer(source))
+    tags = {m.start(): (m.group("tag").lower(), attrs_of(m.group("attrs")))
+            for m in OPEN_TAG_RE.finditer(source)}
+    # Strings stay: blanking them would make an invalid declaration read as a fade.
+    # BLOCK_RE rescans a trailing run from every position, so drop trailing space.
+    sheets = [blank_comments_outside_strings(m.group("body")).rstrip(" \t\n\f\r")
+              for m in styles]
+    inline = {at: blank_comments_outside_strings(attrs.get("style", ""))
+              for at, (_tag, attrs) in tags.items()}
+    texts = sheets + list(inline.values())
+    if (FADE_DOUBT_RE.search(source)
+            # `<!--` hides nothing from CSS, but blank_comments() blanks what follows it.
+            or any("<!--" in m.group("body") for m in STYLE_RE.finditer(raw))
+            or any(m.start() not in document.nodes for m in styles)
+            # A linked sheet this cannot read, which could cancel the fade.
+            or any(tag == "link" and "stylesheet" in attrs.get("rel", "").casefold().split()
+                   and not font_stylesheet(attrs.get("href", "").strip())
+                   for tag, attrs in tags.values())
+            or any(CSS_DOUBT_RE.search(css) or has_loose_delimiter(css) for css in texts)
+            or any("{" in css or "}" in css for css in inline.values())
+            or any(BLOCK_RE.sub("", css).strip() for css in sheets)):
+        return quiet
+    rules = [(prelude.strip(), body) for css in sheets
+             for prelude, body in BLOCK_RE.findall(css)]
+    defined = [name.strip("\"'") for css in sheets for name in KEYFRAMES_RE.findall(css)]
+    fades = set()
+    for prelude, body in rules:
+        named = re.fullmatch(r"@keyframes\s+([A-Za-z_][\w-]*)", prelude)
+        if (named and defined.count(named[1]) == 1 and named[1].lower() not in ANIMATION_WORDS
+                and FADE_FRAMES_RE.fullmatch(body)):
+            fades.add(named[1])
+
+    def fades_in(declarations):
+        matches = map(FADE_RE.fullmatch, declarations.split(";"))
+        return sum(bool(match) and match[1] in fades for match in matches)
+
+    selectors, read = set(), sum(map(fades_in, inline.values()))
+    for prelude, body in rules:
+        parts = [part.strip() for part in prelude.split(",")]
+        found = fades_in(body)
+        if found and "{" not in body and all(map(FADE_SELECTOR_RE.fullmatch, parts)):
+            read += found
+            selectors.update(parts)
+    if read != sum(len(ANIMATION_RE.findall(css)) for css in texts):
+        return quiet
+
+    def faded(at):
+        while at in document.svg_scope:
+            attrs = tags.get(at, ("", {}))[1]
+            names = {document.nodes[at][0], "#" + attrs.get("id", "")}
+            # HTML splits classes on ASCII whitespace only, unlike str.split().
+            names.update("." + name for name in re.split(r"[\t\n\f\r ]+", attrs.get("class", "")))
+            names.update('[%s="%s"]' % item for item in attrs.items())
+            if names & selectors or ANIMATION_RE.search(inline.get(at, "")):
+                return True
+            at = document.nodes[at][2]
+        return False
+
+    return faded
+
+
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
              "meta", "source", "track", "wbr"}
 ANY_TAG_RE = re.compile(
@@ -1456,7 +1572,7 @@ def view_x_span(source: str) -> tuple:
     return 0.0, 1000.0
 
 
-def parse_series(source: str, findings: list, name: str) -> list:
+def parse_series(source: str, findings: list, name: str, raw: str) -> list:
     document = SelectorDocument(source)
     accent_vars = accent_properties(source, document)
     cc_vars = currentcolor_properties(source, document)
@@ -1466,6 +1582,7 @@ def parse_series(source: str, findings: list, name: str) -> list:
     groups = groups_of(source)
     containers = svg_containers_of(source)
     paint_rules = selector_paints(source, document)
+    faded = plain_fade_test(raw, source, document)
     # fail closed: no cascade, so a later rule that restores visibility does not clear a hide
     hide_rules = selector_rules(source, lambda css: declares_hidden(css, ("opacity",)), document)
     label_hide_rules = selector_rules(
@@ -1702,6 +1819,16 @@ def parse_series(source: str, findings: list, name: str) -> list:
                     "checker reads a mark that is never drawn"
                     % (name, line_of(source, body_at + mark.start()),
                        attrs["data-name"], mark.group("tag").lower())
+                )
+            elif drawn and (mattrs.get("data-role") in MARK_ROLES
+                            or "data-outlier" in mattrs) and faded(at):
+                drawn = False
+                findings.append(
+                    "%s:%d: series %r has a bound <%s> that a CSS animation "
+                    "fades to opacity 0 and leaves there — remove the fade, or "
+                    "its forwards/both fill"
+                    % (name, line_of(source, at), attrs["data-name"],
+                       mark.group("tag").lower())
                 )
         whisker_lo, whisker_hi = whisker_lines[0], whisker_hi_lines[0]
         medians = []
@@ -2267,7 +2394,7 @@ def check_source(path: Path, raw: str) -> list:
     source = blank_comments(raw)
     findings: list = []
     name = path.name
-    items = parse_series(source, findings, name)
+    items = parse_series(source, findings, name, raw)
     names_ok = True
     check_names(items, findings, name)
     check_structure(source, items, findings, name)
