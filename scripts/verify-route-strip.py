@@ -258,7 +258,8 @@ def check_painted(nodes, fail):
             fail(node, 'grid.off', 'opacity must be a number above 0')
         # A hollow estimate has no fill, so a mark needs only one of the two.
         mark = 'data-kind' in node.attrs or 'data-pos-m' in node.attrs
-        if (mark and node.tag != 'g' and unpainted(node, 'fill') and unpainted(node, 'stroke')
+        drawn = shape_of(node) if mark else None
+        if (drawn and unpainted(drawn, 'fill') and unpainted(drawn, 'stroke')
                 or node.tag == 'text' and unpainted(node, 'fill')):
             fail(node, 'grid.off', 'paint the mark or label')
         if SPAN.intersection(node.attrs) and unpainted(node, 'fill'):
@@ -451,7 +452,9 @@ def read_breaks(nodes, points, fail):
         printed = [''.join(c.text).strip().replace(',', '')
                    for c in descendants(node)
                    if c.tag == 'text' and c.paint.get('text-anchor') == 'middle']
-        if f'{end - start:.0f}' not in printed:
+        if not any(p == f'{end - start:.0f}'
+                   or number(p) is not None and abs(number(p) - (end - start)) <= .05 + 1e-9
+                   for p in printed):
             fail(node, 'break.range', 'print the omitted length inside the break group')
         breaks.append(Break(start, end, x, x is not None and break_drawn(node, x, crossings), node))
     return breaks
@@ -591,11 +594,13 @@ def check_styles(path, styles, nodes, findings):
             if mark[0] == '{':
                 selectors.append(chunk)
                 continue
-            prop, colon, _ = chunk.partition(':')
+            prop, colon, value = chunk.partition(':')
             rules = [s for s in selectors if not s.startswith('@')]
             name = re.sub(r'^-(webkit|moz|ms|o)-', '', prop.strip().lower())
-            if colon and rules and name in MOVES and may_match(rules[-1], nodes[1:]):
-                fail(f'"{rules[-1]}" may move the strip with {name}')
+            zero = number(value.split('!')[0].strip().removesuffix('%')) == 0
+            if (colon and rules and (name in MOVES or name == 'opacity' and zero)
+                    and may_match(rules[-1], nodes[1:])):
+                fail(f'"{rules[-1]}" may move or hide the strip with {name}')
             if mark[0] == '}' and selectors:
                 selectors.pop()
 

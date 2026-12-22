@@ -361,6 +361,19 @@ class RouteTests(unittest.TestCase):
                     f'data-kind="{kinds[i]}" data-basis="measured" data-pos-m="{100*i}"')
                 self.expect(source, 'marker.kind')
 
+    def test_hidden_and_fractional(self):
+        self.expect(SOURCE.replace('</style>', '[data-kind]{opacity:0}</style>'), 'grid.off')
+        self.expect(SOURCE.replace('</style>', '[data-kind]{opacity:.8}</style>'))
+        grouped = figure().replace(
+            '<circle cx="0" cy="40" r="8" id="s0" data-kind="station" data-basis="measured" '
+            'data-pos-m="0" data-cx="0"/>',
+            '<g id="s0" data-kind="station" data-basis="measured" data-pos-m="0" data-cx="0">'
+            '<circle cx="0" cy="40" r="8"/></g>')
+        self.expect(grouped)
+        self.expect(grouped.replace('r="8"/></g>', 'r="8" fill="none" stroke="none"/></g>'), 'grid.off')
+        fractional = TWO.replace('data-axis-break="40"', 'data-axis-break="40.0"')
+        self.expect(fractional.replace('>40</text>', '>40.0</text>'))
+
     def test_comments(self):
         for opening in ('<!-->', '<!--->', '<!-- text --!>', '<!-- text -->'):
             self.expect(SOURCE.replace('</svg>', opening + '<rect x="3"/><!-- --></svg>'), 'grid.off')
