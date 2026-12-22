@@ -1974,6 +1974,12 @@ def parse_single_animation(spec: str):
             return None
     if ambiguous and count is None:
         count = UNKNOWN
+    if variable and not has_name:
+        # An animation needs a name, so the variable holds it, or every setting if it is alone.
+        if all(value is None for value in (duration, delay, count, direction, fill, play)) \
+                and timing is UNKNOWN:
+            return dict.fromkeys(ANIMATION_DEFAULTS, UNKNOWN)
+        name = UNKNOWN
     if variable and delay is None:
         # A single time is the delay if the variable before it is the duration.
         duration, delay = UNKNOWN if variable_first or duration is None else duration, UNKNOWN
@@ -1997,7 +2003,13 @@ def parse_animation_longhand(longhand: str, value: str):
         return None
     parsed = []
     for part in parts:
-        if longhand == "name":
+        function = split_css_function(part)
+        if longhand in ("name", "fill-mode", "direction", "play-state") \
+                and function is not None and function[0] in ("var", "env"):
+            if not function[1].strip():
+                return None
+            parsed.append(UNKNOWN)
+        elif longhand == "name":
             tokens = animation_tokens(part)
             if tokens is None or len(tokens) != 1:
                 return None
