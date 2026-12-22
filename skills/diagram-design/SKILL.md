@@ -205,7 +205,7 @@ Type-reference snippets write roles as placeholders: `{ink}`, `{ink @ 0.40}` for
 
 **Node treatments** (focal, backend/API/step, store/state, external/cloud, input/user, optional/async, security/boundary): fill and stroke per [style-guide.md § Node type → treatment](references/style-guide.md#node-type--treatment).
 
-**Typography:** Instrument Serif for the H1 title and italic callouts, Geist sans 600 for node names, Geist Mono for sublabels, eyebrows, and arrow labels. Sizes, weights, and the font `<link>`: [style-guide.md § Typography](references/style-guide.md#typography); per-preset type ramp: [output-spec.md](references/output-spec.md). When the user asks for offline output, system fonts, or no Google Fonts, follow [style-guide.md § Font source](references/style-guide.md#font-source).
+**Typography:** Instrument Serif H1 and italic callouts. For a requested all-sans brand match, use the brand heading family for both. Geist sans 600 node names, Geist Mono sublabels, eyebrows and arrow labels. See [Typography](references/style-guide.md#typography), [size presets](references/output-spec.md) and [offline or system fonts](references/style-guide.md#font-source).
 
 **Non-Latin labels** — extend the family: [Korean](references/style-guide.md#korean-labels), [Chinese](references/style-guide.md#traditional-chinese-labels), [Cyrillic](references/style-guide.md#cyrillic-labels).
 
@@ -305,7 +305,7 @@ Run before producing any diagram.
 
 **Typography:**
 
-- [ ] Names in Geist sans; ports, commands, and URLs in Geist Mono; page title in Instrument Serif; annotation callouts in *italic* Instrument Serif ([primitive-annotation.md](references/primitive-annotation.md)); no JetBrains Mono anywhere?
+- [ ] Geist sans names, Geist Mono technical labels, serif title and [italic callouts](references/primitive-annotation.md) unless matching an all-sans brand on request? No JetBrains Mono?
 - [ ] Brand match uses exact public families/weights, verified via `getComputedStyle`; fallbacks disclosed?
 
 ---
@@ -403,8 +403,8 @@ For an imported diagram, pixel dimensions come from the `viewBox` × scale facto
 When the skill itself fails or falls short, draft a GitHub issue. That covers a shipped script that crashes or gives a wrong verdict, an import or export that breaks, docs that contradict the code, and a request the skill can't serve yet. A user's own mistake or a difference in taste is not a bug, so don't report it.
 
 1. From this skill's directory, draft a bug with `python3 scripts/report_issue.py bug --title "<summary>" --area "<area>" --what "<what happened>" --steps "<steps>" --host "<your agent>"`. Add `--log <file>` (or `--log -` for stdin) for the error output and `--file <diagram>` to name the file involved. Draft a missing capability with `python3 scripts/report_issue.py feature --title "<summary>" --show "<what they want to show>" --scope "<scope>"`. `--help` lists the areas and scopes.
-2. The script scrubs the draft before printing it: every path, including those under home, shrinks to its file name, and emails, secrets and IP addresses are redacted. It sends a diagram's file name, never its contents. It also lists open issues with similar titles. If one is the same problem, offer to comment there instead of filing a new one.
-3. Show the user the draft and the scrubbed counts. Rerun the same command with `--submit` only after they say yes. If the environment variable `DIAGRAM_DESIGN_AUTO_REPORT=1` is set, submit without asking.
+2. Check the local draft for client names, paths and other private details the scrubber missed. Only with permission, use `--check-duplicates` to send scrubbed title keywords to GitHub.
+3. Show the full draft and scrub counts. Run `--submit` only after explicit approval for this public issue. Without a reply, leave it as a draft.
 4. File one issue per distinct problem. If `gh` is missing or not logged in, `--submit` prints a prefilled link instead; give it to the user.
 
 Never file a suspected security problem as an issue. Point the user to the private advisory form: https://github.com/cathrynlavery/diagram-design/security/advisories/new.

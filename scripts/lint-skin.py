@@ -30,11 +30,13 @@ CONTROLLER_TEMPLATES = {
 HEX_RE = re.compile(
     r"(?<![\w-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![0-9a-fA-F])"
 )
+# rgb() and rgba() are aliases with an optional alpha (CSS Color 4), so read both.
+# The lookbehind keeps names such as hexToRgb( from reading as a color.
 RGBA_RE = re.compile(
-    r"rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*([^)]+)\)",
+    r"(?<![\w-])rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([^)]+))?\)",
     re.IGNORECASE,
 )
-BLACK_RGB_RE = re.compile(r"rgb\(\s*0\s*,\s*0\s*,\s*0\s*\)", re.IGNORECASE)
+BLACK_RGB_RE = re.compile(r"(?<![\w-])rgba?\(\s*0\s*,\s*0\s*,\s*0\s*\)", re.IGNORECASE)
 SCRIPT_OPEN_RE = re.compile(r"<script\b(?P<attrs>[^>]*)>", re.IGNORECASE | re.DOTALL)
 SCRIPT_BLOCK_RE = re.compile(
     r"<script\b(?P<attrs>[^>]*)>(?P<body>.*?)</script\s*>",
@@ -602,7 +604,7 @@ def lint_text(
 
     for match in RGBA_RE.finditer(text):
         rgb = tuple(int(match.group(index)) for index in (1, 2, 3))
-        if rgb not in rgb_triplets:
+        if rgb not in rgb_triplets and not BLACK_RGB_RE.fullmatch(match.group()):
             add(
                 match.start(),
                 "color",
