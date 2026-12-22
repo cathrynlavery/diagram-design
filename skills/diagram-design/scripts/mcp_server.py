@@ -83,7 +83,8 @@ TOOLS = [
         "name": "export",
         "description": (
             "Export the diagram (the <svg> only) to <name>.svg, <name>.png (2x) or <name>.pdf next to "
-            "the HTML file, replacing a file of that name. Only when the user asks for an export."
+            "the HTML file, replacing a file of that name. Refused while check reports any problem. "
+            "Only when the user asks for an export."
         ),
         "inputSchema": {
             "type": "object",

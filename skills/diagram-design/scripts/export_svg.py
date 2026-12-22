@@ -1155,7 +1155,7 @@ def active_font_links(html: str) -> bool:
         if "rel" not in attr_map or "href" not in attr_map or "disabled" in attr_map:
             continue
         rel_tokens = {tok.casefold() for tok in _decode_attr_value(attr_map["rel"]).split()}
-        if "stylesheet" not in rel_tokens:
+        if "stylesheet" not in rel_tokens or "alternate" in rel_tokens:
             continue
         if _is_google_fonts_url(_decode_attr_value(attr_map["href"])):
             return True
