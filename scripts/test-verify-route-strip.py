@@ -110,6 +110,10 @@ class RouteTests(unittest.TestCase):
             '@media screen{svg text{letter-spacing:9px}}', 'svg { & line { transform:none } }',
             '.a, g > rect{-webkit-transform:scale(2)}', 'line{tr\\61nsform:scale(2)}',
             '@import url(x.css);',
+            'svg [data-span]{transform:translateX(84px)}',
+            'svg [y1="212"]{transform:translateY(20px)}', "line[y1='212']{translate:0 20px}",
+            '[data-span="route-D route-E"]{dx:9px}', '[data-span^="route"]{dx:9px}',
+            'text[data-span][x="516"]{dx:9px}', '[hidden], [data-kind]{display:none}',
         ]:
             with self.subTest(css):
                 self.expect(SOURCE.replace('</style>', css + '</style>'), 'grid.off')
@@ -117,6 +121,9 @@ class RouteTests(unittest.TestCase):
             'h1{transform:translateY(2px)}', '.card text{color:red} .card{transform:none}',
             'text{fill:#000}', 'body::before{width:1px}', '/* line{transform:none} */',
             '@keyframes spin{to{transform:rotate(1turn)}}',
+            '[hidden] { display: none !important; }',
+            '[data-motion-controls][hidden]{display:none !important}',
+            'svg [y1="999"]{transform:none}', 'rect[data-span]{width:1px}',
         ]:
             with self.subTest(css):
                 self.expect(SOURCE.replace('</style>', css + '</style>'))

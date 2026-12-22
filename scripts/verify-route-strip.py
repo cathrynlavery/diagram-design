@@ -529,32 +529,53 @@ def check_axis(root, points, breaks, scale, fail):
             fail(root, 'axis.scale', f'cumulative drift from {p.m:g} to {q.m:g} m exceeds 4 px')
 
 
-def may_match(selector, inside):
-    """False only when the selector's last compound cannot be inside the root."""
+# A whole bracket, quoted values included, and the two forms evaluated: [a], [a="v"].
+BRACKET = re.compile(r'''\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]''')
+ATTRIBUTE = re.compile(r'''\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+))\s*)?\]''')
+
+
+def element_matches(node, compound, brackets):
+    """False only when a simple part of the compound rules this element out."""
+    name = re.match(r'[A-Za-z][\w-]*', compound)
+    if name and name[0].lower() != node.tag:
+        return False
+    if any(c not in node.attrs.get('class', '').split()
+           for c in re.findall(r'\.([\w-]+)', compound)):
+        return False
+    if any(i != node.attrs.get('id') for i in re.findall(r'#([\w-]+)', compound)):
+        return False
+    for index in re.findall('\0(\\d+)', compound):
+        simple = ATTRIBUTE.fullmatch(brackets[int(index)])
+        if not simple:
+            continue  # ^=, flags, namespaces: assume it can match
+        key = simple[1].lower()
+        value = next((v for v in simple.groups()[1:] if v is not None), None)
+        if key not in node.attrs or value not in (None, node.attrs[key]):
+            return False
+    return True
+
+
+def may_match(selector, nodes):
+    """False only when the selector's last compound matches nothing in the strip."""
     if '\\' in selector or '&' in selector:
         return True
-    plain = re.sub(r'\[[^\]]*\]|\([^()]*(?:\([^()]*\))?[^()]*\)', '', selector)
+    brackets = []
+
+    def hold(found):
+        brackets.append(found[0])
+        return f'\0{len(brackets) - 1}'
+
+    plain = BRACKET.sub(hold, selector)
+    plain = re.sub(r'\([^()]*(?:\([^()]*\))?[^()]*\)', '', plain)
     for part in plain.split(','):
         last = (re.split(r'[\s>+~]+', part.strip()) or [''])[-1]
-        if '::' in last:
-            continue
-        name = re.match(r'[A-Za-z][\w-]*', last)
-        if name and name[0].lower() not in TAGS:
-            continue
-        if any(c not in inside['class'] for c in re.findall(r'\.([\w-]+)', last)):
-            continue
-        if any(i not in inside['id'] for i in re.findall(r'#([\w-]+)', last)):
-            continue
-        return True
+        if '::' not in last and any(element_matches(n, last, brackets) for n in nodes):
+            return True
     return False
 
 
 def check_styles(path, styles, nodes, findings):
     """Reject page CSS that may move route-strip content. Not a cascade engine."""
-    inside = {'class': set(), 'id': set()}
-    for node in nodes[1:]:
-        inside['class'].update(node.attrs.get('class', '').split())
-        inside['id'].add(node.attrs.get('id'))
     for line, source in styles:
         css = re.sub(r'/\*.*?\*/', ' ', blank_css_strings(source), flags=re.S)
 
@@ -573,7 +594,7 @@ def check_styles(path, styles, nodes, findings):
             prop, colon, _ = chunk.partition(':')
             rules = [s for s in selectors if not s.startswith('@')]
             name = re.sub(r'^-(webkit|moz|ms|o)-', '', prop.strip().lower())
-            if colon and rules and name in MOVES and may_match(rules[-1], inside):
+            if colon and rules and name in MOVES and may_match(rules[-1], nodes[1:]):
                 fail(f'"{rules[-1]}" may move the strip with {name}')
             if mark[0] == '}' and selectors:
                 selectors.pop()
