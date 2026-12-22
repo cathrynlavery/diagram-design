@@ -61,6 +61,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills/diagram-design/SKILL.md"
+VISUAL_GUIDE = SKILL.parent / "references/visual-type-guide.md"
 GALLERY = ROOT / "skills/diagram-design/assets/index.html"
 ASSET_DIR = ROOT / "skills/diagram-design/assets"
 README = ROOT / "README.md"
@@ -321,10 +322,9 @@ def frontmatter_description(markdown: str) -> str:
 
 def selection_table_types(markdown: str) -> list[str]:
     start = markdown.find("### Visual-type guide")
-    end = markdown.find("Rules of thumb", start)
-    if start < 0 or end < 0:
+    if start < 0:
         return []
-    names = re.findall(r"^\|[^|]*\|\s*\*\*([^*]+)\*\*\s*\|", markdown[start:end], re.MULTILINE)
+    names = re.findall(r"^\|[^|]*\|\s*\*\*([^*]+)\*\*\s*\|", markdown[start:], re.MULTILINE)
     return [name.strip() for name in names]
 
 
@@ -344,7 +344,7 @@ def check_description(errors: list[str]) -> None:
     if not description:
         errors.append("SKILL.md frontmatter description is missing")
         return
-    types = selection_table_types(markdown)
+    types = selection_table_types(VISUAL_GUIDE.read_text(encoding="utf-8"))
     if len(types) != VISUAL_TYPE_COUNT:
         errors.append(
             f"expected {VISUAL_TYPE_COUNT} visual types in the selection table; found {len(types)}"
@@ -841,6 +841,7 @@ COUNT_SURFACES = (
     Path("README.md"),
     Path("CONTRIBUTING.md"),
     Path("skills/diagram-design/SKILL.md"),
+    Path("skills/diagram-design/references/visual-type-guide.md"),
     Path("skills/diagram-design/references/onboarding.md"),
     Path("skills/diagram-design/references/semantic-patterns.md"),
 )
@@ -1459,6 +1460,9 @@ def check_type_ramp_surfaces(errors: list[str], root: Path) -> None:
 # not stand in for it. The checks above follow the content there, and this
 # keeps agents following too.
 SPLIT_ROUTES = (
+    ("## 3.", "references/visual-type-guide.md"),
+    ("## 4.", "references/drawing-checklist.md"),
+    ("## 9.", "references/drawing-checklist.md"),
     ("## 5.", "references/style-guide.md#node-type--treatment"),
     ("## 5.", "references/style-guide.md#typography"),
     ("## 6.", "references/primitives-core.md"),
@@ -1467,6 +1471,7 @@ SPLIT_ROUTES = (
     ("## 7.", "references/layout-budget.md#complexity-budget-per-diagram"),
     ("## 8.", "references/layout-budget.md#summary-card-pattern"),
     ("## 12.", "references/primitives-core.md#accessible-svg-contract"),
+    ("## 13.", "references/reporting.md"),
 )
 LINK_TARGET = re.compile(r"\]\(([^)\s]+)")
 
@@ -1628,7 +1633,7 @@ def check_manifest_descriptions(errors: list[str], root: Path) -> None:
     description = normalized(frontmatter_description(markdown))
     if not description:
         return
-    types = selection_table_types(markdown)
+    types = selection_table_types(VISUAL_GUIDE.read_text(encoding="utf-8"))
     for relative, keys in MANIFEST_DESCRIPTIONS:
         path = root / relative
         if not path.exists():

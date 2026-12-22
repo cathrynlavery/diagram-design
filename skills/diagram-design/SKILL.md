@@ -86,64 +86,7 @@ For behavior, state, enforcement, risk or distance, load [`references/semantic-p
 
 The pattern owns semantic primitives and its tighter budget; the type owns layout grammar. Use [`references/animation.md`](references/animation.md) only when motion is requested or materially clarifies ordered change; static remains the default.
 
-### Visual-type guide (54)
-
-| If you're showing… | Use | Reference |
-|---|---|---|
-| Components + connections in one snapshot; nested admin vs traffic scopes | **Architecture** | [type-architecture.md](references/type-architecture.md) |
-| Structural change between synchronized Before / After topologies, with a Changes ledger | **Architecture delta** | [type-architecture-delta.md](references/type-architecture-delta.md) |
-| Legacy IT landscape by phase or department; shows the *before* state | **IT current-state** | [type-it-state.md](references/type-it-state.md) |
-| Decision logic with branches | **Flowchart** | [type-flowchart.md](references/type-flowchart.md) |
-| Time-ordered messages between actors | **Sequence** | [type-sequence.md](references/type-sequence.md) |
-| States + transitions + guards | **State machine** | [type-state.md](references/type-state.md) |
-| Entities + fields + relationships | **ER / data model** | [type-er.md](references/type-er.md) |
-| A short ordered method with numbered stages, icons, and brief explanations | **Steps** | [type-steps.md](references/type-steps.md) |
-| Events positioned in time | **Timeline** | [type-timeline.md](references/type-timeline.md) |
-| Branching models, release and hotfix flows, backports, rebase vs merge | **Git graph** | [type-git-graph.md](references/type-git-graph.md) |
-| Cross-functional process with handoffs | **Swimlane** | [type-swimlane.md](references/type-swimlane.md) |
-| Two-axis positioning / prioritization | **Quadrant** | [type-quadrant.md](references/type-quadrant.md) |
-| Multiple entities scored across 3–5 quantitative criteria | **Radar / Spider** | [type-radar.md](references/type-radar.md) |
-| One quantitative series across cyclic categories; angle=category, radius=magnitude | **Polar chart** | [type-polar.md](references/type-polar.md) |
-| Reinforcing cycle; the last step feeds the first and a hub accumulates state | **Loop** | [type-loop.md](references/type-loop.md) |
-| Hierarchy through containment / scope | **Nested** | [type-nested.md](references/type-nested.md) |
-| Parent → children relationships | **Tree** | [type-tree.md](references/type-tree.md) |
-| Human/agent/team ownership, reporting, routing, escalation | **Org chart** | [type-org-chart.md](references/type-org-chart.md) |
-| Stacked abstraction levels | **Layer stack** | [type-layers.md](references/type-layers.md) |
-| Parts of one object pulled apart along one axis: a teardown, an unboxing, assembly order | **Exploded axonometric** | [type-exploded.md](references/type-exploded.md) |
-| One floor or site seen from above at an angle: rooms with furniture, buildings by phase | **Axonometric plan** | [type-axonometric-plan.md](references/type-axonometric-plan.md) |
-| Overlap between sets | **Venn** | [type-venn.md](references/type-venn.md) |
-| Ranked hierarchy or conversion drop-off | **Pyramid / funnel** | [type-pyramid.md](references/type-pyramid.md) |
-| Quantitative comparison across categories | **Bar chart** | [type-bar.md](references/type-bar.md) |
-| A start total bridged to an end total by signed contributions (budget bridge, headcount deltas) | **Waterfall** | [type-waterfall.md](references/type-waterfall.md) |
-| Part-of-whole where the relative sizes are the story | **Treemap** | [type-treemap.md](references/type-treemap.md) |
-| Cross-tabulated data; fill encodes value per cell | **Heatmap** | [type-heatmap.md](references/type-heatmap.md) |
-| Continuous trends over time, change between exactly two states (slopegraph), one distribution per series (ridgeline), or rank movement across several snapshots (bump) | **Line chart** | [type-line.md](references/type-line.md) |
-| Tasks and phases on a timeline | **Gantt** | [type-gantt.md](references/type-gantt.md) |
-| Correlation or distribution of two variables; bubble (three variables), beeswarm (one variable, dot per item), and box plot (five-number summary per group) variants | **Scatter plot** | [type-scatter.md](references/type-scatter.md) |
-| End-to-end data stack on a container cluster | **High-Level** | [type-high-level.md](references/type-high-level.md) |
-| Multi-actor sequential process with data handoffs | **Process** | [type-process.md](references/type-process.md) |
-| Multi-tier data storage with quality levels and access policies | **Medallion** | [type-medallion.md](references/type-medallion.md) |
-| Role-scoped data flow: who does what at each pipeline step | **Data flow** | [type-data-flow.md](references/type-data-flow.md) |
-| Integration topology of a data platform — sources → core → consumers | **DP integration** | [type-dp-integration.md](references/type-dp-integration.md) |
-| Per-role / per-component access permissions matrix | **DP security matrix** | [type-dp-security-matrix.md](references/type-dp-security-matrix.md) |
-| A quantity splitting and merging across stages, band width = amount | **Sankey** | [type-sankey.md](references/type-sankey.md) |
-| Causes of one observed effect, grouped by category (root-cause analysis) | **Fishbone** | [type-fishbone.md](references/type-fishbone.md) |
-| Value chain against evolution — what to build, buy, and what is moving | **Wardley map** | [type-wardley.md](references/type-wardley.md) |
-| Work-in-progress by state, with WIP limits and blocked items | **Kanban** | [type-kanban.md](references/type-kanban.md) |
-| What a person does across stages of an experience, and how it feels | **User journey** | [type-journey.md](references/type-journey.md) |
-| What the customer does vs what the service hides, across stages, with a line of visibility | **Service blueprint** | [type-service-blueprint.md](references/type-service-blueprint.md) |
-| Where software runs — zones, hosts, artifacts, replicas, ports | **Deployment** | [type-deployment.md](references/type-deployment.md) |
-| What depends on what, with fan-in and cycles a tree cannot express; arc diagram (nodes on a line, height is skip-span) variant | **Dependency graph** | [type-dependency.md](references/type-dependency.md) |
-| Classes with operations, inheritance, composition (other UML routes elsewhere) | **UML class** | [type-uml-class.md](references/type-uml-class.md) |
-| Narrative backbone sliced into releases, with the cut line | **Story map** | [type-story-map.md](references/type-story-map.md) |
-| Physical tables: SQL types, constraints, indexes, column-level FKs | **Database schema** | [type-db-schema.md](references/type-db-schema.md) |
-| A biological process as a bipartite species/process graph | **SBGN** | [type-sbgn.md](references/type-sbgn.md) |
-| Source requirements, design elements, and tests linked by stable IDs, with gaps explicit | **Requirement traceability** | [type-requirement-traceability.md](references/type-requirement-traceability.md) |
-| Commands, resulting events, and read models across ordered stages | **Event modeling** | [type-event-modeling.md](references/type-event-modeling.md) |
-| One bounded whole counted in equal discrete units out of 100 | **Unit Grid** | [type-unit-grid.md](references/type-unit-grid.md) |
-| Task precedence, critical paths and total float from durations | **Schedule network** | [type-schedule-network.md](references/type-schedule-network.md) |
-| Fixed-width packet fields positioned and sized by bit offsets and lengths | **Packet structure** | [type-packet-structure.md](references/type-packet-structure.md) |
-| People and paperwork through an administrative procedure: handoffs, delays, inspections, filing (AFMAN 38-102 symbols) | **Procedure chart** | [type-procedure-chart.md](references/type-procedure-chart.md) |
+Load the [visual-type guide](references/visual-type-guide.md) to choose the layout.
 
 Rules of thumb:
 
@@ -161,27 +104,7 @@ Before rendering, state the plan in one short message: the chosen visual type (a
 
 ## 4. Universal Anti-patterns
 
-These mark "AI slop" schematics of any type:
-
-| Anti-pattern | Why it fails |
-|---|---|
-| Dark mode + cyan/purple glow | Looks "technical" without design decisions |
-| JetBrains Mono as blanket "dev" font | Mono is for *technical* content — ports, commands, URLs. Names go in Geist sans. |
-| Identical boxes for every node | Erases hierarchy |
-| Legend floating inside the diagram area | Collides with nodes |
-| Arrow labels with no masking rect | Bleeds through the line |
-| Vertical `writing-mode` text on arrows | Unreadable |
-| 3 equal-width summary cards as default | Generic grid — vary widths |
-| Shadow on any element | Shadows are out. Borders are in. |
-| `rounded-2xl` on boxes | Max radius 6–10px or none |
-| Coral on every "important" node | Coral is 1–2 editorial accents, not a signaling system |
-| Hidden-by-default disclosure (hover or `:target` panels) | The default, no-interaction frame must carry every fact; PNG export, print, and embeds capture only that frame (nested `<title>` excepted — see [animation.md](references/animation.md)) |
-| Reproducing Mermaid's renderer layout | Imports automatic spacing and routing instead of making an editorial layout |
-| Any breach of the six §6 connector rules | Automatic fail: diagonal slants, labels touching their stroke, masks clipped by a later node, overlapping paths, shared attach points, transit behind a non-endpoint box |
-
-Type-specific anti-patterns live in each type reference linked in the guide.
-
----
+Before drawing, load the [drawing checklist](references/drawing-checklist.md): anti-patterns, primitives, and the §9 taste gate.
 
 ## 5. Design System
 
@@ -216,18 +139,7 @@ Type-reference snippets write roles as placeholders: `{ink}`, `{ink @ 0.40}` for
 
 ## 6. Core SVG Primitives
 
-Universal building blocks. Type-specialized primitives (lifeline, activation bar, region) live in the relevant type reference linked in the guide. Optional primitives:
-
-- Editorial callouts → [primitive-annotation.md](references/primitive-annotation.md)
-- Hand-drawn variant → [primitive-sketchy.md](references/primitive-sketchy.md)
-- Icon set (laptop, server, DB, K8s, Docker, AWS, …) → [primitive-icons.md](references/primitive-icons.md). Browse the gallery at [`assets/icons.html`](assets/icons.html).
-- Terminal / CLI-window variant → [primitive-terminal.md](references/primitive-terminal.md)
-- Optional explanatory motion → [animation.md](references/animation.md)
-
-Exact markup (background, dotted paper, markers, node box, arrow label, legend) and the long form of each connector rule: [`references/primitives-core.md`](references/primitives-core.md). The static templates (`template.html`, `template-dark.html`, `template-full.html`) already define the background and the `arrow`, `arrow-accent`, and `arrow-link` markers; `template-motion.html` defines only its own prefixed marker, so add the others from primitives-core.md when a motion diagram needs them.
-
-- **Arrows:** `muted` by default, `accent` for the headline path, `link` for HTTP/API and external calls, dashed `5,4` for optional, passive, return, or async. Draw arrows before boxes so lines sit behind nodes.
-- **Node box:** an opaque paper mask rect, then the styled box at `rx=6`, a rectangular type tag at `rx=2` (not a pill), the name in Geist 600, and a Geist Mono sublabel.
+Exact markup and optional primitives: [primitives-core.md](references/primitives-core.md) and the drawing checklist.
 
 ### Mandatory connector rules
 
@@ -239,8 +151,6 @@ Non-negotiable, and §9 checks each one. Full text and edge cases: [primitives-c
 4. **Fan attach points.** Connectors on one box edge each get their own point at `L * k / (N + 1)`, 12px or more apart (8px on very small boxes).
 5. **No transit behind a non-endpoint box.** Reroute. Only when the box is geometrically unavoidable: dashed stroke (`4,3`), label at the visible end, no marker on the intervening box.
 6. **Mask before node.** A label mask must not overlap a node drawn after it; badge masks fully inside a node and masks over earlier zones are fine. From the installed skill directory, verify with `python3 scripts/verify_geometry.py <file>`.
-
----
 
 ## 7. Layout & Spacing
 
@@ -260,56 +170,13 @@ Per-type limits (lifelines, lanes, series, bars, stages, and the rest): [layout-
 
 If you exceed, split into two diagrams (overview + detail).
 
----
-
 ## 8. Summary Card Pattern
 
-Don't use 3 identical generic cards. Vary the treatment: column widths such as `1.1fr 1fr 0.9fr`, a white background with a 1px hairline border and 6px radius, no `box-shadow`. Markup and the card-dot variants: [layout-budget.md § Summary Card Pattern](references/layout-budget.md#summary-card-pattern).
-
----
+Use the [summary card pattern](references/layout-budget.md#summary-card-pattern).
 
 ## 9. Pre-Output Checklist (Taste Gate)
 
-Run before producing any diagram.
-
-**Type fit:**
-
-- [ ] If behavior matters, did I choose one semantic pattern before the visual type and load `semantic-patterns.md`?
-- [ ] Right visual type for the layout? (§3 visual-type guide)
-- [ ] Stated type, pattern, size preset, and planned cuts before drawing — confirmed, or assumptions noted? (§3)
-- [ ] Would a table / paragraph do the same job? (If yes — don't draw.)
-- [ ] Loaded the matching type reference linked in the visual-type guide?
-- [ ] If this is an import — format, size, detail level, and audience set? `viewBox` and type ramp match the size preset? (§11, [output-spec.md §6](references/output-spec.md))
-- [ ] If this is an import — fidelity ledger ready to report? (§11)
-
-**Remove test:**
-
-- [ ] Can I remove any node? (Would a reader still understand?)
-- [ ] Can I merge any two nodes? (Do they always travel together?)
-- [ ] Can I remove any arrow? (Is the relationship obvious from layout?)
-- [ ] Can I remove any label? (Does color or shape already signal it?)
-
-**Signal:**
-
-- [ ] Coral used on ≤2 elements? If more, which actually deserve focal status?
-- [ ] Legend covers every type used — and nothing extra?
-- [ ] Within the type's complexity budget (§7)?
-
-**Technical:**
-
-- [ ] From the installed skill directory, did `python3 scripts/self_check.py <file>` pass? It covers the accessible-SVG contract (`role="img"`, `aria-labelledby`, `<title>` first, filled and prefixed `<title>` / `<desc>` IDs), single-file safety, document completeness, content inside the viewBox, and motion basics.
-- [ ] All six §6 connector rules hold, and no box overlaps another? From the installed skill directory, run `python3 scripts/verify_geometry.py <file>` and fix each finding as it says, then check the rest on the render-and-look PNG (§10).
-- [ ] Arrows drawn before boxes, every arrow label on an opaque `fill="{paper}"` rect, legend as a horizontal bottom strip with ~60px of extra `viewBox`, no vertical `writing-mode` text?
-- [ ] **`min-width` equals the viewBox width, and the SVG sits in a local `overflow-x: auto` wrapper? (Otherwise a phone scrolls the whole page — or an `overflow: hidden` ancestor clips the diagram with no scrollbar at all. See [output-spec.md](references/output-spec.md).)**
-- [ ] Node origins, dimensions, gaps, padding on the 4px grid; type sizes on the role ramp?
-- [ ] If animated, does the complete static/no-JS frame work, does reduced motion hide/disable playback, and is the controller copied verbatim from `assets/template-motion.html`? From a repository checkout, also run `python3 <repo-root>/scripts/verify-motion.py path/to/generated.html` plus the skin linter; from an installed skill, manually check print and static-query states on top of the self-check.
-
-**Typography:**
-
-- [ ] Geist sans names, Geist Mono technical labels, serif title and [italic callouts](references/primitive-annotation.md) unless matching an all-sans brand on request? No JetBrains Mono?
-- [ ] Brand match uses exact public families/weights, verified via `getComputedStyle`; fallbacks disclosed?
-
----
+Run every check in the [drawing checklist](references/drawing-checklist.md) before delivery.
 
 ## 10. Templates & Variants
 
@@ -401,11 +268,4 @@ For an imported diagram, pixel dimensions come from the `viewBox` × scale facto
 
 ## 13. Reporting a Problem With the Skill
 
-When the skill itself fails or falls short, draft a GitHub issue. That covers a shipped script that crashes or gives a wrong verdict, an import or export that breaks, docs that contradict the code, and a request the skill can't serve yet. A user's own mistake or a difference in taste is not a bug, so don't report it.
-
-1. From this skill's directory, draft a bug with `python3 scripts/report_issue.py bug --title "<summary>" --area "<area>" --what "<what happened>" --steps "<steps>" --host "<your agent>"`. Add `--log <file>` (or `--log -` for stdin) for the error output and `--file <diagram>` to name the file involved. Draft a missing capability with `python3 scripts/report_issue.py feature --title "<summary>" --show "<what they want to show>" --scope "<scope>"`. `--help` lists the areas and scopes.
-2. Check the local draft for client names, paths and other private details the scrubber missed. Only with permission, use `--check-duplicates` to send scrubbed title keywords to GitHub.
-3. Show the full draft and scrub counts. Run `--submit` only after explicit approval for this public issue. Without a reply, leave it as a draft.
-4. File one issue per distinct problem. If `gh` is missing or not logged in, `--submit` prints a prefilled link instead; give it to the user.
-
-Never file a suspected security problem as an issue. Point the user to the private advisory form: https://github.com/cathrynlavery/diagram-design/security/advisories/new.
+Run `python3 scripts/report_issue.py` following the [reporting instructions](references/reporting.md). Keep drafts local and get explicit approval before filing each public issue.
