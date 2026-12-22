@@ -32,6 +32,8 @@ SHAPES = {
     'drop': 'a circle of r=4',
 }
 COORDS = set('x y width height cx cy x1 y1 x2 y2 points data-cx'.split())
+# Attributes that can move or hide a mark after its coordinates were checked.
+OVERRIDES = ('transform', 'style', 'display', 'visibility')
 GRID = 4
 
 
@@ -48,6 +50,7 @@ class Element(NamedTuple):
     attrs: dict[str, str]
     line: int
     children: list[Element]
+    text: list[str]
 
     def num(self, name):
         return number(self.attrs.get(name))
@@ -65,11 +68,15 @@ class StripParser(TokenizerComments, HTMLParser):
         if not self.stack and (self.elements or data.get('data-grammar') != 'route-strip'):
             return
         self.units += sum(key == 'data-unit' for key, _ in attrs)
-        node = Element(tag, data, self.getpos()[0], [])
+        node = Element(tag, data, self.getpos()[0], [], [])
         if self.stack:
             self.stack[-1].children.append(node)
         self.stack.append(node)
         self.elements.append(node)
+
+    def handle_data(self, data):
+        if self.stack:
+            self.stack[-1].text.append(data)
 
     def handle_endtag(self, tag):
         if self.stack and self.stack[-1].tag == tag:
@@ -125,6 +132,20 @@ def centre(node):
     return None
 
 
+def centre_y(node):
+    """Vertical centre of a marker's shape."""
+    shape = shape_of(node)
+    if shape is None:
+        return None
+    if shape.tag == 'circle':
+        return shape.num('cy')
+    if shape.tag == 'rect':
+        y, height = shape.num('y'), shape.num('height')
+        return None if None in (y, height) else y + height / 2
+    ys = coordinates('points', shape.attrs.get('points', ''))[1::2]
+    return (min(ys) + max(ys)) / 2 if ys and None not in ys else None
+
+
 def drawn_x(node):
     """Where a mark is drawn: a vertical tick line's x, or a shape's centre."""
     if node.tag == 'line':
@@ -162,28 +183,32 @@ def shape_error(kind, node):
     return None if ok else wanted
 
 
-def break_drawn(node, x):
-    """True when the break's slashes and masks are centred on its data-cx."""
-    rows = {}
+def break_drawn(node, x, crossings):
+    """True when 8 px masks and slash pairs on data-cx cross the band and axis."""
+    rows, masks = {}, []
     for child in descendants(node):
-        mid = centre(child) if child.tag == 'rect' else x
-        if mid is None or abs(mid - x) > .01:
-            return False
+        if child.tag == 'rect':
+            mid, y, height = centre(child), child.num('y'), child.num('height')
+            if (mid is None or abs(mid - x) > .01 or child.num('width') != 8
+                    or None in (y, height)):
+                return False
+            masks.append((y, y + height))
         if child.tag != 'line':
             continue
         x1, y1, x2, y2 = map(child.num, ('x1', 'y1', 'x2', 'y2'))
         if None in (x1, y1, x2, y2) or x1 == x2:
             continue
         rows.setdefault((min(y1, y2), max(y1, y2)), []).append((x1, x2))
-    if not rows:
-        return False
-    for slashes in rows.values():
+    for (top, bottom), slashes in rows.items():
         xs = [v for pair in slashes for v in pair]
-        if abs((min(xs) + max(xs)) / 2 - x) > .01:
+        if len(slashes) != 2 or abs((min(xs) + max(xs)) / 2 - x) > .01:
             return False
         if any(abs((x1 + x2) / 2 - x) > GRID for x1, x2 in slashes):
             return False
-    return True
+        if not any(low <= top + GRID and high >= bottom - GRID for low, high in masks):
+            return False
+    return bool(rows) and all(
+        any(top <= low and bottom >= high for top, bottom in rows) for low, high in crossings)
 
 
 def check_sections(nodes, points, total, fail):
@@ -198,11 +223,16 @@ def check_sections(nodes, points, total, fail):
     expected = {(name(p), name(q)): q for p, q in zip(sites, sites[1:])}
     lengths = []
     seen = set()
+    band_y = None
     for node in nodes:
         attrs = node.attrs
         if not SPAN.intersection(attrs):
             continue
         ends = (attrs.get('data-a'), attrs.get('data-z'))
+        if band_y is None:
+            band_y = node.num('y')
+        elif node.num('y') != band_y:
+            fail(node, 'section.width', 'all bands must share one row')
         a, z = (by_id.get(key) for key in ends)
         length, x, width = node.num('data-length-m'), node.num('x'), node.num('width')
         lengths.append(length)
@@ -216,6 +246,13 @@ def check_sections(nodes, points, total, fail):
             fail(node, 'section.width',
                  f'expected one 16 px high band between {ends[0]} and {ends[1]}')
         seen.add(ends)
+    for p in sites:
+        kind = p.node.attrs['data-kind']
+        mid = centre_y(p.node) if kind in KINDS else None
+        # A wrong shape already reports marker.kind.
+        if (band_y is not None and mid is not None and mid != band_y + 8
+                and not shape_error(kind, p.node)):
+            fail(p.node, 'marker.centre', 'centre the site marker on the band row')
     for ends, q in expected.items():
         if ends not in seen:
             fail(q.node, 'section.width', f'missing band between {ends[0]} and {ends[1]}')
@@ -226,6 +263,13 @@ def check_sections(nodes, points, total, fail):
 
 
 def read_breaks(nodes, points, fail):
+    # The break must cross the band and, where ticks exist, the axis.
+    band = next((n.num('y') for n in nodes if SPAN.intersection(n.attrs)), None)
+    crossings = [] if band is None else [(band, band + 16)]
+    tick = next((n for n in nodes if n.tag == 'line' and 'data-pos-m' in n.attrs), None)
+    if tick and None not in (tick.num('y1'), tick.num('y2')):
+        axis_y = (tick.num('y1') + tick.num('y2')) / 2
+        crossings.append((axis_y, axis_y))
     sites = [p.m for p in points if p.node.attrs.get('data-kind') not in (None, 'drop')]
     breaks = []
     for node in nodes:
@@ -239,7 +283,11 @@ def read_breaks(nodes, points, fail):
             continue
         if amount is None or abs(amount - (end - start)) > .05 + 1e-9:
             fail(node, 'break.range', 'omitted length must equal end minus start')
-        breaks.append(Break(start, end, x, x is not None and break_drawn(node, x), node))
+        printed = [''.join(c.text).strip().replace(',', '')
+                   for c in descendants(node) if c.tag == 'text']
+        if f'{end - start:.0f}' not in printed:
+            fail(node, 'break.range', 'print the omitted length inside the break group')
+        breaks.append(Break(start, end, x, x is not None and break_drawn(node, x, crossings), node))
     return breaks
 
 
@@ -289,7 +337,7 @@ def check_axis(root, points, breaks, scale, fail):
         if b.x is None or (before and abs(b.x - expected) > GRID):
             fail(b.node, 'break.position', 'align the break centre with the last visible point')
         elif not b.drawn:
-            fail(b.node, 'break.position', 'centre the drawn slashes and masks on data-cx')
+            fail(b.node, 'break.position', 'draw 8 px masks and two slashes on data-cx across band and axis')
 
     def error(p, q):
         return q.x - p.x - (visible(q.m) - visible(p.m)) * scale
@@ -332,12 +380,14 @@ def check(path: Path) -> list[str]:
     total, scale = root.num('data-total-m'), root.num('data-scale-px-per-m')
     if not root.attrs.get('data-route-strip', '').strip() or (total or 0) <= 0 or (scale or 0) <= 0:
         fail(root, 'strip.missing', 'provide a route name, positive total and positive scale')
-    if (not root.attrs.get('data-unit', '').strip() or root.attrs.get('data-grid-tolerance') != '4'
+    if (root.attrs.get('data-unit') != 'm' or root.attrs.get('data-grid-tolerance') != '4'
             or parser.units != 1):
-        fail(root, 'strip.contract', 'declare the unit once on the root and grid tolerance 4')
+        fail(root, 'strip.contract', 'declare data-unit="m" once on the root and grid tolerance 4')
     points = []
     for node in nodes:
         attrs = node.attrs
+        if node is not root and any(key in attrs for key in OVERRIDES):
+            fail(node, 'grid.off', f'use plain coordinates, not {"/".join(OVERRIDES)}')
         role = 'span' if SPAN.intersection(attrs) else 'marker' if 'data-kind' in attrs else None
         for key in REQUIRED.get(role, ()):
             if key not in attrs:

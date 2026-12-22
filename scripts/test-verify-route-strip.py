@@ -44,7 +44,8 @@ def figure(xs=(0, 100, 200, 300, 400), breaks=(), kinds=None):
                         f'y="32" width="{x-xs[i-1]}" height="16"/>')
     for start, end, x in breaks:
         rows.append(f'<g data-axis-break="{end-start}" data-from-m="{start}" '
-                    f'data-to-m="{end}" data-cx="{x}">'
+                    f'data-to-m="{end}" data-cx="{x}"><text>{end-start}</text>'
+                    f'<rect x="{x-4}" y="28" width="8" height="24"/>'
                     f'<line x1="{x-8}" y1="48" x2="{x}" y2="32"/>'
                     f'<line x1="{x}" y1="48" x2="{x+8}" y2="32"/></g>')
     return '\n'.join(rows + ['</svg>'])
@@ -81,6 +82,23 @@ class RouteTests(unittest.TestCase):
         self.expect(SOURCE + '<svg data-grammar="route-strip"/>')
         self.expect(figure().replace('</svg>', tick(100, 100) + '</svg>'))
         self.expect(figure(kinds=['terminal', 'junction', 'enclosure', 'chamber', 'support']))
+
+    def test_drawing_overrides(self):
+        for old, new, codes in [
+            ('<circle cx="460"', '<circle transform="translate(80 0)" cx="460"', ('grid.off',)),
+            ('<circle cx="460"', '<circle display="none" cx="460"', ('grid.off',)),
+            ('<rect data-a="route-B"', '<rect style="x:400px" data-a="route-B"', ('grid.off',)),
+            ('cx="460" cy="136"', 'cx="460" cy="320"', ('marker.centre',)),
+            ('x="160" y="128" width="120"', 'x="160" y="32" width="120"', ('section.width',)),
+            ('data-unit="m"', 'data-unit="km"', ('strip.contract',)),
+            ('>1587</text>', '>15</text>', ('break.range',)),
+            ('<rect x="516" y="124" width="8"', '<rect x="416" y="124" width="208"', ('break.position',)),
+            ('<rect x="516" y="124" width="8" height="24" fill="#f5f5f5"/>', '', ('break.position',)),
+            ('y1="224" x2="520" y2="200"', 'y1="24" x2="520" y2="0"', ('break.position',)),
+        ]:
+            with self.subTest(old=old, new=new):
+                self.assertIn(old, SOURCE)
+                self.expect(SOURCE.replace(old, new, 1), *codes)
 
     def test_contract(self):
         for old, new, code in [
@@ -162,7 +180,7 @@ class RouteTests(unittest.TestCase):
             attrs = f'data-kind="{kind}" data-basis="measured"' if kind else ''
             radius = 8 if kind == 'station' else 4
             point = (f'<circle id="route-X" {attrs} data-pos-m="{m}" data-cx="{x}" '
-                     f'cx="{x}" cy="72" r="{radius}"/>')
+                     f'cx="{x}" cy="{136 if kind == 'station' else 72}" r="{radius}"/>')
             source = SOURCE.replace(span, split) if kind == 'station' else SOURCE
             self.expect(source.replace('</svg>', point + '</svg>'), 'break.hides')
 
