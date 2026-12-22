@@ -113,6 +113,7 @@ import html
 import math
 import re
 import sys
+from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 from html_comments import TokenizerComments
@@ -1121,8 +1122,8 @@ FADE_RE = re.compile(
     r"(?:\s+(?:linear|ease|ease-in|ease-out|ease-in-out))?"
     r"(?:\s+(?:\d*\.)?\d+m?s)?\s+(?:forwards|both)\s*", re.IGNORECASE)
 FADE_FRAMES_RE = re.compile(
-    r"\s*(?:(?:from|0%)\s*\{\s*opacity\s*:\s*[\d.]+\s*;?\s*\}\s*)?"
-    r"(?:to|100%)\s*\{\s*opacity\s*:\s*0\s*;?\s*\}\s*")
+    r"\s*(?:(?:from|0%)\s*\{\s*opacity\s*:\s*[\d.]+\s*(?:;\s*)?\}\s*)?"
+    r"(?:to|100%)\s*\{\s*opacity\s*:\s*0\s*(?:;\s*)?\}\s*")
 # Words the shorthand reads as a setting, so never a keyframes name.
 ANIMATION_WORDS = set(
     "none auto default initial inherit unset revert revert-layer revert-rule linear "
@@ -1132,8 +1133,6 @@ ANIMATION_RE = re.compile(r"(?<![\w-])(?:-\w+-)?animation(?:-[a-z-]+)?\s*:", re.
 KEYFRAMES_RE = re.compile(r"@(?:-\w+-)?keyframes\s+([^\s{]+)", re.IGNORECASE)
 # One type, .class, #id or [data-name="value"], compared as text with an element.
 FADE_SELECTOR_RE = re.compile(r"""[.#]?[A-Za-z][\w-]*|\[data-[a-z0-9-]+="[^"]*"\]""")
-# A top-level block with at most one level of blocks inside it (@keyframes, @media).
-BLOCK_RE = re.compile(r"([^{}]*)\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}")
 # Strings go first, then brackets. Closed ones holding no `;` or brace swallow nothing.
 QUOTED_RE = re.compile(r""""[^"\n{};]*"|'[^'\n{};]*'""")
 BRACKETED_RE = re.compile(r"""\([^()\[\]{};"']*\)|\[[^()\[\]{};"']*\]""")
@@ -1142,11 +1141,31 @@ BRACKETED_RE = re.compile(r"""\([^()\[\]{};"']*\)|\[[^()\[\]{};"']*\]""")
 FADE_DOUBT_RE = re.compile(
     r"<(?:script|template|noscript|textarea|xmp|iframe|noembed|noframes|plaintext"
     r"|set|animate\w*)\b|</?style(?!>)"
-    r"""|\son[a-z]+\s*=|\bdisplay\s*=\s*["']?\s*contents""", re.IGNORECASE)
+    r"""|\son[a-z]+\s*=|\bdisplay\s*=\s*(?:["']\s*)?contents""", re.IGNORECASE)
 # CSS a text match would misread, or that outranks or voids an animation.
 CSS_DOUBT_RE = re.compile(
-    r"[^\t\n\f\r -~]|[\\&]"
-    r"|(?i:@import|@namespace|\bcontents\b|(?<![\w-])(?:all\s*:|opacity\s*:[^;{}]*!))")
+    r"[^\t\n\f\r -~]|[\\&!]"
+    r"|(?i:@import|@namespace|\bcontents\b|(?<![\w-])all\s*:)")
+
+
+def css_blocks(css: str):
+    """(prelude, body) of each top-level block, or None unless the sheet is all
+    such blocks, nested at most once (@keyframes, @media). One pass: a regex
+    rescans an unfinished sheet from every position."""
+    blocks, depth, opened, end = [], 0, 0, 0
+    for brace in re.finditer(r"[{}]", css):
+        if brace[0] == "{":
+            if depth == 0:
+                opened = brace.start()
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 0:
+                blocks.append((css[end:opened], css[opened + 1:brace.start()]))
+                end = brace.end()
+        if not 0 <= depth <= 2:
+            return None
+    return None if depth or css[end:].strip() else blocks
 
 
 def has_loose_delimiter(css: str) -> bool:
@@ -1161,15 +1180,16 @@ def plain_fade_test(raw: str, source: str, document):
     def quiet(_at):
         return False
 
-    if not ANIMATION_RE.search(source):
+    lowered = raw.lower()
+    # STYLE_RE rescans from every unclosed <style>, so such a file stays unread.
+    if not ANIMATION_RE.search(source) or lowered.count("<style") != lowered.count("</style>"):
         return quiet
     styles = list(STYLE_RE.finditer(source))
     tags = {m.start(): (m.group("tag").lower(), attrs_of(m.group("attrs")))
             for m in OPEN_TAG_RE.finditer(source)}
     # Strings stay: blanking them would make an invalid declaration read as a fade.
-    # BLOCK_RE rescans a trailing run from every position, so drop trailing space.
-    sheets = [blank_comments_outside_strings(m.group("body")).rstrip(" \t\n\f\r")
-              for m in styles]
+    sheets = [blank_comments_outside_strings(m.group("body")) for m in styles]
+    blocks = [css_blocks(css) for css in sheets]
     inline = {at: blank_comments_outside_strings(attrs.get("style", ""))
               for at, (_tag, attrs) in tags.items()}
     texts = sheets + list(inline.values())
@@ -1183,15 +1203,14 @@ def plain_fade_test(raw: str, source: str, document):
                    for tag, attrs in tags.values())
             or any(CSS_DOUBT_RE.search(css) or has_loose_delimiter(css) for css in texts)
             or any("{" in css or "}" in css for css in inline.values())
-            or any(BLOCK_RE.sub("", css).strip() for css in sheets)):
+            or None in blocks):
         return quiet
-    rules = [(prelude.strip(), body) for css in sheets
-             for prelude, body in BLOCK_RE.findall(css)]
-    defined = [name.strip("\"'") for css in sheets for name in KEYFRAMES_RE.findall(css)]
+    rules = [(prelude.strip(), body) for found in blocks for prelude, body in found]
+    defined = Counter(name.strip("\"'") for css in sheets for name in KEYFRAMES_RE.findall(css))
     fades = set()
     for prelude, body in rules:
         named = re.fullmatch(r"@keyframes\s+([A-Za-z_][\w-]*)", prelude)
-        if (named and defined.count(named[1]) == 1 and named[1].lower() not in ANIMATION_WORDS
+        if (named and defined[named[1]] == 1 and named[1].lower() not in ANIMATION_WORDS
                 and FADE_FRAMES_RE.fullmatch(body)):
             fades.add(named[1])
 

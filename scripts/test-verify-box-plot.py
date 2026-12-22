@@ -312,6 +312,33 @@ def run_cases(h: Harness) -> int:
     except subprocess.TimeoutExpired:
         h.check("20,000 declarations scan within 10 seconds", False,
                 "selector escape scan timed out")
+
+    title = "unfinished input leaves the fade scan quiet within 60 seconds"
+    code = """
+import sys
+sys.path.insert(0, %r)
+verify = __import__('verify-box-plot')
+fade = ('@keyframes vanish{to{opacity:0}}'
+        '[data-role="median"]{animation:vanish 1s forwards}')
+sheet = '<style>' + fade + '%%s</style>'
+for source in (
+        sheet %% ('a{' + 'color:red;' * 20000),
+        sheet %% ('x' * 200000),
+        sheet %% ('x' * 200000 + '{a{b{}}}'),
+        sheet %% ('@keyframes k{to{opacity:0' + ' ' * 200000 + 'x}}'),
+        sheet %% ('a{' + 'opacity:' * 40000 + '}'),
+        sheet %% '' + '<p display=' + ' ' * 200000 + 'x>',
+        sheet %% '' + '<style>' * 40000):
+    document = verify.SelectorDocument(source)
+    faded = verify.plain_fade_test(source, source, document)
+    assert not any(map(faded, document.nodes))
+""" % str(ROOT / "scripts")
+    try:
+        result = subprocess.run([sys.executable, "-c", code],
+                                capture_output=True, text=True, timeout=60)
+        h.check(title, result.returncode == 0, result.stderr.strip())
+    except subprocess.TimeoutExpired:
+        h.check(title, False, "the fade scan timed out")
     for path in SHIPPED:
         h.check("shipped %s exists" % path.name, path.is_file())
         parsed_document = verify.SelectorDocument(verify.blank_comments(path.read_text(encoding="utf-8")))
