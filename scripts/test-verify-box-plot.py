@@ -1790,6 +1790,16 @@ def run_cases(h: Harness) -> int:
          "animation: vanish 1s forwards paused; animation-play-state: running"),
         ("an invalid one-stop linear() that is dropped", vanish_to,
          "animation: vanish 1s forwards; animation: 1s linear(1) forwards"),
+        ("opacity math nested too deeply to read",
+         "@keyframes vanish { to { opacity: calc(" + "(" * 400 + "0" + ")" * 400 + ") } } ",
+         "animation: vanish 1s forwards"),
+        ("a steps() count with thousands of digits", vanish_to,
+         "animation: vanish 1s steps(" + "9" * 5000 + ") forwards"),
+        ("keyframes after 1,000 nested @media blocks",
+         "@media all { " * 1000 + "}" * 1000 + vanish_to, "animation: vanish 1s forwards"),
+        ("a count nested too deeply to read", vanish_to,
+         "animation: vanish 1s forwards; animation-iteration-count: "
+         + "calc(" * 400 + "1" + ")" * 400),
     ):
         h.expect_findings(
             "%s still reports the hidden mark" % label,
@@ -1815,6 +1825,9 @@ def run_cases(h: Harness) -> int:
          "animation: vanish 1s 1s forwards paused"),
         ("a two-stop linear() that names no animation", vanish_to,
          "animation: vanish 1s forwards; animation: 1s linear(0, 1) forwards"),
+        ("opacity math nested 32 levels",
+         "@keyframes vanish { to { opacity: calc(" + "(" * 31 + "1" + ")" * 31 + ") } } ",
+         "animation: vanish 1s forwards"),
     ):
         h.expect_clean(
             "%s leaves the mark visible" % label,

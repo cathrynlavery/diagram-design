@@ -1335,6 +1335,8 @@ CSS_MATH_TOKEN_RE = re.compile(
 )
 # An animation setting that is valid CSS but whose value is not worked out here.
 UNKNOWN = object()
+# Levels of nested math this checker reads. CSS asks browsers for at least 32.
+CSS_MATH_MAX_DEPTH = 100
 # Easings that can reach an endpoint value before the interval ends.
 ABRUPT_EASING_RE = re.compile(r"\b(?:step-start|step-end|(?:steps|cubic-bezier|linear|var|env)\()",
                               re.IGNORECASE)
@@ -1408,7 +1410,7 @@ def css_math(text: str):
         else:
             tokens.append((kind, match.group(kind).lower()))
         index = match.end()
-    at = 0
+    at = depth = 0
 
     def take(kind, value=None):
         nonlocal at
@@ -1442,6 +1444,15 @@ def css_math(text: str):
             else:
                 return unit, value
 
+    def nested():
+        nonlocal depth
+        depth += 1
+        if depth > CSS_MATH_MAX_DEPTH:
+            raise UnresolvedMath
+        result = total()
+        depth -= 1
+        return result
+
     def term():
         literal = take("num")
         if literal is not None:
@@ -1452,7 +1463,7 @@ def css_math(text: str):
                 raise UnresolvedMath
             return unit, value
         if take("op", "("):
-            result = total()
+            result = nested()
             if not take("op", ")"):
                 raise ValueError
             return result
@@ -1465,9 +1476,9 @@ def css_math(text: str):
             raise UnresolvedMath
         if name not in CSS_MATH_FUNCTIONS:
             raise ValueError
-        args = [total()]
+        args = [nested()]
         while take("op", ","):
-            args.append(total())
+            args.append(nested())
         if not take("op", ")") or len({unit for unit, _value in args}) != 1:
             raise ValueError
         unit, values = args[0][0], [value for _unit, value in args]
@@ -1560,9 +1571,14 @@ def terminal_visibility(css: str):
 
 def nested_css_blocks(css: str):
     """Yield each CSS block, including blocks nested in conditional rules."""
-    for prelude, body in css_blocks(css):
-        yield prelude, body
-        yield from nested_css_blocks(body)
+    open_blocks = [css_blocks(css)]
+    while open_blocks:
+        block = next(open_blocks[-1], None)
+        if block is None:
+            open_blocks.pop()
+        else:
+            yield block
+            open_blocks.append(css_blocks(block[1]))
 
 
 def split_css_commas(value: str):
@@ -1740,7 +1756,7 @@ def valid_easing_function(fname: str, args_str: str) -> bool:
                 return False
         first = parts[0]
         if re.fullmatch(r"[+]?\d+", first):
-            return int(first) >= min_steps
+            return float(first) >= min_steps
         return (
             (ftoks := animation_tokens(first)) is not None
             and len(ftoks) == 1
