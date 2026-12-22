@@ -120,7 +120,7 @@ No evidence, no arrow.
 2. **Find the orchestrator before drawing a chain.** `A → B → C` claims that A hands off to B and B to C. If one caller invokes each step and passes results along, draw that caller.
 3. **Show multiplicity and the merge.** A stage that runs once per variant says so (`× 2`), and the point where the results join is visible.
 4. **Label what happens today.** An arrow carries the input the code uses now. Intended or half-migrated behavior goes in a callout.
-5. **Find the writer of a runtime arrow.** For a queue, table, file, or cache, locate the code that writes and the code that reads. If nothing writes it, there is no arrow; say so if it matters.
+5. **Find the writer of a runtime arrow.** For a queue, table, file, or cache, locate the code that writes and the code that reads. If the other side lives outside the reviewed code (another team's service, a third party), draw the arrow your side proves, mark that end external, and note in the ledger that it was not checked. If it should be in this repository and is missing, there is no arrow; say so if it matters.
 6. **Account for every top-level source folder.** Each one is drawn, merged into a node that names it, or listed as left out. Merge to stay within the node budget.
 7. **Draw every input.** A checker, scorer, or join with two inputs shows both.
 8. **Verify every path you print.** A folder or file named in a label or sublabel exists at that exact path.
