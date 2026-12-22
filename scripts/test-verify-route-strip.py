@@ -85,6 +85,42 @@ class RouteTests(unittest.TestCase):
         self.expect(figure().replace('</svg>', tick(100, 100) + '</svg>'))
         self.expect(figure(kinds=['terminal', 'junction', 'enclosure', 'chamber', 'support']))
 
+    def test_positions_paint_and_stylesheets(self):
+        axis = '<line x1="120" y1="212" x2="820" y2="212" stroke="#4f5d75" stroke-width="1"/>'
+        # A drop moved off scale cannot hide by leaving out its position.
+        moved = SOURCE.replace('x1="340" y1="76" x2="340"', 'x1="392" y1="76" x2="392"').replace(
+            'data-pos-m="440" data-cx="340"', 'data-cx="392"').replace('cx="340"', 'cx="392"')
+        self.expect(moved, 'axis.position')
+        # Harmless presentation attributes and inherited paint are valid.
+        self.expect(SOURCE.replace(axis, axis[:-2] + ' stroke-linecap="round"/>'))
+        bare = axis.replace(' stroke="#4f5d75"', '')
+        self.expect(SOURCE.replace(axis, f'<g stroke="#4f5d75">{bare}</g>'))
+        self.path.write_text(SOURCE.replace(axis, f'<g stroke="none">{bare}</g>'), encoding='utf-8')
+        self.assertIn('axis.position', {e.split(': ')[1] for e in route.check(self.path)})
+        # A hollow estimate may use zero fill opacity; an unpainted one may not.
+        hollow = 'r="4" stroke="#2d3142" fill="#f5f5f5"'
+        self.expect(SOURCE.replace(hollow, hollow + ' fill-opacity="0"', 1))
+        for old, new in [(hollow, 'r="4" fill="none"'), (axis, axis.replace('width="1"', 'width="0"'))]:
+            self.path.write_text(SOURCE.replace(old, new, 1), encoding='utf-8')
+            self.assertTrue(route.check(self.path), new)
+        for css in [
+            'text[data-span="route-D route-E"]{transform:translateX(84px)}',
+            'line[y1="212"]{transform:translateY(20px)}',
+            'line{translate:0 20px}', '*{rotate:2deg}', 'circle:nth-of-type(2){cx:40px}',
+            '@media screen{svg text{letter-spacing:9px}}', 'svg { & line { transform:none } }',
+            '.a, g > rect{-webkit-transform:scale(2)}', 'line{tr\\61nsform:scale(2)}',
+            '@import url(x.css);',
+        ]:
+            with self.subTest(css):
+                self.expect(SOURCE.replace('</style>', css + '</style>'), 'grid.off')
+        for css in [
+            'h1{transform:translateY(2px)}', '.card text{color:red} .card{transform:none}',
+            'text{fill:#000}', 'body::before{width:1px}', '/* line{transform:none} */',
+            '@keyframes spin{to{transform:rotate(1turn)}}',
+        ]:
+            with self.subTest(css):
+                self.expect(SOURCE.replace('</style>', css + '</style>'))
+
     def test_offsets_axis_and_repaint(self):
         axis = '<line x1="120" y1="212" x2="820" y2="212" stroke="#4f5d75" stroke-width="1"/>'
         label = 'x="516" y="172" text-anchor="middle"'

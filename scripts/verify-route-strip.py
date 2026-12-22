@@ -11,6 +11,7 @@ from pathlib import Path
 from statistics import median
 from typing import NamedTuple
 
+from css_property_scan import blank_css_strings, has_escaped_property
 from html_comments import TokenizerComments
 
 ASSETS = Path(__file__).resolve().parents[1] / 'skills/diagram-design/assets'
@@ -37,7 +38,16 @@ COORDS = set('x y width height cx cy x1 y1 x2 y2 points data-cx'.split())
 TAGS = {'g', 'rect', 'circle', 'polygon', 'line', 'text', 'title', 'desc'}
 ATTRS = set('id x y width height cx cy r x1 y1 x2 y2 points fill stroke stroke-width '
             'opacity fill-opacity stroke-opacity text-anchor font-family font-size '
-            'font-weight'.split())
+            'font-weight font-style class rx ry role stroke-linecap stroke-linejoin '
+            'stroke-miterlimit shape-rendering text-rendering vector-effect'.split())
+# Presentation attributes a mark takes from its ancestors.
+INHERITED = ('fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'text-anchor')
+# CSS that can move, resize or hide SVG content.
+MOVES = set('all transform transform-origin transform-box translate rotate scale zoom '
+            'offset offset-path offset-distance offset-position animation animation-name '
+            'x y cx cy r rx ry d width height dx dy text-anchor letter-spacing word-spacing '
+            'writing-mode direction dominant-baseline alignment-baseline baseline-shift '
+            'display visibility'.split())
 GRID = 4
 
 
@@ -55,6 +65,7 @@ class Element(NamedTuple):
     line: int
     children: list[Element]
     text: list[str]
+    paint: dict[str, str]
 
     def num(self, name):
         return number(self.attrs.get(name))
@@ -67,26 +78,38 @@ class StripParser(TokenizerComments, HTMLParser):
         self.stack = []
         self.units = 0
         self.repeated = []
+        self.styles = []
+        self.in_style = False
 
     def handle_starttag(self, tag, attrs):
         data = {k: v or '' for k, v in attrs}
+        if tag == 'style':
+            self.in_style = True
+            self.styles.append([self.getpos()[0], ''])
         if not self.stack and (self.elements or data.get('data-grammar') != 'route-strip'):
             return
         self.units += sum(key == 'data-unit' for key, _ in attrs)
         # Browsers keep the first of a repeated attribute; dict() keeps the last.
         if len(data) != len(attrs):
             self.repeated.append(self.getpos()[0])
-        node = Element(tag, data, self.getpos()[0], [], [])
+        node = Element(tag, data, self.getpos()[0], [], [], {})
+        if self.stack:
+            node.paint.update(self.stack[-1].paint)
+        node.paint.update((k, data[k]) for k in INHERITED if k in data)
         if self.stack:
             self.stack[-1].children.append(node)
         self.stack.append(node)
         self.elements.append(node)
 
     def handle_data(self, data):
-        if self.stack:
+        if self.in_style:
+            self.styles[-1][1] += data
+        elif self.stack:
             self.stack[-1].text.append(data)
 
     def handle_endtag(self, tag):
+        if tag == 'style':
+            self.in_style = False
         if self.stack and self.stack[-1].tag == tag:
             self.stack.pop()
 
@@ -220,17 +243,24 @@ def break_drawn(node, x, crossings):
 
 
 def unpainted(node, key):
-    """True when a presentation attribute leaves the mark with no paint."""
-    return node.attrs.get(key, '').strip().lower() in ('', 'none', 'transparent')
+    """True when the effective fill or stroke of a mark draws nothing."""
+    default = 'black' if key == 'fill' else 'none'
+    return (node.paint.get(key, default).strip().lower() in ('', 'none', 'transparent')
+            or (number(node.paint.get(f'{key}-opacity', '1')) or 0) <= 0
+            or (key == 'stroke' and number(node.paint.get('stroke-width', '1')) == 0))
 
 
 def check_painted(nodes, fail):
     """Literal attributes that make marks or breaks invisible; no CSS or colour matching."""
     spans = [i for i, n in enumerate(nodes) if SPAN.intersection(n.attrs)]
     for i, node in enumerate(nodes):
-        if any((number(node.attrs.get(key, '1')) or 0) <= 0
-               for key in ('opacity', 'fill-opacity', 'stroke-opacity')):
+        if (number(node.attrs.get('opacity', '1')) or 0) <= 0:
             fail(node, 'grid.off', 'opacity must be a number above 0')
+        # A hollow estimate has no fill, so a mark needs only one of the two.
+        mark = 'data-kind' in node.attrs or 'data-pos-m' in node.attrs
+        if (mark and node.tag != 'g' and unpainted(node, 'fill') and unpainted(node, 'stroke')
+                or node.tag == 'text' and unpainted(node, 'fill')):
+            fail(node, 'grid.off', 'paint the mark or label')
         if SPAN.intersection(node.attrs) and unpainted(node, 'fill'):
             fail(node, 'section.width', 'fill the band')
         if 'data-axis-break' not in node.attrs:
@@ -239,8 +269,7 @@ def check_painted(nodes, fail):
             fail(node, 'break.position', 'paint the break after every band')
         for child in descendants(node):
             if ((child.tag == 'rect' and unpainted(child, 'fill'))
-                    or (child.tag == 'line' and (unpainted(child, 'stroke')
-                                                 or child.attrs.get('stroke-width') == '0'))):
+                    or (child.tag == 'line' and unpainted(child, 'stroke'))):
                 fail(child, 'break.position', 'paint the break masks and slashes')
 
 
@@ -261,7 +290,7 @@ def check_labels(nodes, fail):
         if printed is None or length is None or abs(printed - length) > .5:
             fail(label, 'section.label', f'print the data-length-m of {ends}')
         x, y = label.num('x'), label.num('y')
-        if (label.attrs.get('text-anchor') != 'middle' or label.children
+        if (label.paint.get('text-anchor') != 'middle' or label.children
                 or None in (x, y, left, width, top) or not left <= x <= left + width
                 or not top + 16 < y <= top + 64):
             fail(label, 'section.label', f'centre the {ends} label under its band')
@@ -421,7 +450,7 @@ def read_breaks(nodes, points, fail):
             fail(node, 'break.range', 'omitted length must equal end minus start')
         printed = [''.join(c.text).strip().replace(',', '')
                    for c in descendants(node)
-                   if c.tag == 'text' and c.attrs.get('text-anchor') == 'middle']
+                   if c.tag == 'text' and c.paint.get('text-anchor') == 'middle']
         if f'{end - start:.0f}' not in printed:
             fail(node, 'break.range', 'print the omitted length inside the break group')
         breaks.append(Break(start, end, x, x is not None and break_drawn(node, x, crossings), node))
@@ -500,6 +529,56 @@ def check_axis(root, points, breaks, scale, fail):
             fail(root, 'axis.scale', f'cumulative drift from {p.m:g} to {q.m:g} m exceeds 4 px')
 
 
+def may_match(selector, inside):
+    """False only when the selector's last compound cannot be inside the root."""
+    if '\\' in selector or '&' in selector:
+        return True
+    plain = re.sub(r'\[[^\]]*\]|\([^()]*(?:\([^()]*\))?[^()]*\)', '', selector)
+    for part in plain.split(','):
+        last = (re.split(r'[\s>+~]+', part.strip()) or [''])[-1]
+        if '::' in last:
+            continue
+        name = re.match(r'[A-Za-z][\w-]*', last)
+        if name and name[0].lower() not in TAGS:
+            continue
+        if any(c not in inside['class'] for c in re.findall(r'\.([\w-]+)', last)):
+            continue
+        if any(i not in inside['id'] for i in re.findall(r'#([\w-]+)', last)):
+            continue
+        return True
+    return False
+
+
+def check_styles(path, styles, nodes, findings):
+    """Reject page CSS that may move route-strip content. Not a cascade engine."""
+    inside = {'class': set(), 'id': set()}
+    for node in nodes[1:]:
+        inside['class'].update(node.attrs.get('class', '').split())
+        inside['id'].add(node.attrs.get('id'))
+    for line, source in styles:
+        css = re.sub(r'/\*.*?\*/', ' ', blank_css_strings(source), flags=re.S)
+
+        def fail(what):
+            findings.append(f'{path}:{line}: grid.off: style {what}')
+
+        if has_escaped_property(source) or '@import' in css.lower():
+            fail('uses an escaped property or @import')
+        selectors, start = [], 0
+        for mark in re.finditer(r'[{};]|$', css):
+            chunk = css[start:mark.start()].strip()
+            start = mark.end()
+            if mark[0] == '{':
+                selectors.append(chunk)
+                continue
+            prop, colon, _ = chunk.partition(':')
+            rules = [s for s in selectors if not s.startswith('@')]
+            name = re.sub(r'^-(webkit|moz|ms|o)-', '', prop.strip().lower())
+            if colon and rules and name in MOVES and may_match(rules[-1], inside):
+                fail(f'"{rules[-1]}" may move the strip with {name}')
+            if mark[0] == '}' and selectors:
+                selectors.pop()
+
+
 def check(path: Path) -> list[str]:
     parser = StripParser()
     parser.feed(Path(path).read_text(encoding='utf-8'))
@@ -547,6 +626,9 @@ def check(path: Path) -> list[str]:
                 fail(node, 'axis.position', 'provide numeric data-pos-m and data-cx')
             else:
                 points.append(Point(m, x, node))
+        elif ((set(attrs) & {'data-kind', 'data-cx', 'data-basis'})
+              and not SPAN.intersection(attrs) and 'data-axis-break' not in attrs):
+            fail(node, 'axis.position', 'a positioned mark needs data-pos-m and data-cx')
         if 'data-kind' in attrs:
             kind = attrs['data-kind']
             message = 'unknown marker kind' if kind not in KINDS else shape_error(kind, node)
@@ -564,6 +646,7 @@ def check(path: Path) -> list[str]:
     check_painted(nodes, fail)
     check_axis_line(nodes, fail)
     check_repaint(nodes, fail)
+    check_styles(path, parser.styles, nodes, findings)
     breaks = read_breaks(nodes, points, fail)
     check_axis(root, points, breaks, scale, fail)
     return findings
