@@ -421,6 +421,48 @@ def main() -> int:
             "external-asset: non-fragment CSS url() is not allowed",
             directory,
         )
+        off_palette_rgb_svg = VALID_SVG.replace(
+            "fixture-title", "off-palette-rgb-title"
+        ).replace("fixture-desc", "off-palette-rgb-desc")
+        require_lint_finding(
+            "off-palette-rgb",
+            off_palette_rgb_svg.replace("<rect ", '<rect fill="rgb(255, 0, 0)" '),
+            "color: rgb(255, 0, 0) is not derived from an allowed palette color",
+            directory,
+        )
+        palette_rgb_svg = VALID_SVG.replace(
+            "fixture-title", "palette-rgb-title"
+        ).replace("fixture-desc", "palette-rgb-desc")
+        require_pass(
+            "palette-rgb",
+            palette_rgb_svg.replace("<rect ", '<rect fill="rgb(45, 49, 66)" '),
+            directory,
+        )
+        # Pure black keeps its one pure-black finding, as #000000 does, in either spelling.
+        for name, black in (("black-rgb", "rgb(0, 0, 0)"), ("black-rgba", "rgba(0, 0, 0)")):
+            black_path = directory / f"{name}.html"
+            black_path.write_text(
+                VALID_SVG.replace("fixture-title", f"{name}-title")
+                .replace("fixture-desc", f"{name}-desc")
+                .replace("<rect ", f'<rect fill="{black}" '),
+                encoding="utf-8",
+            )
+            result = run_linter(black_path)
+            if result.stdout.count("pure-black: pure black rgb(0,0,0)") != 1 or "not derived" in result.stdout:
+                raise AssertionError(f"{name}: expected only the pure-black finding\n{result.stdout}")
+            print(f"OK: {name} rejected once, as pure black")
+        # A function whose name ends in rgb, as in code quoted in a label, is not a color.
+        for name, call in (
+            ("code-label-rgb", "hexToRgb(255, 0, 0)"),
+            ("code-label-black", "hexToRgb(0, 0, 0)"),
+        ):
+            require_pass(
+                name,
+                VALID_SVG.replace("fixture-title", f"{name}-title")
+                .replace("fixture-desc", f"{name}-desc")
+                .replace("a fixture connected to a result", f"{call} returning a color"),
+                directory,
+            )
         arbitrary_font_svg = VALID_SVG.replace(
             "fixture-title", "arbitrary-font-title"
         ).replace("fixture-desc", "arbitrary-font-desc")
