@@ -1120,11 +1120,18 @@ def _is_google_fonts_url(href: str) -> bool:
         parsed = urlparse(href.strip())
     except ValueError:
         return False
-    return parsed.hostname is not None and parsed.hostname.casefold() == GOOGLE_FONTS_HOST
+    return (
+        parsed.scheme in ("", "http", "https")
+        and parsed.hostname is not None
+        and parsed.hostname.casefold() == GOOGLE_FONTS_HOST
+    )
 
 
 def active_font_links(html: str) -> bool:
-    """True when the document has a live Google Fonts stylesheet `<link>`.
+    """True when a browser would load a Google Fonts stylesheet `<link>`.
+
+    That takes an HTML element (not SVG or MathML, not inside `<template>`)
+    whose `type` is CSS and which is not disabled or an alternate sheet.
 
     Iterating `html_tokens()` skips comments, CDATA, and opaque text elements
     (`<script>`, `<style>`, `<textarea>`, etc.); `TAG_ATTR_RE` reads exact
@@ -1132,8 +1139,8 @@ def active_font_links(html: str) -> bool:
     `urlparse()` checks the URL hostname rather than substring-matching a local
     filename like `./fonts.googleapis.com.css`.
     """
-    template_depth = 0
-    for token, _, _, _ in html_tokens(html):
+    inert_depth = 0
+    for token, in_svg, _, _ in html_tokens(html):
         raw = token.group(0)
         if raw.upper().startswith("<!--") or raw.upper().startswith("<![CDATA["):
             continue
@@ -1141,10 +1148,10 @@ def active_font_links(html: str) -> bool:
         if tag is None:
             continue
         name = tag.casefold()
-        if name == "template":
-            template_depth = max(template_depth + (-1 if token.group("close") else 1), 0)
+        if name == "template" or (name == "math" and not raw.endswith("/>")):
+            inert_depth = max(inert_depth + (-1 if token.group("close") else 1), 0)
             continue
-        if template_depth or token.group("close") or name != "link":
+        if in_svg or inert_depth or token.group("close") or name != "link":
             continue
         raw_attrs = raw[1 + len(tag) : -1]
         if raw_attrs.endswith("/"):
@@ -1153,6 +1160,9 @@ def active_font_links(html: str) -> bool:
         for attr in TAG_ATTR_RE.finditer(raw_attrs):
             attr_map.setdefault(attr.group(2).casefold(), attr.group(4) or "")
         if "rel" not in attr_map or "href" not in attr_map or "disabled" in attr_map:
+            continue
+        css_type = _decode_attr_value(attr_map.get("type", "")).split(";")[0].strip().casefold()
+        if css_type not in ("", "text/css"):
             continue
         rel_tokens = {tok.casefold() for tok in _decode_attr_value(attr_map["rel"]).split()}
         if "stylesheet" not in rel_tokens or "alternate" in rel_tokens:

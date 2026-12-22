@@ -1298,6 +1298,16 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">'
              '<link rel="preconnect" href="https://fonts.gstatic.com">', True),
             ('<link rel="alternate stylesheet" title="x" href="https://fonts.googleapis.com/css2?f=x">', False),
+            # Present in the markup, but a browser never loads it.
+            ('<link rel="stylesheet" type="text/plain" href="https://fonts.googleapis.com/css2?f=x">', False),
+            ('<link rel="stylesheet" type="TEXT/CSS" href="https://fonts.googleapis.com/css2?f=x">', True),
+            ('<link rel="stylesheet" type="" href="https://fonts.googleapis.com/css2?f=x">', True),
+            ('<svg><metadata><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></metadata></svg>', False),
+            ('<svg><foreignObject><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></foreignObject></svg>', True),
+            ('<svg></svg><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">', True),
+            ('<math><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></math>', False),
+            ('<math/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">', True),
+            ('<link rel="stylesheet" href="ftp://fonts.googleapis.com/css2?f=x">', False),
             # data-* attributes must not shadow real rel/href attributes, nor count as them.
             ('<link data-href="cached.css" href="https://fonts.googleapis.com/css2?family=Geist" rel="stylesheet">', True),
             ('<link data-rel="preconnect" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist">', True),
