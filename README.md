@@ -617,7 +617,7 @@ The skill ships a small MCP server, so an app that speaks MCP can check and expo
 |---|---|
 | `check` | Runs `self_check.py` and `verify_geometry.py` on a diagram file and returns every problem. Each one names the parts by their labels, gives the overlap or distance in px, and says what to move where. |
 | `render` | Returns a PNG preview of the diagram so the agent can look at it. Writes only to a temporary folder. |
-| `export` | Writes `<name>.svg`, `<name>.png` or `<name>.pdf` next to the HTML file. |
+| `export` | Writes `<name>.svg`, `<name>.png` or `<name>.pdf` next to the HTML file. Writes nothing while `check` reports a problem. |
 
 `render`, and `export` to PNG or PDF, need Playwright: `pip install playwright && playwright install chromium`. `check` and SVG export work without it. The server reads only `.html` files, and `export` writes only beside its source.
 
