@@ -42,10 +42,10 @@ def figure(xs=(0, 100, 200, 300, 400), breaks=(), kinds=None):
             rows.append(f'<rect data-a="s{i-1}" data-z="s{i}" data-length-m="100" '
                         f'data-install="duct" data-basis="measured" x="{xs[i-1]}" '
                         f'y="32" width="{x-xs[i-1]}" height="16" fill="#000"/>'
-                        f'<text data-span="s{i-1} s{i}" x="{xs[i-1]}" y="60">100</text>')
+                        f'<text data-span="s{i-1} s{i}" x="{xs[i-1]}" y="60" text-anchor="middle">100</text>')
     for start, end, x in breaks:
         rows.append(f'<g data-axis-break="{end-start}" data-from-m="{start}" '
-                    f'data-to-m="{end}" data-cx="{x}"><text>{end-start}</text>'
+                    f'data-to-m="{end}" data-cx="{x}"><text text-anchor="middle">{end-start}</text>'
                     f'<rect x="{x-4}" y="28" width="8" height="24" fill="#fff"/>'
                     f'<line x1="{x-8}" y1="48" x2="{x}" y2="32" stroke="#000"/>'
                     f'<line x1="{x}" y1="48" x2="{x+8}" y2="32" stroke="#000"/></g>')
@@ -53,7 +53,8 @@ def figure(xs=(0, 100, 200, 300, 400), breaks=(), kinds=None):
 
 
 def tick(m, x):
-    return f'<line data-pos-m="{m}" data-cx="{x}" x1="{x}" y1="64" x2="{x}" y2="72"/>'
+    return (f'<line data-pos-m="{m}" data-cx="{x}" x1="{x}" y1="64" x2="{x}" y2="72"/>'
+            '<line x1="0" y1="68" x2="400" y2="68" stroke="#000"/>')
 
 
 TWO = figure((0, 60, 160, 220, 320), [(32, 72, 32), (232, 272, 192)])
@@ -83,6 +84,37 @@ class RouteTests(unittest.TestCase):
         self.expect(SOURCE + '<svg data-grammar="route-strip"/>')
         self.expect(figure().replace('</svg>', tick(100, 100) + '</svg>'))
         self.expect(figure(kinds=['terminal', 'junction', 'enclosure', 'chamber', 'support']))
+
+    def test_offsets_axis_and_repaint(self):
+        axis = '<line x1="120" y1="212" x2="820" y2="212" stroke="#4f5d75" stroke-width="1"/>'
+        label = 'x="516" y="172" text-anchor="middle"'
+        start = SOURCE.index('<g data-axis-break')
+        end = SOURCE.index('</g>', start) + 4
+        brk = SOURCE[start:end]
+
+        def pieces(left, right):
+            return (axis.replace('x2="820"', f'x2="{left}"')
+                    + axis.replace('x1="120"', f'x1="{right}"'))
+        for name, old, new, code in [
+            ('dx', label, label + ' dx="84"', 'grid.off'),
+            ('rotate', label, label + ' rotate="90"', 'grid.off'),
+            ('repeated x', label, 'x="600" ' + label, 'grid.off'),
+            ('end anchor', label, label.replace('middle', 'end'), 'section.label'),
+            ('tspan', '>1820</text>', '><tspan x="640">1820</tspan></text>', 'grid.off'),
+            ('path', brk, brk + '<path d="M500 136H540"/>', 'grid.off'),
+            ('axis moved', axis, axis.replace('212', '232'), 'axis.position'),
+            ('axis gone', axis, '', 'axis.position'),
+            ('axis short', axis, axis.replace('x2="820"', 'x2="400"'), 'axis.position'),
+            ('gap off break', axis, pieces(300, 360), 'axis.position'),
+            ('axis over break', brk, brk + axis, 'break.position'),
+            ('rect over break', brk,
+             brk + '<rect x="500" y="128" width="40" height="16" fill="#000"/>', 'break.position'),
+        ]:
+            with self.subTest(name):
+                self.assertIn(old, SOURCE)
+                self.path.write_text(SOURCE.replace(old, new, 1), encoding='utf-8')
+                self.assertIn(code, {e.split(': ')[1] for e in route.check(self.path)})
+        self.expect(SOURCE.replace(axis, pieces(516, 524)))
 
     def test_invisible_and_mislabelled(self):
         brk = SOURCE[SOURCE.index('<g data-axis-break'):]
@@ -132,7 +164,7 @@ class RouteTests(unittest.TestCase):
             ('data-route-strip="north"', 'data-route-strip=" "', 'strip.missing'),
             ('data-scale-px-per-m="0.5"', 'data-scale-px-per-m="nan"', 'strip.missing'),
             ('data-grid-tolerance="4"', 'data-grid-tolerance="8"', 'strip.contract'),
-            ('data-unit="m"', 'data-unit="m" data-unit="m"', 'strip.contract'),
+            ('data-unit="m"', 'data-unit="m" data-unit="m"', ('strip.contract', 'grid.off')),
             ('<rect ', '<rect data-unit="m" ', 'strip.contract'),
             ('data-install="buried"', 'data-install="unknown"', 'strip.vocab'),
             ('data-basis="estimated"', 'data-basis="guess"', 'strip.vocab'),
@@ -202,8 +234,8 @@ class RouteTests(unittest.TestCase):
                  + span.replace('data-a="route-D"', 'data-a="route-X"')
                  .replace('data-length-m="1820"', 'data-length-m="1740"')
                  .replace('x="460"', 'x="508"').replace('width="116"', 'width="68"')
-                 + '<text data-span="route-D route-X" x="484" y="172">80</text>'
-                 + '<text data-span="route-X route-E" x="540" y="172">1740</text>')
+                 + '<text data-span="route-D route-X" x="484" y="172" text-anchor="middle">80</text>'
+                 + '<text data-span="route-X route-E" x="540" y="172" text-anchor="middle">1740</text>')
         for m, x, kind in [(797, 100, None), (2384, 900, None), (900, 300, None), (760, 520, None),
                            (760, 508, 'station'), (760, 516, 'drop')]:
             attrs = f'data-kind="{kind}" data-basis="measured"' if kind else ''

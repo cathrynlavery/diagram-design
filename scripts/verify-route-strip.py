@@ -32,10 +32,12 @@ SHAPES = {
     'drop': 'a circle of r=4',
 }
 COORDS = set('x y width height cx cy x1 y1 x2 y2 points data-cx'.split())
-# Attributes that can move or hide a mark after its coordinates were checked.
-OVERRIDES = ('transform', 'style', 'display', 'visibility', 'clip-path', 'mask')
-# Containers that move their children or keep them from painting.
-HIDING = {'svg', 'defs', 'symbol', 'clippath', 'mask'}
+# Inside the root only what the checks model is allowed. Anything else (dx,
+# rotate, transform, style, tspan, path, ...) can move or cover a checked mark.
+TAGS = {'g', 'rect', 'circle', 'polygon', 'line', 'text', 'title', 'desc'}
+ATTRS = set('id x y width height cx cy r x1 y1 x2 y2 points fill stroke stroke-width '
+            'opacity fill-opacity stroke-opacity text-anchor font-family font-size '
+            'font-weight'.split())
 GRID = 4
 
 
@@ -64,12 +66,16 @@ class StripParser(TokenizerComments, HTMLParser):
         self.elements = []
         self.stack = []
         self.units = 0
+        self.repeated = []
 
     def handle_starttag(self, tag, attrs):
         data = {k: v or '' for k, v in attrs}
         if not self.stack and (self.elements or data.get('data-grammar') != 'route-strip'):
             return
         self.units += sum(key == 'data-unit' for key, _ in attrs)
+        # Browsers keep the first of a repeated attribute; dict() keeps the last.
+        if len(data) != len(attrs):
+            self.repeated.append(self.getpos()[0])
         node = Element(tag, data, self.getpos()[0], [], [])
         if self.stack:
             self.stack[-1].children.append(node)
@@ -255,9 +261,10 @@ def check_labels(nodes, fail):
         if printed is None or length is None or abs(printed - length) > .5:
             fail(label, 'section.label', f'print the data-length-m of {ends}')
         x, y = label.num('x'), label.num('y')
-        if (None in (x, y, left, width, top) or not left <= x <= left + width
+        if (label.attrs.get('text-anchor') != 'middle' or label.children
+                or None in (x, y, left, width, top) or not left <= x <= left + width
                 or not top + 16 < y <= top + 64):
-            fail(label, 'section.label', f'place the {ends} label under its band')
+            fail(label, 'section.label', f'centre the {ends} label under its band')
 
 
 def check_drops_and_ticks(nodes, fail):
@@ -289,6 +296,55 @@ def check_drops_and_ticks(nodes, fail):
                 break
         else:
             fail(node, 'marker.centre', 'join the drop to the band with a vertical leader')
+
+
+def check_axis_line(nodes, fail):
+    """Horizontal lines on the tick row cover the ticks, open only at a break."""
+    ticks = [n for n in nodes if n.tag == 'line' and 'data-pos-m' in n.attrs]
+    xs = [n.num('data-cx') for n in ticks]
+    if not ticks or None in xs or None in (ticks[0].num('y1'), ticks[0].num('y2')):
+        return
+    y = (ticks[0].num('y1') + ticks[0].num('y2')) / 2
+    pieces = [sorted((n.num('x1'), n.num('x2'))) for n in nodes
+              if n.tag == 'line' and 'data-pos-m' not in n.attrs
+              and not unpainted(n, 'stroke') and n.num('y1') == n.num('y2') == y
+              and None not in (n.num('x1'), n.num('x2'))]
+    # A break may open the axis under its 8 px mask.
+    pieces += [[x - GRID, x + GRID] for x in
+               (n.num('data-cx') for n in nodes if 'data-axis-break' in n.attrs)
+               if x is not None]
+    reach = min(xs)
+    for low, high in sorted(pieces):
+        if low <= reach:
+            reach = max(reach, high)
+    if reach < max(xs):
+        fail(ticks[0], 'axis.position', f'draw the axis along the tick row; it stops at x={reach:g}')
+
+
+def box(node):
+    """Bounding box of a rect or line, or None."""
+    if node.tag == 'rect':
+        x, y, width, height = map(node.num, ('x', 'y', 'width', 'height'))
+        return None if None in (x, y, width, height) else (x, y, x + width, y + height)
+    if node.tag == 'line':
+        x1, y1, x2, y2 = map(node.num, ('x1', 'y1', 'x2', 'y2'))
+        if None not in (x1, y1, x2, y2):
+            return min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)
+    return None
+
+
+def check_repaint(nodes, fail):
+    """No later rect or line, the axis included, paints across a break's gap."""
+    for i, node in enumerate(nodes):
+        if 'data-axis-break' not in node.attrs:
+            continue
+        own = list(descendants(node))
+        masks = [b for b in (box(c) for c in own if c.tag == 'rect') if b]
+        for later in nodes[i + 1:]:
+            b = None if any(later is c for c in own) else box(later)
+            if b and any(b[0] < m[2] and b[2] > m[0] and b[1] < m[3] and b[3] > m[1]
+                         for m in masks):
+                fail(later, 'break.position', 'do not paint over the break gap')
 
 
 def check_sections(nodes, points, total, fail):
@@ -364,7 +420,8 @@ def read_breaks(nodes, points, fail):
         if amount is None or abs(amount - (end - start)) > .05 + 1e-9:
             fail(node, 'break.range', 'omitted length must equal end minus start')
         printed = [''.join(c.text).strip().replace(',', '')
-                   for c in descendants(node) if c.tag == 'text']
+                   for c in descendants(node)
+                   if c.tag == 'text' and c.attrs.get('text-anchor') == 'middle']
         if f'{end - start:.0f}' not in printed:
             fail(node, 'break.range', 'print the omitted length inside the break group')
         breaks.append(Break(start, end, x, x is not None and break_drawn(node, x, crossings), node))
@@ -463,13 +520,17 @@ def check(path: Path) -> list[str]:
     if (root.attrs.get('data-unit') != 'm' or root.attrs.get('data-grid-tolerance') != '4'
             or parser.units != 1):
         fail(root, 'strip.contract', 'declare data-unit="m" once on the root and grid tolerance 4')
+    for line in parser.repeated:
+        findings.append(f'{path}:{line}: grid.off: repeated attribute')
     points = []
     for node in nodes:
         attrs = node.attrs
-        if node is not root and any(key in attrs for key in OVERRIDES):
-            fail(node, 'grid.off', f'use plain coordinates, not {"/".join(OVERRIDES)}')
-        if node is not root and node.tag in HIDING:
-            fail(node, 'grid.off', f'do not nest marks in <{node.tag}>')
+        if node is not root:
+            if node.tag not in TAGS:
+                fail(node, 'grid.off', f'<{node.tag}> is not a checked element')
+            extra = sorted(k for k in attrs if k not in ATTRS and not k.startswith('data-'))
+            if extra:
+                fail(node, 'grid.off', f'unchecked attribute: {", ".join(extra)}')
         role = 'span' if SPAN.intersection(attrs) else 'marker' if 'data-kind' in attrs else None
         for key in REQUIRED.get(role, ()):
             if key not in attrs:
@@ -501,6 +562,8 @@ def check(path: Path) -> list[str]:
     check_labels(nodes, fail)
     check_drops_and_ticks(nodes, fail)
     check_painted(nodes, fail)
+    check_axis_line(nodes, fail)
+    check_repaint(nodes, fail)
     breaks = read_breaks(nodes, points, fail)
     check_axis(root, points, breaks, scale, fail)
     return findings
