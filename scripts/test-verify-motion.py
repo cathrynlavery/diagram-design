@@ -611,7 +611,7 @@ def main() -> int:
             missing_guide = directory / "missing-guide.md"
             missing_guide.write_text(
                 original_skill.read_text(encoding="utf-8").replace(
-                    f"### Visual-type guide ({semantic_module.VISUAL_TYPE_COUNT})", "### Visual guide"
+                    "references/visual-type-guide.md", "missing.md"
                 ),
                 encoding="utf-8",
             )

@@ -888,7 +888,7 @@ def check_architecture_delta_discovery(verify) -> None:
     description = verify.frontmatter_description(shipped)
     if "architecture delta" not in description.casefold():
         raise AssertionError("the shipped skill lacks Architecture delta discovery")
-    if "Architecture delta" not in verify.selection_table_types(shipped):
+    if "Architecture delta" not in verify.selection_table_types(verify.VISUAL_GUIDE.read_text(encoding="utf-8")):
         raise AssertionError("Architecture delta must be a canonical selection-table row")
     with tempfile.TemporaryDirectory(prefix="verify-docs-sync-delta-") as temporary:
         skill = Path(temporary) / "SKILL.md"
@@ -2042,7 +2042,7 @@ diagram-design/
             if len(errors) != 1 or relative.as_posix() not in errors[0]:
                 raise AssertionError(f"a stale count in {relative} was not reported: {errors}")
             surface.write_text("See the shipped visual types.\n", encoding="utf-8")
-        skill_surface = root / "skills/diagram-design/SKILL.md"
+        skill_surface = references / "visual-type-guide.md"
         skill_surface.write_text("See §3 visual-type guide.\n", encoding="utf-8")
         errors = []
         verify.check_type_counts(errors, root)
@@ -2056,7 +2056,7 @@ diagram-design/
         skill_surface.write_text("### Visual-type guide (4)\n", encoding="utf-8")
         errors = []
         verify.check_type_counts(errors, root)
-        if len(errors) != 1 or "SKILL.md" not in errors[0]:
+        if len(errors) != 1 or "visual-type-guide.md" not in errors[0]:
             raise AssertionError(f"a stale guide heading count was not reported: {errors}")
         skill_surface.write_text("See the shipped visual types.\n", encoding="utf-8")
         for path in references.glob("type-shipped-*.md"):
