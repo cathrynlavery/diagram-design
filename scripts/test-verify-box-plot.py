@@ -1752,6 +1752,28 @@ def run_cases(h: Harness) -> int:
     vanish_to = "@keyframes vanish { to { opacity: 0 } } "
     gone = "@keyframes vanish { from { opacity: 0 } to { opacity: 0 } } "
     fade_in = "@keyframes vanish { from { opacity: 0 } to { opacity: 1 } } "
+    for label, hidden, rules in (
+        ("a separate easing rule that reaches the hidden end", True,
+         vanish_to + median_selector + "{ animation: vanish 1s paused } "
+         + median_selector + "{ animation-timing-function: step-start }"),
+        ("a separate easing rule that keeps the hidden start", True,
+         fade_in + median_selector + "{ animation: vanish 1s step-start paused } "
+         + median_selector + "{ animation-timing-function: ease }"),
+        ("an important easing on a shared selector", True,
+         vanish_to + median_selector + "{ animation: vanish 1s paused } "
+         "line { animation-timing-function: step-start !important }"),
+        ("a prefixed easing rule for a finished animation", True,
+         fade_in + median_selector + "{ animation: vanish 1s forwards } "
+         + median_selector + "{ -webkit-animation-timing-function: linear(1, 0) }"),
+        ("a separate easing rule that reaches the drawn end", False,
+         fade_in + "line { animation: vanish 1s paused } "
+         "line { animation-timing-function: step-start }"),
+    ):
+        source = shipped_with(styled(rules))
+        if hidden:
+            h.expect_findings("%s is reported" % label, source, 1, "never drawn")
+        else:
+            h.expect_clean("%s is accepted" % label, source)
     for label, frames, declarations in (
         ("a name starting with a hyphen", "@keyframes -vanish { to { opacity: 0 } } ",
          "animation: -vanish 1s forwards"),
@@ -1790,11 +1812,64 @@ def run_cases(h: Harness) -> int:
          "animation: vanish 1s forwards paused; animation-play-state: running"),
         ("an invalid one-stop linear() that is dropped", vanish_to,
          "animation: vanish 1s forwards; animation: 1s linear(1) forwards"),
+        ("pausing a step-start that is already at the hidden end", vanish_to,
+         "animation: vanish 1s step-start paused"),
+        ("a timing-function longhand that is already at the hidden end", vanish_to,
+         "animation: vanish 1s paused; animation-timing-function: steps(1, jump-start)"),
+        ("a keyframe easing that is already at the hidden end",
+         "@keyframes vanish { from { opacity: 1; animation-timing-function: step-start } "
+         "to { opacity: 0 } } ", "animation: vanish 1s paused"),
+        ("a step-start to a hidden middle keyframe",
+         "@keyframes vanish { from { opacity: 1 } 50% { opacity: 0 } to { opacity: 1 } } ",
+         "animation: vanish 1s step-start paused"),
+        ("pausing on an unresolved easing", vanish_to, "animation: vanish 1s var(--ease) paused"),
+        ("a linear() that starts at the hidden end", vanish_to,
+         "animation: vanish 1s linear(1, 0) paused"),
+        ("a linear() that ends at the hidden start", fade_in,
+         "animation: vanish 1s linear(0, 0) forwards"),
+        ("a backwards step-start waiting on a hidden first frame", fade_in,
+         "animation: vanish 1s step-start 1s backwards paused"),
+        ("a zero count reversed step-end held before its jump", fade_in,
+         "animation: vanish 1s step-end 0 reverse forwards"),
         ("opacity math nested too deeply to read",
          "@keyframes vanish { to { opacity: calc(" + "(" * 400 + "0" + ")" * 400 + ") } } ",
          "animation: vanish 1s forwards"),
+        ("a variable duration before a negative delay", fade_in,
+         "animation: vanish var(--d) -1s reverse forwards paused"),
+        ("a variable duration before the delay", fade_in,
+         "animation: vanish var(--d) 1s backwards paused"),
+        ("a steps() count too large to read", vanish_to,
+         "animation: vanish 1s steps(" + "9" * 400 + ", start) paused"),
         ("a steps() count with thousands of digits", vanish_to,
          "animation: vanish 1s steps(" + "9" * 5000 + ") forwards"),
+        ("an easing with a percentage step count, which is invalid", vanish_to,
+         "animation: vanish 1s step-start paused; animation-timing-function: steps(calc(1%))"),
+        ("an easing with a time in cubic-bezier(), which is invalid", vanish_to,
+         "animation: vanish 1s step-start paused; "
+         "animation-timing-function: cubic-bezier(calc(1s), 0, 0, 1)"),
+        ("a linear() stop with two numbers, which is invalid", vanish_to,
+         "animation: vanish 1s step-start paused; "
+         "animation-timing-function: linear(0 calc(1), 1)"),
+        ("a linear() beyond two drawn keyframes",
+         "@keyframes vanish { from { opacity: 1 } to { opacity: .4 } } ",
+         "animation: vanish 1s linear(2, 0) paused"),
+        ("an endless animation of no length", vanish_to,
+         "animation: vanish 0s infinite forwards"),
+        ("an endless animation of no length with a variable easing", vanish_to,
+         "animation: vanish 0s var(--ease) infinite forwards"),
+        ("an escaped step-start in a fractional count", vanish_to,
+         r"animation: vanish 1s 1.5 st\000065p-start forwards"),
+        ("a second first keyframe that sets another property and easing",
+         "@keyframes vanish { 0% { opacity: 1; animation-timing-function: step-start } "
+         "0% { visibility: visible; animation-timing-function: ease } to { opacity: 0 } } ",
+         "animation: vanish 1s paused"),
+        ("a second first keyframe that drops the easing of the one before",
+         "@keyframes vanish { 0% { opacity: 1; animation-timing-function: ease } "
+         "0% { opacity: 1 } to { opacity: 0 } } ", "animation: vanish 1s step-start paused"),
+        ("the first of two last keyframes with different easings",
+         "@keyframes vanish { from { opacity: 1 } to { opacity: 0; "
+         "animation-timing-function: linear } to { opacity: 1 } } ",
+         "animation: vanish 1s step-start paused"),
         ("keyframes after 1,000 nested @media blocks",
          "@media all { " * 1000 + "}" * 1000 + vanish_to, "animation: vanish 1s forwards"),
         ("a count nested too deeply to read", vanish_to,
@@ -1825,6 +1900,28 @@ def run_cases(h: Harness) -> int:
          "animation: vanish 1s 1s forwards paused"),
         ("a two-stop linear() that names no animation", vanish_to,
          "animation: vanish 1s forwards; animation: 1s linear(0, 1) forwards"),
+        ("pausing a step-start that is already at the drawn end", fade_in,
+         "animation: vanish 1s step-start paused"),
+        ("pausing a step-end that holds the drawn start", vanish_to,
+         "animation: vanish 1s step-end paused"),
+        ("pausing the first of two early steps", vanish_to,
+         "animation: vanish 1s steps(2, start) paused"),
+        ("a step-start waiting on a drawn first frame", vanish_to,
+         "animation: vanish 1s step-start 1s backwards paused"),
+        ("a keyframe easing that overrides the element's step-start",
+         "@keyframes vanish { from { opacity: 1; animation-timing-function: ease } "
+         "to { opacity: 0 } } ", "animation: vanish 1s step-start paused"),
+        ("a variable easing in a finished fade", fade_in,
+         "animation: vanish 1s var(--ease) forwards"),
+        ("a variable duration in a finished fade", fade_in,
+         "animation: vanish var(--d) both"),
+        ("a variable duration and no delay in an endless animation", vanish_to,
+         "animation: vanish var(--d) var(--ease) 0s infinite alternate both"),
+        ("a second first keyframe with an easing for another property", vanish_to.replace(
+            "{ to", "{ 0% { opacity: 1 } 0% { color: red; animation-timing-function: step-start } to"),
+         "animation: vanish 1s paused"),
+        ("a second last keyframe that replaces the hidden one", vanish_to.replace(
+            "} }", "} to { opacity: 1 } }"), "animation: vanish 1s step-start paused"),
         ("opacity math nested 32 levels",
          "@keyframes vanish { to { opacity: calc(" + "(" * 31 + "1" + ")" * 31 + ") } } ",
          "animation: vanish 1s forwards"),

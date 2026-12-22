@@ -206,7 +206,7 @@ HIDE_DECL_RE = re.compile(
     re.IGNORECASE,
 )
 ANIMATION_DECL_RE = re.compile(
-    r"(?:^|[{;])\s*((?:-webkit-)?animation(?:-name|-fill-mode|-direction|-iteration-count|-duration|-delay|-play-state)?)\s*:\s*([^;}{]+)",
+    r"(?:^|[{;])\s*((?:-webkit-)?animation(?:-name|-fill-mode|-direction|-iteration-count|-duration|-delay|-play-state|-timing-function)?)\s*:\s*([^;}{]+)",
     re.IGNORECASE,
 )
 TAG_RE = re.compile(r"<" + TAG_BODY + r"+>")
@@ -1340,9 +1340,13 @@ CSS_MATH_MAX_DEPTH = 100
 # Easings that can reach an endpoint value before the interval ends.
 ABRUPT_EASING_RE = re.compile(r"\b(?:step-start|step-end|(?:steps|cubic-bezier|linear|var|env)\()",
                               re.IGNORECASE)
+# What a smooth easing outputs where an animation rests; see parse_easing().
+SMOOTH_EASING = (0.0, 1.0, 0.0, 1.0)
+# The same for an easing in a var(): any but a linear() that starts or ends elsewhere.
+VARIABLE_EASING = (UNKNOWN, 1.0, 0.0, UNKNOWN)
 ANIMATION_DEFAULTS = {
     "name": None, "fill-mode": "none", "direction": "normal", "iteration-count": "1",
-    "duration": 0.0, "delay": 0.0, "play-state": "running",
+    "duration": 0.0, "delay": 0.0, "play-state": "running", "timing-function": SMOOTH_EASING,
 }
 KEYFRAME_OPEN_RE = re.compile(
     r"(?:^|(?<=[{;}]))\s*(@(?:-(?:webkit|moz)-)?keyframes(?![-\w\x80-\U0010ffff])[^{};]*\{)",
@@ -1729,11 +1733,7 @@ def valid_easing_function(fname: str, args_str: str) -> bool:
             if CSS_SIGNED_NUMBER_RE.fullmatch(part):
                 if index in (0, 2) and not (0.0 <= float(part) <= 1.0):
                     return False
-            elif not (
-                (ftoks := animation_tokens(part)) is not None
-                and len(ftoks) == 1
-                and ftoks[0].lower().startswith(ANIMATION_MATH_FUNCTIONS)
-            ):
+            elif (number := css_easing_number(part)) is None or number is not UNKNOWN and number[0]:
                 return False
         return True
     if fname == "steps":
@@ -1757,11 +1757,8 @@ def valid_easing_function(fname: str, args_str: str) -> bool:
         first = parts[0]
         if re.fullmatch(r"[+]?\d+", first):
             return float(first) >= min_steps
-        return (
-            (ftoks := animation_tokens(first)) is not None
-            and len(ftoks) == 1
-            and ftoks[0].lower().startswith(ANIMATION_MATH_FUNCTIONS)
-        )
+        count = None if CSS_SIGNED_NUMBER_RE.fullmatch(first) else css_easing_number(first)
+        return count is UNKNOWN or count is not None and not count[0]
     if fname == "linear":
         if len(parts) < 2 and not re.search(r"\b(?:var|env)\(", args_str, re.IGNORECASE):
             return False
@@ -1783,6 +1780,85 @@ def valid_easing_function(fname: str, args_str: str) -> bool:
     return False
 
 
+def parse_easing(token: str):
+    """What a valid easing outputs where an animation rests, or None if it is invalid.
+
+    The outputs at the start and at the end of a keyframe interval, then the same two
+    with the "before" flag of CSS easing, which holds a step back from its jump. UNKNOWN
+    stands for an output that is not worked out, or for the whole easing in a var().
+    """
+    if CSS_CUSTOM_IDENT_RE.fullmatch(token):
+        keyword = decode_css_escapes(token).lower()
+        if keyword not in ANIMATION_TIMING_KEYWORDS:
+            return None
+        return step_outputs(1, keyword.removeprefix("step-")) if keyword.startswith("step-") \
+            else SMOOTH_EASING
+    function = split_css_function(token)
+    if function is None:
+        return None
+    fname, args_str = function
+    if fname in ("var", "env"):
+        return UNKNOWN if args_str.strip() else None
+    if fname not in ("cubic-bezier", "steps", "linear") or not valid_easing_function(fname, args_str):
+        return None
+    parts = split_css_commas(args_str)
+    if fname == "cubic-bezier":
+        return SMOOTH_EASING
+    if fname == "linear":
+        return linear_outputs(parts)
+    count, position = css_easing_number(parts[0]), "end"
+    if len(parts) == 2:
+        if not CSS_CUSTOM_IDENT_RE.fullmatch(parts[1]):
+            return UNKNOWN
+        position = decode_css_escapes(parts[1]).lower()
+    if count is UNKNOWN:
+        return UNKNOWN
+    count = max(1, math.floor(count[1] + 0.5))
+    # Browsers may raise a calc() to the two steps that jump-none needs, or drop the easing.
+    return (UNKNOWN,) * 4 if position == "jump-none" and count < 2 else step_outputs(count, position)
+
+
+def css_easing_number(token: str):
+    """(unit, value) of a number or percentage inside an easing, UNKNOWN, or None if invalid."""
+    number = token.removesuffix("%")
+    resolved = ("%" if token.endswith("%") else "", float(number)) \
+        if CSS_SIGNED_NUMBER_RE.fullmatch(number) else css_function_value(token)
+    if resolved is None or resolved is UNKNOWN:
+        return resolved
+    if resolved[0] not in ("", "%"):
+        return None
+    return resolved if math.isfinite(resolved[1]) else UNKNOWN
+
+
+def step_outputs(count: int, position: str) -> tuple:
+    """parse_easing() outputs of steps(count, position)."""
+    jumps = count + {"jump-none": -1, "jump-both": 1}.get(position, 0)
+    early = position in ("start", "jump-start", "jump-both")
+    return tuple(min(max(end * count + early - before, 0), jumps) / jumps
+                 for before in (0, 1) for end in (0, 1))
+
+
+def linear_outputs(stops: list):
+    """parse_easing() outputs of linear(), not worked out if a percentage moves its first or last stop."""
+    outputs, moved = [], False
+    for index, stop in enumerate(stops):
+        values = [css_easing_number(token) for token in animation_tokens(stop)]
+        if None in values:
+            return None
+        if UNKNOWN in values:
+            return UNKNOWN
+        inputs = [value for unit, value in values if unit == "%"]
+        moved = moved or any(not (0 <= value <= 100) or (value == 0 and index > 0) for value in inputs) \
+            or bool(inputs) and (index == 0 and inputs[0] > 0
+                                 or index == len(stops) - 1 and max(inputs) < 100)
+        numbers = [value for unit, value in values if unit == ""]
+        if len(numbers) != 1:
+            return None
+        outputs += numbers
+    return (UNKNOWN,) * 4 if moved else (outputs[0], outputs[-1]) * 2
+
+
+
 def animation_name(token: str):
     if token.startswith(("'", '"')):
         return decode_css_escapes(re.sub(r"\\(?:\r\n|[\r\n\f])", "", token[1:-1]))
@@ -1797,8 +1873,8 @@ def parse_single_animation(spec: str):
     tokens = animation_tokens(spec)
     if tokens is None:
         return None
-    has_timing = has_name = ambiguous = False
-    duration = delay = count = direction = fill = play = name = None
+    has_name = ambiguous = variable = variable_first = False
+    duration = delay = count = direction = fill = play = name = timing = None
     for token in tokens:
         if token[0] in "\"'":
             if has_name:
@@ -1812,9 +1888,9 @@ def parse_single_animation(spec: str):
                 return None
             fname, args_str = fn
             if fname in {"cubic-bezier", "steps", "linear"}:
-                if has_timing or not valid_easing_function(fname, args_str):
+                if timing not in (None, UNKNOWN) or (easing := parse_easing(token)) is None:
                     return None
-                has_timing = True
+                timing = easing
             elif fname in {"calc", "min", "max", "clamp"}:
                 resolved = css_function_value(token)
                 if resolved is None or (resolved is not UNKNOWN and resolved[0] == "%"):
@@ -1843,6 +1919,9 @@ def parse_single_animation(spec: str):
             elif fname in {"var", "env"}:
                 if not args_str.strip():
                     return None
+                # It may stand for the easing or for a time.
+                timing, variable = timing or UNKNOWN, True
+                variable_first = variable_first or duration is None
             else:
                 return None
             continue
@@ -1860,9 +1939,12 @@ def parse_single_animation(spec: str):
                 if unit not in {"s", "ms"}:
                     return None
                 seconds = float(num_str) / (1000 if unit == "ms" else 1)
-                if duration is None:
-                    if seconds < 0:
+                if duration is None and seconds < 0:
+                    if not variable:
                         return None
+                    # Only a delay can be negative, so the variable is the duration.
+                    duration, delay = UNKNOWN, seconds
+                elif duration is None:
                     duration = seconds
                 elif delay is None:
                     delay = seconds
@@ -1875,8 +1957,8 @@ def parse_single_animation(spec: str):
         low = decoded.lower()
         if low in ANIMATION_FORBIDDEN_NAMES:
             return None
-        if low in ANIMATION_TIMING_KEYWORDS and not has_timing:
-            has_timing = True
+        if low in ANIMATION_TIMING_KEYWORDS and timing in (None, UNKNOWN):
+            timing = parse_easing(token)
         elif low == "infinite" and count is None:
             count = "infinite"
         elif low in ANIMATION_DIRECTION_KEYWORDS and direction is None:
@@ -1892,8 +1974,11 @@ def parse_single_animation(spec: str):
             return None
     if ambiguous and count is None:
         count = UNKNOWN
+    if variable and delay is None:
+        # A single time is the delay if the variable before it is the duration.
+        duration, delay = UNKNOWN if variable_first or duration is None else duration, UNKNOWN
     found = {"name": name, "fill-mode": fill, "direction": direction, "iteration-count": count,
-             "duration": duration, "delay": delay, "play-state": play}
+             "duration": duration, "delay": delay, "play-state": play, "timing-function": timing}
     return {prop: ANIMATION_DEFAULTS[prop] if value is None else value
             for prop, value in found.items()}
 
@@ -1960,6 +2045,12 @@ def parse_animation_longhand(longhand: str, value: str):
             if kw not in ANIMATION_PLAY_KEYWORDS:
                 return None
             parsed.append(kw)
+        elif longhand == "timing-function":
+            tokens = animation_tokens(part)
+            easing = parse_easing(tokens[0]) if tokens is not None and len(tokens) == 1 else None
+            if easing is None:
+                return None
+            parsed.append(easing)
         elif longhand in ("duration", "delay"):
             literal = re.fullmatch(r"(" + CSS_NUMERIC_PREFIX_RE.pattern.lstrip("^") + r")(m?s)",
                                    part, re.IGNORECASE)
@@ -1981,7 +2072,9 @@ def parse_animation_longhand(longhand: str, value: str):
 def keyframe_visibility(source: str, document) -> dict:
     """Visibility states of CSS keyframes at 0%, at 100% and anywhere between ("mid").
 
-    "abrupt" says an easing inside the keyframes may jump to or past an endpoint.
+    "abrupt" says an easing inside the keyframes may jump to or past an endpoint. "stops"
+    has the keyframes at each percentage as {easing text: (easing, states)}: CSS merges
+    those with the same easing, and the others stay apart in the order they end in.
     """
     found = {}
     for style in STYLE_RE.finditer(source):
@@ -1992,7 +2085,8 @@ def keyframe_visibility(source: str, document) -> dict:
             kname = animation_name(match.group(1))
             if kname is None:
                 continue
-            frames = {"abrupt": bool(ABRUPT_EASING_RE.search(blank_css_comments(body)))}
+            frames = {"abrupt": bool(ABRUPT_EASING_RE.search(decode_css_escapes(blank_css_comments(body)))),
+                      "stops": {}}
             for frame, declarations in css_blocks(body):
                 for label in frame.split(","):
                     label = label.strip().lower()
@@ -2004,6 +2098,13 @@ def keyframe_visibility(source: str, document) -> dict:
                     if percent > 100:
                         continue
                     visibility = terminal_visibility(declarations)
+                    easing = text = None
+                    for prop, value, important in css_declarations(declarations):
+                        if prop.removeprefix("-webkit-") == "animation-timing-function" and not important \
+                                and (parsed := parse_animation_longhand("timing-function", value)):
+                            easing, text = parsed[0], value.lower()
+                    stops = frames["stops"].setdefault(percent, {})
+                    stops[text] = easing, {**stops.pop(text, (None, {}))[1], **visibility}
                     if percent in (0, 100):
                         frames.setdefault(int(percent // 100), {}).update(visibility)
                         continue
@@ -2031,41 +2132,96 @@ def frames_between(frames: dict, abrupt: bool) -> dict:
     }
 
 
-def frames_after(frames: dict, direction, count, abrupt: bool) -> list:
-    """Keyframe values an animation may stop on after `count` iterations."""
-    directions = ANIMATION_DIRECTION_KEYWORDS if direction is UNKNOWN else {direction}
+def frames_at(frames: dict, easing, end: bool, before: bool) -> list:
+    """Keyframe values an animation may show resting at the start or `end` of its keyframes.
+
+    The easing there decides: `step-start` is already at the next keyframe at the start.
+    A property is left out where it keeps the value it has without the animation, or is
+    only partway from that value to a hidden keyframe.
+    """
+    found = [{}, {}]
+    for prop in {prop for stops in frames["stops"].values() for _, states in stops.values() for prop in states}:
+        order = {0.0: [(None, None)], 100.0: [(None, None)]}
+        for percent, stops in frames["stops"].items():
+            if stated := [(own, states[prop]) for own, states in stops.values() if prop in states]:
+                order[percent] = stated
+        start, stop = sorted(order)[-2:] if end else sorted(order)[:2]
+        own, near = order[start][-1]
+        outputs = own or easing
+        output = (VARIABLE_EASING if outputs is UNKNOWN else outputs)[2 * before + end]
+        values = set()
+        # Leaving a keyframe leads to the first of those at the next percentage. The last
+        # one holds at the end, or everywhere if their easings turn out to be the same.
+        for far in {order[stop][-1][1], order[stop][-1 if end else 0][1]}:
+            if output is UNKNOWN:
+                values |= {near, far}
+            elif not 0 <= output <= 1:
+                # Beyond either keyframe, opacity may reach 0 although both draw the mark.
+                values |= {True} if prop == "opacity" else {near, far}
+            elif output in (0, 1):
+                values.add(far if output else near)
+            else:
+                values.add(False if False in (near, far) else near if near == far else None)
+            if end and len(order[stop]) > 1:
+                values.add(far)
+        if values != {None}:
+            found[0][prop] = True in values
+            if None not in values:
+                found[1][prop] = False not in values
+    return found
+
+
+def plays_backwards(direction: str, iteration: int) -> bool:
+    """Whether an iteration, counted from 0, runs from the last keyframe to the first."""
+    return direction.endswith("reverse") != (direction.startswith("alternate") and iteration % 2 == 1)
+
+
+def frames_after(frames: dict, setting: dict, abrupt: bool) -> list:
+    """Keyframe values an animation may stop on after its last iteration."""
+    direction, count = setting["direction"], setting["iteration-count"]
     if count is UNKNOWN:
         return [frames.get(0, {}), frames.get(1, {}), frames_between(frames, abrupt)]
-    if count == "infinite":
+    count = math.inf if count == "infinite" else float(count)
+    if count == math.inf and setting["duration"] != 0:
         return [{}]
-    count = float(count)
-    if not math.isfinite(count):
-        return [{}]
-    if not count.is_integer():
+    if count != math.inf and not count.is_integer():
         return [frames_between(frames, abrupt)]
     found = []
-    for each in directions:
-        # The last iteration plays backwards on `reverse` and every other `alternate` turn.
-        last = max(int(count) - 1, 0)
-        backwards = each.endswith("reverse") != (each.startswith("alternate") and last % 2 == 1)
-        # Zero iterations hold the first frame of the first one.
-        found.append(frames.get(int((count > 0) != backwards), {}))
+    for each in ANIMATION_DIRECTION_KEYWORDS if direction is UNKNOWN else {direction}:
+        # Endless iterations of no length are over at once. Browsers end alternate-reverse on
+        # its first keyframe, and the specification on its last.
+        for last in (0, 1) if count == math.inf and each == "alternate-reverse" \
+                else (0,) if count == math.inf else (max(int(count) - 1, 0),):
+            backwards = plays_backwards(each, last)
+            # Zero iterations hold the first frame of the first one.
+            found += frames_at(frames, setting["timing-function"], (count > 0) != backwards, backwards)
+    return found
+
+
+def frames_first(frames: dict, setting: dict, waiting: bool) -> list:
+    """Keyframe values on the first frame, `waiting` for the delay to end or just started."""
+    direction, found = setting["direction"], []
+    for each in ANIMATION_DIRECTION_KEYWORDS if direction is UNKNOWN else {direction}:
+        backwards = plays_backwards(each, 0)
+        found += frames_at(frames, setting["timing-function"], backwards, waiting and not backwards)
     return found
 
 
 def frames_paused(frames: dict, setting: dict, abrupt: bool) -> list:
     """Keyframe values an animation that never leaves its starting time may show."""
     duration, delay, fill = setting["duration"], setting["delay"], setting["fill-mode"]
-    first = frames_after(frames, setting["direction"], "0", abrupt)
-    ended = [{}] if fill in ("none", "backwards") else frames_after(
-        frames, setting["direction"], setting["iteration-count"], abrupt)
+    first = frames_first(frames, setting, waiting=False)
+    ended = [{}] if fill in ("none", "backwards") else frames_after(frames, setting, abrupt)
     if fill is UNKNOWN:
         ended = ended + [{}]
-    if delay is UNKNOWN or duration is UNKNOWN:
-        return first + ended + [frames_between(frames, abrupt), {}]
+    if delay is UNKNOWN or duration is UNKNOWN and delay < 0:
+        return first + frames_first(frames, setting, waiting=True) + ended + [
+            frames_between(frames, abrupt), {}]
     if delay > 0:
-        waiting = [{}] if fill in ("none", "forwards") else first
+        waiting = [{}] if fill in ("none", "forwards") else frames_first(frames, setting, waiting=True)
         return waiting + [{}] if fill is UNKNOWN else waiting
+    if duration is UNKNOWN:
+        return first + ended
     count = setting["iteration-count"]
     if count is UNKNOWN:
         return first + ended + [frames_between(frames, abrupt)]
@@ -2075,7 +2231,7 @@ def frames_paused(frames: dict, setting: dict, abrupt: bool) -> list:
     if delay == 0:
         return first
     return [frames_between(frames, abrupt), *first, *frames_after(
-        frames, setting["direction"], "1", abrupt)] if (-delay / duration).is_integer() \
+        frames, {**setting, "iteration-count": "1"}, abrupt)] if (-delay / duration).is_integer() \
         else [frames_between(frames, abrupt)]
 
 
@@ -2144,7 +2300,7 @@ def declares_hidden_animation(css: str, keyframes: dict, locked: frozenset = fro
     for prop, value, important in css_declarations(css):
         prop = prop.removeprefix("-webkit-")
         if prop.startswith("animation"):
-            abrupt = abrupt or bool(ABRUPT_EASING_RE.search(value))
+            abrupt = abrupt or bool(ABRUPT_EASING_RE.search(decode_css_escapes(value)))
         if prop == "animation":
             if CSS_CUSTOM_IDENT_RE.fullmatch(value) \
                     and decode_css_escapes(value).lower() in CSS_WIDE_KEYWORDS:
@@ -2174,8 +2330,7 @@ def declares_hidden_animation(css: str, keyframes: dict, locked: frozenset = fro
                 outcomes += frames_paused(frames, setting, abrupt)
             if setting["play-state"] != "paused":
                 if setting["fill-mode"] in ("forwards", "both", UNKNOWN):
-                    outcomes += frames_after(
-                        frames, setting["direction"], setting["iteration-count"], abrupt)
+                    outcomes += frames_after(frames, setting, abrupt)
                 if setting["fill-mode"] not in ("forwards", "both"):
                     outcomes.append({})
         for prop in {prop for outcome in outcomes for prop in outcome}:
