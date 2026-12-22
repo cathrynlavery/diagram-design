@@ -33,7 +33,9 @@ SHAPES = {
 }
 COORDS = set('x y width height cx cy x1 y1 x2 y2 points data-cx'.split())
 # Attributes that can move or hide a mark after its coordinates were checked.
-OVERRIDES = ('transform', 'style', 'display', 'visibility')
+OVERRIDES = ('transform', 'style', 'display', 'visibility', 'clip-path', 'mask')
+# Containers that move their children or keep them from painting.
+HIDING = {'svg', 'defs', 'symbol', 'clippath', 'mask'}
 GRID = 4
 
 
@@ -209,6 +211,84 @@ def break_drawn(node, x, crossings):
             return False
     return bool(rows) and all(
         any(top <= low and bottom >= high for top, bottom in rows) for low, high in crossings)
+
+
+def unpainted(node, key):
+    """True when a presentation attribute leaves the mark with no paint."""
+    return node.attrs.get(key, '').strip().lower() in ('', 'none', 'transparent')
+
+
+def check_painted(nodes, fail):
+    """Literal attributes that make marks or breaks invisible; no CSS or colour matching."""
+    spans = [i for i, n in enumerate(nodes) if SPAN.intersection(n.attrs)]
+    for i, node in enumerate(nodes):
+        if any((number(node.attrs.get(key, '1')) or 0) <= 0
+               for key in ('opacity', 'fill-opacity', 'stroke-opacity')):
+            fail(node, 'grid.off', 'opacity must be a number above 0')
+        if SPAN.intersection(node.attrs) and unpainted(node, 'fill'):
+            fail(node, 'section.width', 'fill the band')
+        if 'data-axis-break' not in node.attrs:
+            continue
+        if spans and i < spans[-1]:
+            fail(node, 'break.position', 'paint the break after every band')
+        for child in descendants(node):
+            if ((child.tag == 'rect' and unpainted(child, 'fill'))
+                    or (child.tag == 'line' and (unpainted(child, 'stroke')
+                                                 or child.attrs.get('stroke-width') == '0'))):
+                fail(child, 'break.position', 'paint the break masks and slashes')
+
+
+def check_labels(nodes, fail):
+    """Each band has one data-span="A Z" text that prints its length under it."""
+    labels = [n for n in nodes if n.tag == 'text' and 'data-span' in n.attrs]
+    for node in nodes:
+        if not SPAN.intersection(node.attrs):
+            continue
+        ends = f"{node.attrs.get('data-a')} {node.attrs.get('data-z')}"
+        found = [n for n in labels if n.attrs['data-span'] == ends]
+        length, left, width, top = map(node.num, ('data-length-m', 'x', 'width', 'y'))
+        if len(found) != 1:
+            fail(node, 'section.label', f'add one text with data-span="{ends}"')
+            continue
+        label = found[0]
+        printed = number(''.join(label.text).strip().replace(',', '').removesuffix(' m'))
+        if printed is None or length is None or abs(printed - length) > .5:
+            fail(label, 'section.label', f'print the data-length-m of {ends}')
+        x, y = label.num('x'), label.num('y')
+        if (None in (x, y, left, width, top) or not left <= x <= left + width
+                or not top + 16 < y <= top + 64):
+            fail(label, 'section.label', f'place the {ends} label under its band')
+
+
+def check_drops_and_ticks(nodes, fail):
+    """Drops reach the band by a vertical leader; ticks share one row below it."""
+    band = next((n.num('y') for n in nodes if SPAN.intersection(n.attrs)), None)
+    if band is None:
+        return
+    lines = [n for n in nodes if n.tag == 'line' and 'data-pos-m' not in n.attrs
+             and not unpainted(n, 'stroke')]
+    ticks = None
+    for node in nodes:
+        if node.tag == 'line' and 'data-pos-m' in node.attrs:
+            row = (node.num('y1'), node.num('y2'))
+            ticks = ticks or row
+            if None in row or row != ticks or min(row) <= band + 16:
+                fail(node, 'axis.position', 'keep all ticks on one row below the band')
+        if node.attrs.get('data-kind') != 'drop':
+            continue
+        x, y = node.num('data-cx'), centre_y(node)
+        if y is None or band <= y <= band + 16:
+            continue
+        for line in lines:
+            x1, y1, x2, y2 = map(line.num, ('x1', 'y1', 'x2', 'y2'))
+            if None in (x1, y1, x2, y2) or not x == x1 == x2:
+                continue
+            ends = (y1, y2)
+            if (any(abs(end - y) <= 4 for end in ends)
+                    and any(band <= end <= band + 16 for end in ends)):
+                break
+        else:
+            fail(node, 'marker.centre', 'join the drop to the band with a vertical leader')
 
 
 def check_sections(nodes, points, total, fail):
@@ -388,6 +468,8 @@ def check(path: Path) -> list[str]:
         attrs = node.attrs
         if node is not root and any(key in attrs for key in OVERRIDES):
             fail(node, 'grid.off', f'use plain coordinates, not {"/".join(OVERRIDES)}')
+        if node is not root and node.tag in HIDING:
+            fail(node, 'grid.off', f'do not nest marks in <{node.tag}>')
         role = 'span' if SPAN.intersection(attrs) else 'marker' if 'data-kind' in attrs else None
         for key in REQUIRED.get(role, ()):
             if key not in attrs:
@@ -416,6 +498,9 @@ def check(path: Path) -> list[str]:
                 fail(node, 'marker.centre', 'draw the mark at data-cx')
     points.sort(key=lambda p: p.m)
     check_sections(nodes, points, total, fail)
+    check_labels(nodes, fail)
+    check_drops_and_ticks(nodes, fail)
+    check_painted(nodes, fail)
     breaks = read_breaks(nodes, points, fail)
     check_axis(root, points, breaks, scale, fail)
     return findings

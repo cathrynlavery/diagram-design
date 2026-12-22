@@ -41,13 +41,14 @@ def figure(xs=(0, 100, 200, 300, 400), breaks=(), kinds=None):
         if i:
             rows.append(f'<rect data-a="s{i-1}" data-z="s{i}" data-length-m="100" '
                         f'data-install="duct" data-basis="measured" x="{xs[i-1]}" '
-                        f'y="32" width="{x-xs[i-1]}" height="16"/>')
+                        f'y="32" width="{x-xs[i-1]}" height="16" fill="#000"/>'
+                        f'<text data-span="s{i-1} s{i}" x="{xs[i-1]}" y="60">100</text>')
     for start, end, x in breaks:
         rows.append(f'<g data-axis-break="{end-start}" data-from-m="{start}" '
                     f'data-to-m="{end}" data-cx="{x}"><text>{end-start}</text>'
-                    f'<rect x="{x-4}" y="28" width="8" height="24"/>'
-                    f'<line x1="{x-8}" y1="48" x2="{x}" y2="32"/>'
-                    f'<line x1="{x}" y1="48" x2="{x+8}" y2="32"/></g>')
+                    f'<rect x="{x-4}" y="28" width="8" height="24" fill="#fff"/>'
+                    f'<line x1="{x-8}" y1="48" x2="{x}" y2="32" stroke="#000"/>'
+                    f'<line x1="{x}" y1="48" x2="{x+8}" y2="32" stroke="#000"/></g>')
     return '\n'.join(rows + ['</svg>'])
 
 
@@ -83,13 +84,39 @@ class RouteTests(unittest.TestCase):
         self.expect(figure().replace('</svg>', tick(100, 100) + '</svg>'))
         self.expect(figure(kinds=['terminal', 'junction', 'enclosure', 'chamber', 'support']))
 
+    def test_invisible_and_mislabelled(self):
+        brk = SOURCE[SOURCE.index('<g data-axis-break'):]
+        brk = brk[:brk.index('</g>') + 4]
+        first = '<rect data-a="route-A"'
+        for name, source, code in [
+            ('wrong length', SOURCE.replace('>1820</text>', '>182</text>'), 'section.label'),
+            ('no length', SOURCE.replace('>1820</text>', '></text>'), 'section.label'),
+            ('moved label', SOURCE.replace('x="516" y="172"', 'x="140" y="172"'), 'section.label'),
+            ('drop moved', SOURCE.replace('cx="340" cy="72"', 'cx="340" cy="320"'), 'marker.centre'),
+            ('tick moved', SOURCE.replace('x1="160" y1="204" x2="160" y2="220"',
+                                          'x1="160" y1="304" x2="160" y2="320"'), 'axis.position'),
+            ('clear slashes', SOURCE.replace(brk, brk.replace('stroke="#4f5d75"', 'stroke="none"')),
+             'break.position'),
+            ('clear masks', SOURCE.replace(brk, brk.replace('fill="#f5f5f5"', 'fill="none"')),
+             'break.position'),
+            ('break under bands', SOURCE.replace(brk, '').replace(first, brk + first),
+             'break.position'),
+            ('clear band', SOURCE.replace('opacity="0.42"', 'opacity="0"', 1), 'grid.off'),
+            ('band in defs', SOURCE.replace(first, '<defs>' + first).replace(
+                'opacity="0.24"/>', 'opacity="0.24"/></defs>', 1), 'grid.off'),
+        ]:
+            with self.subTest(name):
+                self.assertNotEqual(source, SOURCE)
+                self.path.write_text(source, encoding='utf-8')
+                self.assertIn(code, {e.split(': ')[1] for e in route.check(self.path)})
+
     def test_drawing_overrides(self):
         for old, new, codes in [
             ('<circle cx="460"', '<circle transform="translate(80 0)" cx="460"', ('grid.off',)),
             ('<circle cx="460"', '<circle display="none" cx="460"', ('grid.off',)),
             ('<rect data-a="route-B"', '<rect style="x:400px" data-a="route-B"', ('grid.off',)),
             ('cx="460" cy="136"', 'cx="460" cy="320"', ('marker.centre',)),
-            ('x="160" y="128" width="120"', 'x="160" y="32" width="120"', ('section.width',)),
+            ('x="160" y="128" width="120"', 'x="160" y="32" width="120"', ('section.width', 'section.label')),
             ('data-unit="m"', 'data-unit="km"', ('strip.contract',)),
             ('>1587</text>', '>15</text>', ('break.range',)),
             ('<rect x="516" y="124" width="8"', '<rect x="416" y="124" width="208"', ('break.position',)),
@@ -152,16 +179,16 @@ class RouteTests(unittest.TestCase):
         def band(a, z, x, width):
             return (f'<rect data-a="s{a}" data-z="s{z}" data-length-m="{width}" '
                     f'data-install="duct" data-basis="measured" x="{x}" y="32" '
-                    f'width="{width}" height="16"/>')
+                    f'width="{width}" height="16" fill="#000"/>')
         # Two 200 m bands overlap from 100 to 200 m and leave 300 to 400 m bare,
         # yet their lengths still sum to the route total.
         overlap = stations[:-1] + [band(0, 2, 0, 200), band(1, 3, 100, 200), '</svg>']
-        self.expect('\n'.join(overlap), *['section.width'] * 6)
+        self.expect('\n'.join(overlap), *['section.width'] * 6, *['section.label'] * 2)
         # Dropping one band leaves a gap that is reported even when lengths agree.
         gap = figure().replace(band(1, 2, 100, 100), band(1, 2, 100, 100).replace(
             'data-a="s1" data-z="s2"', 'data-a="s1" data-z="s3"'))
-        self.expect(gap, 'section.width', 'section.width')
-        self.expect(figure().replace('height="16"/>', 'height="12"/>', 1), 'section.width')
+        self.expect(gap, 'section.width', 'section.width', 'section.label')
+        self.expect(figure().replace('height="16" fill', 'height="12" fill', 1), 'section.width')
 
     def test_breaks(self):
         for start, end in [(0, 12), (380, 400), (72, 80), (24, 36), (120, 120), (128, 120)]:
@@ -174,14 +201,19 @@ class RouteTests(unittest.TestCase):
                               'data-z="route-X" data-length-m="80"').replace('width="116"', 'width="48"')
                  + span.replace('data-a="route-D"', 'data-a="route-X"')
                  .replace('data-length-m="1820"', 'data-length-m="1740"')
-                 .replace('x="460"', 'x="508"').replace('width="116"', 'width="68"'))
+                 .replace('x="460"', 'x="508"').replace('width="116"', 'width="68"')
+                 + '<text data-span="route-D route-X" x="484" y="172">80</text>'
+                 + '<text data-span="route-X route-E" x="540" y="172">1740</text>')
         for m, x, kind in [(797, 100, None), (2384, 900, None), (900, 300, None), (760, 520, None),
                            (760, 508, 'station'), (760, 516, 'drop')]:
             attrs = f'data-kind="{kind}" data-basis="measured"' if kind else ''
-            radius = 8 if kind == 'station' else 4
+            station = kind == 'station'
+            radius = 8 if station else 4
             point = (f'<circle id="route-X" {attrs} data-pos-m="{m}" data-cx="{x}" '
-                     f'cx="{x}" cy="{136 if kind == 'station' else 72}" r="{radius}"/>')
+                     f'cx="{x}" cy="{136 if station else 72}" r="{radius}"/>')
             source = SOURCE.replace(span, split) if kind == 'station' else SOURCE
+            if kind == 'drop':
+                point += f'<line x1="{x}" y1="76" x2="{x}" y2="136" stroke="#000"/>'
             self.expect(source.replace('</svg>', point + '</svg>'), 'break.hides')
 
     def test_drawn_positions(self):
