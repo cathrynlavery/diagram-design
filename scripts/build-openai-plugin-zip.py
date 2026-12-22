@@ -98,10 +98,38 @@ def package_path(value: object, label: str, errors: list[str]) -> str | None:
     return relative.as_posix()
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
 def png_size(data: bytes) -> tuple[int, int] | None:
-    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+    """Return (width, height) for a structurally complete PNG, else None.
+
+    Walks the chunk list instead of trusting the first 24 bytes, so a truncated
+    IHDR, a header with no image data, or a file cut off before IEND is rejected.
+    """
+    if data[:8] != PNG_SIGNATURE:
         return None
-    return struct.unpack(">II", data[16:24])
+    size: tuple[int, int] | None = None
+    seen_data = False
+    pos = 8
+    while pos + 8 <= len(data):
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        kind = data[pos + 4 : pos + 8]
+        end = pos + 8 + length + 4  # chunk header, body, CRC
+        if end > len(data):
+            return None
+        if size is None:
+            if kind != b"IHDR" or length != 13:
+                return None
+            size = struct.unpack(">II", data[pos + 8 : pos + 16])
+            if 0 in size:
+                return None
+        elif kind == b"IDAT":
+            seen_data = seen_data or length > 0
+        elif kind == b"IEND":
+            return size if seen_data and length == 0 else None
+        pos = end
+    return None
 
 
 def check_listing(interface: dict, errors: list[str]) -> None:
@@ -161,7 +189,7 @@ def check_assets(
         data = read_blobs(root, [tracked[relative]])[0]
         if len(data) > MAX_ASSET_BYTES:
             errors.append(f"interface.{label} file {relative} is larger than 5 MiB")
-        if label in REQUIRED_ASSETS and relative.lower().endswith(".png"):
+        elif label in REQUIRED_ASSETS and relative.lower().endswith(".png"):
             size = png_size(data)
             if size is None:
                 errors.append(f"interface.{label} file {relative} is not a valid PNG")

@@ -419,7 +419,12 @@ def printed_number(body: str):
     Returns a value only when the text carries exactly one complete numeric
     token. Trailing units are fine ("512ms"); a second number, or digits the
     token did not consume, is ambiguous and reported rather than guessed at.
+
+    A typeset minus (U+2212, also what `&minus;` decodes to) is a sign, not a
+    separator: normalise it to ASCII first so `NUMBER_RE` keeps it on the value
+    and on an exponent instead of reading `-512` as a positive 512.
     """
+    body = body.replace("−", "-")
     match = NUMBER_RE.search(body)
     if match is None:
         return None, "prints no number"

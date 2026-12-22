@@ -393,6 +393,41 @@ def main() -> int:
         result = run("--root", str(long_name), "--check")
         check("name over 64 characters fails", result.returncode == 1, result.stdout + result.stderr)
 
+        comment_only = fixture(
+            tmp,
+            "comment-only-desc",
+            skill_md="---\nname: diagram-design\ndescription: # TODO\n---\n\nDemo.\n",
+        )
+        result = run("--root", str(comment_only), "--check")
+        output = result.stdout + result.stderr
+        check(
+            "a comment cannot supply the required description",
+            result.returncode == 1 and "SKILL.md frontmatter description is required" in output,
+            output,
+        )
+
+        for source, expected in (
+            ("# TODO\n  # still missing", ""),
+            ("Demo\n  # note", "Demo"),
+            ("Demo#1\t# note", "Demo#1"),
+            ("A team's demo\n  part#2 # note", "A team's demo part#2"),
+            ("'Demo #1' # note", "Demo #1"),
+            ('"Demo #2" # note', "Demo #2"),
+            ("'It''s #3' # note", "It's #3"),
+            (r'"Say \" #4" # note', 'Say " #4'),
+            (r'"\u003cDemo\x3e" # note', "<Demo>"),
+            ("|- # note\n  # literal", "# literal"),
+            (">-\n  Demo #1\n  continues", "Demo #1 continues"),
+        ):
+            fields = _builder.parse_frontmatter(
+                f"---\nname: diagram-design # folder\ndescription: {source}\n---\n"
+            )
+            check(
+                f"frontmatter comments in {source!r}",
+                fields == {"name": "diagram-design", "description": expected},
+                repr(fields),
+            )
+
         long_desc = fixture(
             tmp,
             "long-desc",

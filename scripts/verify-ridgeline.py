@@ -949,13 +949,17 @@ def check_ticks(ridges: list, doc: _Scanner, findings: list, name: str):
             continue
         line = element.line
         body = plain(element.body)
-        if not index.isdigit():
+        try:
+            position = int(index) if index.isdigit() else None
+        except ValueError:
+            # Superscripts and overly long digit strings can pass isdigit().
+            position = None
+        if position is None:
             findings.append(
                 "%s:%d: a bin tick has data-tick=%r, which is not a tick index"
                 % (name, line, index)
             )
             continue
-        position = int(index)
         if position in seen:
             findings.append(
                 "%s:%d: a second tick with data-tick=%r — one tick, one caption"

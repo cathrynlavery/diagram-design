@@ -17,7 +17,7 @@ Cases:
 - a token used as text is held to 4.5:1 even when it would clear the 3:1
   non-text bar (red);
 - `ink-strong` is measured on the accent fill it sits on, not on paper (red);
-- an unknown role, a missing role, and an unparseable value fail closed (red);
+- unknown, missing or duplicate roles and unparseable values fail closed (red);
 - every shipped preset parses with the same token roles as style-guide.md,
   passes contrast, and has exactly one accent colour per skin (green);
 - a fixture whose light accent sits at 2.86:1 fails (red);
@@ -154,6 +154,20 @@ def test_ink_strong_is_measured_on_accent_fill() -> None:
                       "| `ink-strong` | High-contrast text on warm accent fills | `#5a5a5a` | `#111111` |")
     ok(mentions(findings_for(source), "light", "ink-strong"),
        "ink-strong that reads on paper but not on the accent fill is reported")
+
+
+def test_duplicate_semantic_role() -> None:
+    accent = ROWS["accent"]
+    faint = accent.replace("#bf4520", "#eb6c36").replace("#f08a59", "#2d3142")
+    original = findings_for(with_row(SHIPPED, "accent", faint))
+    duplicate = with_row(SHIPPED, "accent", faint + "\n" + accent)
+    error = "duplicate semantic role `accent`"
+    ok(findings_for(duplicate) == [error, *original],
+       "a later accent cannot hide the first row's contrast failures on either skin")
+
+    repeated = with_row(SHIPPED, "accent", accent + "\n" + accent)
+    ok(findings_for(repeated) == [error], "even identical accent rows are ambiguous")
+    ok(run_cli(repeated) == 1, "the CLI rejects a duplicate even when both rows pass contrast")
 
 
 def test_fails_closed() -> None:
@@ -447,6 +461,7 @@ def main() -> int:
     test_alpha_is_composited_over_paper()
     test_text_use_is_held_to_text_bar()
     test_ink_strong_is_measured_on_accent_fill()
+    test_duplicate_semantic_role()
     test_fails_closed()
     ok(run_cli(SHIPPED) == 0, "the CLI exits 0 on the shipped style guide")
     test_shipped_presets()
