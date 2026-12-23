@@ -29,6 +29,7 @@ import re
 import struct
 import sys
 import zlib
+from collections import Counter
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any
@@ -194,7 +195,13 @@ def load_mxfile(path: Path) -> str:
 # style + label helpers
 # --------------------------------------------------------------------------
 
-BR_RE = re.compile(r"<br\s*/?>|</p\s*>|</div\s*>", re.IGNORECASE)
+# A block element starts and ends a line. draw.io writes Enter as `API<div>Gateway</div>`,
+# so the opening tag has to break too.
+BREAK_RE = re.compile(
+    r"<br\s*/?>|</?(?:blockquote|div|h[1-6]|hr|li|ol|p|pre|table|tr|ul)\b[^>]*>",
+    re.IGNORECASE,
+)
+CELL_END_RE = re.compile(r"</t[dh]\s*>", re.IGNORECASE)
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 # Tags draw.io actually writes. `List<String>` and `a < b > c` are text, and a
 # catch-all `<[^>]+>` scan deletes them after XML decoding turns `&lt;` into `<`.
@@ -228,7 +235,8 @@ def clean_label(value: str | None, *, is_html: bool = False) -> str:
     text = value
     if is_html:
         text = HTML_COMMENT_RE.sub("", text)
-        text = BR_RE.sub("\n", text)
+        text = BREAK_RE.sub("\n", text)
+        text = CELL_END_RE.sub(" ", text)
         text = TAG_RE.sub("", text)
         text = html.unescape(text)
     text = text.replace("\xa0", " ")
@@ -893,7 +901,14 @@ def digest(path: Path, pages: list[Page], selected: list[Page], max_rows: int) -
         out.append("")
         out.append("| source | target | label | style |")
         out.append("|---|---|---|---|")
-        names = {n.id: (n.label.split("\n")[0] or n.id) for n in page.nodes}
+        # An endpoint reads as its first line, unless another label starts the same way.
+        first_lines = Counter(
+            label.split("\n")[0] for label in {n.label for n in page.nodes}
+        )
+        names = {}
+        for node in page.nodes:
+            name = node.label.split("\n")[0]
+            names[node.id] = (node.label if first_lines[name] > 1 else name) or node.id
         for edge in page.edges[:max_rows]:
             marks = []
             if edge.dashed:

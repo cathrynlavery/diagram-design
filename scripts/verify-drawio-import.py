@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import html
 import importlib.util
 import io
 import itertools
@@ -442,6 +443,54 @@ def check_bom_prefixed(tmp: Path) -> None:
         if actual != expected:
             fail(f"UTF-8 BOM-prefixed {label} extracts differently from the same input without a BOM")
     ok("UTF-8 BOM-prefixed raw XML and bare compressed payload parse like their unprefixed input")
+
+
+def check_block_line_breaks(tmp: Path) -> None:
+    # draw.io's editor writes Enter as a <div> after bare text, so the opening tag starts a line.
+    cases = {
+        "API<div>Gateway</div>": "API\nGateway",
+        "Orders<div><br></div><div>v2</div>": "Orders\nv2",
+        "<b>Order</b><hr size=\"1\"><p style=\"margin:0\">+ id: int</p>": "Order\n+ id: int",
+        "Scopes<ul><li>read</li><li>write</li></ul>": "Scopes\nread\nwrite",
+        "<h1>Title</h1>Body": "Title\nBody",
+        "<table><tr><td>PK</td><td>id</td></tr><tr><td></td><td>email</td></tr></table>": "PK id\nemail",
+        "<b>in</b><span>line</span> <i>text</i>": "inline text",
+    }
+    source = tmp / "block-line-breaks.drawio"
+    source.write_text(
+        '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+        + "".join(
+            f'<mxCell id="n{index}" style="html=1;" value="{html.escape(value)}" vertex="1" parent="1"/>'
+            for index, value in enumerate(cases)
+        )
+        + "</root></mxGraphModel>",
+        encoding="utf-8",
+    )
+    nodes = json.loads(run_extract([str(source), "--json"]))["pages"][0]["nodes"]
+    for (value, expected), node in zip(cases.items(), nodes, strict=True):
+        if node["label"] != expected:
+            fail(f"HTML label {value!r} must read {expected!r}, got {node['label']!r}")
+    ok("block elements in an HTML label start and end a line")
+
+
+def check_shared_first_line_endpoints(tmp: Path) -> None:
+    # The Edges table has no ids, so two endpoints must not both read "Device".
+    source = tmp / "shared-first-line.drawio"
+    source.write_text(
+        '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+        '<mxCell id="a" style="html=1;" value="Device&lt;div&gt;Registry&lt;/div&gt;" vertex="1" parent="1"/>'
+        '<mxCell id="b" style="html=1;" value="Device&lt;br&gt;Store" vertex="1" parent="1"/>'
+        '<mxCell id="c" style="html=1;" value="Gateway&lt;br&gt;v2" vertex="1" parent="1"/>'
+        '<mxCell id="ab" edge="1" parent="1" source="a" target="b"/>'
+        '<mxCell id="bc" edge="1" parent="1" source="b" target="c"/>'
+        "</root></mxGraphModel>",
+        encoding="utf-8",
+    )
+    edges = run_extract([str(source)]).split("### Edges", 1)[1]
+    for row in ("| Device ⏎ Registry | Device ⏎ Store |", "| Device ⏎ Store | Gateway |"):
+        if row not in edges:
+            fail(f"Edges table must contain {row!r}, got:{edges}")
+    ok("endpoints that share a first line keep their full label in the Edges table")
 
 
 def check_plain_angle_brackets(tmp: Path) -> None:
@@ -1031,6 +1080,8 @@ def main() -> int:
         check_nested_relative_geometry(tmp)
         check_table_rows(tmp)
         check_bom_prefixed(tmp)
+        check_block_line_breaks(tmp)
+        check_shared_first_line_endpoints(tmp)
         check_plain_angle_brackets(tmp)
         check_hidden_cells(tmp)
         check_containers(tmp)
