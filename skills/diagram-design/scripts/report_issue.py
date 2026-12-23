@@ -13,10 +13,11 @@ Add --submit to file it with the GitHub CLI (gh). Without gh, or when gh is
 not logged in, the script prints a prefilled new-issue link instead.
 
 Every field is scrubbed before it is printed or sent: home paths and other
-absolute paths become their file name, and emails, likely
-secrets and IPv4 addresses are redacted. A diagram file contributes only its
-name, never its contents. Security problems do not belong here: report them
-privately through the repository's security advisory form.
+absolute paths, including folder names that contain spaces, become their file
+name, and emails, likely secrets and IPv4 addresses are redacted. A diagram
+file contributes only its name, never its contents. Security problems do not
+belong here: report them privately through the repository's security advisory
+form.
 """
 
 from __future__ import annotations
@@ -108,12 +109,36 @@ URL_RE = re.compile(r"(https?://[^\s/?#\"'<>()\[\]]+)([^\s\"'<>()\[\]]*)")
 # One path or query part of a URL; long ones with letters and digits are access keys or signatures.
 URL_PART_RE = re.compile(r"(?<=[/?&=#;])[^/?&=#;]{24,}(?=[/?&=#;]|$)")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
-# shortcut: a segment ends at whitespace, so in "/Volumes/My Disk/x.py" the word "My" survives; upgrade if a report leaks one.
+# A path segment stops at whitespace and shell punctuation. Directory names may
+# contain spaces ("/Volumes/My Disk/Acme Corp/plan.html"); a final segment that
+# contains spaces is only trusted when it ends in a file extension, so trailing
+# prose is not swallowed along with the path. Quoted paths are delimited by
+# their quote and keep their whole final name, spaces included.
 SEGMENT = r"[^\s/\\'\"`:;,()<>\[\]{}|]+"
+SPACED_SEGMENT = rf"{SEGMENT}(?:[ \t]+{SEGMENT})*"
+SPACED_FILE = rf"(?:{SEGMENT}[ \t]+)*(?:{SEGMENT})*\.[A-Za-z0-9]{{1,8}}(?![A-Za-z0-9])"
+QUOTED_PATH_RE = re.compile(
+    r"""(?P<quote>["'`])(?P<path>(?:/|~/|~\\|[A-Za-z]:[\\/]|\\\\)[^"'`\r\n]*?)(?P=quote)"""
+)
+# Bare-root POSIX paths with spaces: either a plain directory comes before the
+# first spaced one, or the path ends in a spaced file name with an extension.
+# That keeps prose such as "TCP/IP or UDP/IP" out of the scrubber.
+POSIX_SPACED_AFTER_PLAIN_RE = re.compile(
+    rf"(?<![\w.~/:\\-])/(?:{SEGMENT}/)+{SPACED_SEGMENT}/(?:{SPACED_SEGMENT}/)*(?:{SPACED_FILE}|{SEGMENT})?"
+)
+POSIX_SPACED_FIRST_FILE_RE = re.compile(
+    rf"(?<![\w.~/:\\-])/(?:{SPACED_SEGMENT}/)+{SPACED_FILE}"
+)
 POSIX_PATH_RE = re.compile(rf"(?<![\w.~/:\\-])/(?:{SEGMENT}/)+({SEGMENT})?")
-TILDE_PATH_RE = re.compile(rf"(?<![\w~])~(?:[/\\]{SEGMENT})*[/\\]({SEGMENT})")
-UNC_PATH_RE = re.compile(rf"\\\\(?:{SEGMENT}\\)+({SEGMENT})?")
-WINDOWS_PATH_RE = re.compile(rf"\b[A-Za-z]:\\(?:{SEGMENT}\\)*({SEGMENT})?")
+TILDE_PATH_RE = re.compile(
+    rf"(?<![\w~])~(?=[/\\])(?:[/\\]{SPACED_SEGMENT}(?=[/\\]))*(?:[/\\](?:{SPACED_FILE}|{SEGMENT}))?"
+)
+UNC_PATH_RE = re.compile(
+    rf"\\\\(?={SEGMENT})(?:{SPACED_SEGMENT}\\)*(?:{SPACED_FILE}|{SEGMENT})?"
+)
+WINDOWS_PATH_RE = re.compile(
+    rf"(?<![\w])[A-Za-z]:[\\/](?={SEGMENT})(?:{SPACED_SEGMENT}[\\/])*(?:{SPACED_FILE}|{SEGMENT})?"
+)
 IPV4_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 HEX_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
 BASE64_RE = re.compile(r"(?<![\w+/])(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{40,}={0,2}")
@@ -143,14 +168,65 @@ def scrub(text: str, home: str | None = None, counts: Counter | None = None) -> 
     text = sub(ASSIGNMENT_RE, "token", lambda m: m.group(1) + "[redacted-token]", text)
     text = sub(EMAIL_RE, "email", "[redacted-email]", text)
     home = os.path.expanduser("~") if home is None else home
+    home_prefix = home.rstrip("/\\")
+
+    def home_like(value: str) -> bool:
+        if home_prefix and home_prefix not in ("/", "~") and value.startswith(home_prefix):
+            return True
+        return value.startswith(("~/", "~\\"))
+
+    def path_name(value: str) -> str:
+        parts = [part for part in re.split(r"[/\\]", value.rstrip("/\\")) if part]
+        return parts[-1] if parts else ""
+
+    def quoted_path(match: re.Match) -> str:
+        path = match.group("path")
+        if home_prefix and home_prefix not in ("/", "~") and path.rstrip("/\\") == home_prefix:
+            counts["home path"] += 1
+            return f"{match.group('quote')}~{match.group('quote')}"
+        name = path_name(path)
+        if not name or name == path:
+            return match.group(0)
+        counts["home path" if home_like(path) else "path"] += 1
+        return f"{match.group('quote')}{name}{match.group('quote')}"
+
+    def replace_paths(pattern: re.Pattern, value: str) -> str:
+        def replace(match: re.Match) -> str:
+            path = match.group(0)
+            if home_prefix and home_prefix not in ("/", "~") and path.rstrip("/\\") == home_prefix:
+                counts["home path"] += 1
+                return "~"
+            name = path_name(path) or "[path]"
+            if name == path:
+                return path
+            counts["home path" if home_like(path) else "path"] += 1
+            return name
+
+        return pattern.sub(replace, value)
+
+    # Quoted paths are delimited, so a final name with spaces is unambiguous.
+    text = QUOTED_PATH_RE.sub(quoted_path, text)
     # Folder names under home can name clients or projects, so a home path keeps only its file name.
-    if home and home not in ("/", "~"):
-        home_re = re.compile(re.escape(home.rstrip("/\\")) + rf"(?=[/\\]|\b|$)((?:[/\\]{SEGMENT})*)")
-        text = sub(home_re, "home path", lambda m: re.split(r"[/\\]", m.group(1))[-1] or "~", text)
-    text = sub(TILDE_PATH_RE, "home path", lambda m: m.group(1), text)
-    text = sub(POSIX_PATH_RE, "path", lambda m: m.group(1) or "[path]", text)
-    text = sub(UNC_PATH_RE, "path", lambda m: m.group(1) or "[path]", text)
-    text = sub(WINDOWS_PATH_RE, "path", lambda m: m.group(1) or "[path]", text)
+    if home_prefix and home_prefix not in ("/", "~"):
+        home_re = re.compile(
+            r"(?<![A-Za-z]:)(?<![\\/])"
+            + re.escape(home_prefix)
+            + rf"(?=[/\\]|\b|$)(?:[/\\]{SPACED_SEGMENT}(?=[/\\]))*(?:[/\\](?:{SPACED_FILE}|{SEGMENT}))?"
+        )
+
+        def home_path(match: re.Match) -> str:
+            path = match.group(0)
+            if not path[len(home_prefix):].strip("/\\"):
+                return "~"
+            return path_name(path) or "~"
+
+        text = sub(home_re, "home path", home_path, text)
+    text = replace_paths(TILDE_PATH_RE, text)
+    text = replace_paths(WINDOWS_PATH_RE, text)
+    text = replace_paths(UNC_PATH_RE, text)
+    text = replace_paths(POSIX_SPACED_AFTER_PLAIN_RE, text)
+    text = replace_paths(POSIX_SPACED_FIRST_FILE_RE, text)
+    text = replace_paths(POSIX_PATH_RE, text)
     text = sub(
         IPV4_RE,
         "ip",
