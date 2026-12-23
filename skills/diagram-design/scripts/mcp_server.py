@@ -12,7 +12,8 @@ a file it has written:
 * render: rasterize the diagram to a scratch PNG and return the picture, for
   the render-and-look step. Needs Playwright.
 * export: write <name>.svg, .png or .pdf next to the HTML file. SVG needs
-  nothing else; PNG and PDF need Playwright.
+  nothing else and accepts systemFonts; PDF accepts pageSize and fullPage.
+  PNG and PDF need Playwright.
 
 Only .html and .htm files are read, and export writes only beside its source.
 
@@ -48,6 +49,8 @@ INSTRUCTIONS = (
 )
 
 PATH_SCHEMA = {"type": "string", "description": "Absolute path to the diagram .html file"}
+# Keep in step with PAGE_SIZES in export_pdf.py; test-mcp-server.py compares both.
+PDF_PAGE_SIZES = ("a4", "a3", "letter")
 TOOLS = [
     {
         "name": "check",
@@ -84,11 +87,38 @@ TOOLS = [
         "description": (
             "Export the diagram (the <svg> only) to <name>.svg, <name>.png (2x) or <name>.pdf next to "
             "the HTML file, replacing a file of that name. Refused while check reports any problem. "
-            "Only when the user asks for an export."
+            "SVG takes systemFonts to omit web fonts; PDF takes pageSize (a4, a3 or letter) and "
+            "fullPage for the editorial layout. Only when the user asks for an export."
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"path": PATH_SCHEMA, "format": {"type": "string", "enum": ["svg", "png", "pdf"]}},
+            "properties": {
+                "path": PATH_SCHEMA,
+                "format": {"type": "string", "enum": ["svg", "png", "pdf"]},
+                "systemFonts": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "SVG only: omit the Google Fonts @import and @font-face rules so the file "
+                        "makes no network request"
+                    ),
+                },
+                "pageSize": {
+                    "type": "string",
+                    "enum": list(PDF_PAGE_SIZES),
+                    "description": (
+                        "PDF only: fit the diagram on a landscape sheet (a4, a3 or letter) with 10 mm margins"
+                    ),
+                },
+                "fullPage": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "PDF only: keep the editorial header, summary cards and footer instead of "
+                        "the diagram-only SVG"
+                    ),
+                },
+            },
             "required": ["path", "format"],
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True},
@@ -184,6 +214,19 @@ def export(arguments: dict) -> list[dict]:
     fmt = arguments.get("format")
     if not isinstance(fmt, str) or fmt not in {"svg", "png", "pdf"}:
         raise ToolError("format must be svg, png or pdf")
+    system_fonts = arguments.get("systemFonts", False)
+    if not isinstance(system_fonts, bool):
+        raise ToolError("systemFonts must be true or false")
+    page_size = arguments.get("pageSize")
+    if page_size is not None and (not isinstance(page_size, str) or page_size not in PDF_PAGE_SIZES):
+        raise ToolError("pageSize must be a4, a3 or letter")
+    full_page = arguments.get("fullPage", False)
+    if not isinstance(full_page, bool):
+        raise ToolError("fullPage must be true or false")
+    if fmt != "svg" and system_fonts:
+        raise ToolError("systemFonts applies only to format svg")
+    if fmt != "pdf" and (page_size is not None or full_page):
+        raise ToolError("pageSize and fullPage apply only to format pdf")
     # The checks are the skill's contract; exporting a file that fails them now
     # would ship the defect instead of reporting it, so refuse before writing.
     problems = load("self_check").verify(path) + load("verify_geometry").check(path)
@@ -203,14 +246,23 @@ def export(arguments: dict) -> list[dict]:
         staged = Path(private) / f"export{out.suffix}"  # exporters read the format from the suffix
         if fmt == "svg":
             errors = io.StringIO()
+            argv = [str(path), str(staged)]
+            if system_fonts:
+                argv.append("--system-fonts")
             with contextlib.redirect_stderr(errors):
-                code = load("export_svg").main([str(path), str(staged)])
+                code = load("export_svg").main(argv)
             if code:
                 raise ToolError(errors.getvalue().strip() or f"SVG export failed with code {code}")
         elif fmt == "png":
             run_browser(playwright_module("export_png").rasterize, path, staged, 2.0)
         else:
-            run_browser(playwright_module("export_pdf").export_pdf, path, staged)
+            run_browser(
+                playwright_module("export_pdf").export_pdf,
+                path,
+                staged,
+                page_size=page_size,
+                full_page=full_page,
+            )
         os.replace(staged, out)
     return [{"type": "text", "text": f"Wrote {out}"}]
 
