@@ -724,6 +724,122 @@ def main() -> int:
         print("OK: baseline file receives a11y checks but keeps visual exemptions")
         print("OK: --all scans templates and permits canonical slug placeholders")
 
+        def run_with_args(*arguments: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, str(LINTER), *arguments],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        # --style-guide lints against a custom profile's own palette and typography.
+        custom_guide = directory / "custom-profile.md"
+        custom_guide.write_text(
+            "# Style Guide\n\n"
+            "### Semantic roles\n\n"
+            "| Role | Purpose | Default (light) | Default (dark) |\n"
+            "|---|---|---|---|\n"
+            "| `paper` | Page | `#f4f7fb` | `#1b2436` |\n"
+            "| `ink` | Text | `#101820` | `#f4f7fb` |\n"
+            "| `accent` | Focal | `#0a6cff` | `#7eb3f0` |\n\n"
+            "### Series palette\n\n"
+            "| Token | Light | Dark |\n"
+            "|---|---|---|\n"
+            "| `series-1` | `#6b7f93` | `#8fa3b8` |\n\n"
+            "### Terminal skin\n\n"
+            "| Token | Hex | Purpose |\n"
+            "|---|---|---|\n"
+            "| `term-bg` | `#101820` | Background |\n\n"
+            "## Typography\n\n"
+            "| Role | Family | Weight | Size |\n"
+            "|---|---|---|---|\n"
+            "| `title` | Instrument Serif | 400 | 40px |\n"
+            "| `node` | Brand Sans | 500 | 13px |\n",
+            encoding="utf-8",
+        )
+        custom_html = (
+            VALID_SVG.replace("fixture-title", "custom-guide-title")
+            .replace("fixture-desc", "custom-guide-desc")
+            .replace(
+                '  <rect width="10" height="10"/>',
+                '  <rect x="10" y="10" width="40" height="20" fill="#f4f7fb" stroke="#0a6cff"/>\n'
+                '  <text x="20" y="44" fill="#101820" font-family="Brand Sans">Client</text>',
+            )
+        )
+        custom_html_path = directory / "custom-guide.html"
+        custom_html_path.write_text(custom_html, encoding="utf-8")
+        with_guide = run_with_args(
+            "--style-guide", str(custom_guide), str(custom_html_path)
+        )
+        if with_guide.returncode != 0:
+            raise AssertionError(
+                "--style-guide: expected a custom profile's colors and fonts to pass\n"
+                f"{with_guide.stdout}{with_guide.stderr}"
+            )
+        print("OK: --style-guide accepts a custom profile's palette and typography")
+        default_lint = run_with_args(str(custom_html_path))
+        if (
+            default_lint.returncode != 1
+            or "#0a6cff is not in the style-guide palette" not in default_lint.stdout
+            or "font-family: unsupported font family: Brand Sans" not in default_lint.stdout
+        ):
+            raise AssertionError(
+                "style-guide default: expected the custom profile's colors and font to fail\n"
+                f"{default_lint.stdout}{default_lint.stderr}"
+            )
+        print("OK: the bundled style guide still rejects the custom profile")
+        blueprint_html = (
+            VALID_SVG.replace("fixture-title", "blueprint-preset-title")
+            .replace("fixture-desc", "blueprint-preset-desc")
+            .replace(
+                '  <rect width="10" height="10"/>',
+                '  <rect x="10" y="10" width="40" height="20" fill="#f4f7fb" stroke="#1b4f9c"/>\n'
+                '  <text x="20" y="44" fill="#1a2744" font-family="Geist">Client</text>',
+            )
+        )
+        blueprint_path = directory / "blueprint-preset.html"
+        blueprint_path.write_text(blueprint_html, encoding="utf-8")
+        blueprint = run_with_args(
+            "--style-guide",
+            str(ROOT / "skills/diagram-design/references/presets/blueprint.md"),
+            str(blueprint_path),
+        )
+        if blueprint.returncode != 0:
+            raise AssertionError(
+                "--style-guide: expected the shipped blueprint preset to pass\n"
+                f"{blueprint.stdout}{blueprint.stderr}"
+            )
+        print("OK: --style-guide accepts a shipped preset profile")
+        broken_guide = directory / "broken-profile.md"
+        broken_guide.write_text("# Style Guide\n\nNo token tables here.\n", encoding="utf-8")
+        broken = run_with_args(
+            "--style-guide", str(broken_guide), str(custom_html_path)
+        )
+        if (
+            broken.returncode != 2
+            or "missing '### Semantic roles'" not in broken.stderr
+            or "broken-profile.md" not in broken.stderr
+            or "Traceback" in broken.stderr
+        ):
+            raise AssertionError(
+                "--style-guide: expected a clean exit 2 for a guide with no token table\n"
+                f"{broken.stdout}{broken.stderr}"
+            )
+        print("OK: --style-guide names the malformed guide and exits 2")
+        missing = run_with_args(
+            "--style-guide", str(directory / "absent-profile.md"), str(custom_html_path)
+        )
+        if (
+            missing.returncode != 2
+            or "absent-profile.md" not in missing.stderr
+            or "Traceback" in missing.stderr
+        ):
+            raise AssertionError(
+                "--style-guide: expected a clean exit 2 for a missing guide\n"
+                f"{missing.stdout}{missing.stderr}"
+            )
+        print("OK: --style-guide reports a missing guide and exits 2")
+
     print("All accessible-SVG lint cases passed.")
     return 0
 

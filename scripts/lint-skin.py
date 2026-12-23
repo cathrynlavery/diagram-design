@@ -2,7 +2,10 @@
 """Lint NEW and CHANGED diagram examples against the current visual skin.
 
 Pre-2.0 examples may legitimately fail because they were built against an older
-skin. Use ``--all --baseline`` to skip those documented legacy files.
+skin. Use ``--all --baseline`` to skip those documented legacy files. Pass
+``--style-guide FILE`` to check a diagram drawn with a custom profile or shipped
+preset against that guide's palette and typography instead of the bundled
+``style-guide.md``.
 """
 
 from __future__ import annotations
@@ -195,9 +198,9 @@ class ResourceParser(HTMLParser):
                     self.remote.append((line, tag, attr, candidate))
 
 
-def style_guide_families():
+def style_guide_families(style_guide=STYLE_GUIDE):
     """Read only the Family cells in the style guide's Typography table."""
-    markdown = STYLE_GUIDE.read_text(encoding="utf-8")
+    markdown = style_guide.read_text(encoding="utf-8")
     match = re.search(
         r"^## Typography\s*$.*?^\| Role \| Family \|.*?\n(?P<rows>.*?)(?=^### |^## |\Z)",
         markdown,
@@ -499,11 +502,11 @@ def normalize_hex(value):
     return value
 
 
-def table_hexes(markdown, heading):
+def table_hexes(markdown, heading, style_guide=STYLE_GUIDE):
     """Return hex colors from the first Markdown table after *heading*."""
     start = markdown.find(heading)
     if start < 0:
-        raise ValueError(f"missing {heading!r} in {STYLE_GUIDE}")
+        raise ValueError(f"missing {heading!r} in {style_guide}")
 
     table_started = False
     colors = set()
@@ -516,11 +519,11 @@ def table_hexes(markdown, heading):
     return colors
 
 
-def allowed_colors():
-    markdown = STYLE_GUIDE.read_text(encoding="utf-8")
-    colors = table_hexes(markdown, "### Semantic roles")
-    colors.update(table_hexes(markdown, "### Series palette"))
-    colors.update(table_hexes(markdown, "### Terminal skin"))
+def allowed_colors(style_guide=STYLE_GUIDE):
+    markdown = style_guide.read_text(encoding="utf-8")
+    colors = table_hexes(markdown, "### Semantic roles", style_guide)
+    colors.update(table_hexes(markdown, "### Series palette", style_guide))
+    colors.update(table_hexes(markdown, "### Terminal skin", style_guide))
     colors.update({"#fff", "#ffffff"})
 
     rgb_triplets = set()
@@ -561,12 +564,17 @@ def named_families(value, allowed_fonts):
 
 
 def lint_text(
-    text, colors, rgb_triplets, expected_slug, allow_template_placeholders=False
+    text,
+    colors,
+    rgb_triplets,
+    expected_slug,
+    allow_template_placeholders=False,
+    style_guide=STYLE_GUIDE,
 ):
     findings = lint_accessible_svgs(
         text, expected_slug, allow_template_placeholders
     )
-    allowed_fonts = ALLOWED_FONTS | style_guide_families()
+    allowed_fonts = ALLOWED_FONTS | style_guide_families(style_guide)
 
     resources = ResourceParser()
     resources.feed(text)
@@ -711,7 +719,7 @@ def load_baseline():
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Lint diagram examples against the colors and fonts in style-guide.md."
+        description="Lint diagram examples against the colors and fonts in style-guide.md or --style-guide FILE."
     )
     parser.add_argument("files", nargs="*", type=Path, help="HTML examples to lint")
     parser.add_argument(
@@ -727,6 +735,16 @@ def parse_args():
     parser.add_argument(
         "--quiet", action="store_true", help="print only the summary line"
     )
+    parser.add_argument(
+        "--style-guide",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "read the palette and typography from FILE (a custom profile or "
+            "shipped preset) instead of the bundled style-guide.md"
+        ),
+    )
     args = parser.parse_args()
     if args.all == bool(args.files):
         parser.error("provide either file arguments or --all")
@@ -735,7 +753,12 @@ def parse_args():
 
 def main():
     args = parse_args()
-    colors, rgb_triplets = allowed_colors()
+    style_guide = STYLE_GUIDE if args.style_guide is None else args.style_guide
+    try:
+        colors, rgb_triplets = allowed_colors(style_guide)
+    except (OSError, ValueError) as error:
+        print(f"lint-skin: {error}", file=sys.stderr)
+        return 2
 
     skipped = 0
     baseline = set()
@@ -771,6 +794,7 @@ def main():
                     rgb_triplets,
                     expected_slug,
                     allow_template_placeholders,
+                    style_guide,
                 )
         except OSError as error:
             findings = [(0, 0, "read-error", str(error))]
