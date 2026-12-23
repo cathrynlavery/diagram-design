@@ -1709,5 +1709,19 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _configure_stdio_utf8() -> None:
+    """Emit UTF-8 on CLI stdout/stderr even when Windows selects a legacy codepage.
+
+    Without this, printing an export path such as "图.svg" to a cp1252 console
+    raises UnicodeEncodeError after the SVG is already written. Imported callers
+    (mcp_server.py, tests) keep their own streams untouched.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 if __name__ == "__main__":
+    _configure_stdio_utf8()
     sys.exit(main())
