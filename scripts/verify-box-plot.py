@@ -1121,9 +1121,10 @@ FADE_RE = re.compile(
     r"\s*animation\s*:\s*([A-Za-z_][\w-]*)\s+(?:\d*\.)?\d+m?s"
     r"(?:\s+(?:linear|ease|ease-in|ease-out|ease-in-out))?"
     r"(?:\s+(?:\d*\.)?\d+m?s)?\s+(?:forwards|both)\s*", re.IGNORECASE)
+# Zero opacity is also spelled 0.0, .0 or 0%.
 FADE_FRAMES_RE = re.compile(
-    r"\s*(?:(?:from|0%)\s*\{\s*opacity\s*:\s*[\d.]+\s*(?:;\s*)?\}\s*)?"
-    r"(?:to|100%)\s*\{\s*opacity\s*:\s*0\s*(?:;\s*)?\}\s*")
+    r"\s*(?:(?:from|0%)\s*\{\s*opacity\s*:\s*[\d.]+%?\s*(?:;\s*)?\}\s*)?"
+    r"(?:to|100%)\s*\{\s*opacity\s*:\s*(?:0+(?:\.0+)?|\.0+)%?\s*(?:;\s*)?\}\s*")
 # Words the shorthand reads as a setting, so never a keyframes name.
 ANIMATION_WORDS = set(
     "none auto default initial inherit unset revert revert-layer revert-rule linear "
