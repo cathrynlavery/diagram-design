@@ -194,6 +194,14 @@
         caret-color: var(--accent);
       }
       #diagram-search::placeholder { color: var(--muted); }
+      .catalog-status { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+      .catalog-count {
+        font-family: var(--mono);
+        font-size: 0.6875rem;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        white-space: nowrap;
+      }
       .catalog-hint, .empty-results { font-size: 0.75rem; color: var(--muted); }
       #type-tabs {
         max-height: min(10rem, 22vh);
@@ -218,6 +226,8 @@
         .controls { flex-wrap: wrap; gap: 0.5rem; }
         .current-diagram { flex-basis: 100%; }
         .tabs.variants { flex-wrap: wrap; max-width: 100%; }
+        .catalog-tools { flex-wrap: wrap; gap: 0.375rem; }
+        .catalog-status { flex-basis: 100%; }
         .catalog-hint { display: none; }
         .search-label { width: 100%; }
         #diagram-search { flex: 1; width: 0; }
@@ -279,7 +289,10 @@
           <label class="search-label" for="diagram-search">Find a diagram
             <input id="diagram-search" type="search" placeholder="Search diagrams…" autocomplete="off" />
           </label>
-          <span class="catalog-hint">Click the preview to hide navigation</span>
+          <div class="catalog-status">
+            <span class="catalog-count" id="catalog-count" aria-live="polite"></span>
+            <span class="catalog-hint">Click the preview to hide navigation</span>
+          </div>
         </div>
       <div class="tabs" id="type-tabs" role="radiogroup" aria-label="Diagram type">
         <button class="tab active" data-type="architecture">
@@ -590,6 +603,7 @@
       const nav = document.getElementById("diagram-nav");
       const navToggle = document.getElementById("nav-toggle");
       const search = document.getElementById("diagram-search");
+      const catalogCount = document.getElementById("catalog-count");
       const typeTabs = [...document.querySelectorAll("#type-tabs .tab")];
       const diagramName = (tab) => [...tab.childNodes]
         .filter((node) => node.nodeType === Node.TEXT_NODE)
@@ -616,8 +630,26 @@
         const focusable = visible.find((tab) => tab.dataset.type === state.type) || visible[0];
         typeTabs.forEach((tab) => { tab.tabIndex = tab === focusable ? 0 : -1; });
         document.getElementById("empty-results").hidden = visible.length > 0;
+        catalogCount.textContent = query
+          ? `${visible.length} of ${typeTabs.length} shown`
+          : `${typeTabs.length} diagrams`;
       }
       search.addEventListener("input", filterDiagrams);
+      search.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          const first = typeTabs.find((tab) => !tab.hidden);
+          if (first) {
+            event.preventDefault();
+            first.click();
+          }
+        } else if (event.key === "Escape" && search.value) {
+          // Clear the filter first; a second Escape closes the catalog.
+          event.preventDefault();
+          event.stopPropagation();
+          search.value = "";
+          filterDiagrams();
+        }
+      });
       // Collapse on click, not pointerdown: hiding the catalog moves the preview
       // up, so collapsing mid-press would pull a control out from under the pointer
       // and its click would never fire.
@@ -645,7 +677,7 @@
         }, PREVIEW_CLICK_GRACE_MS);
       });
 
-      function update() {
+      function update({ syncHash = true } = {}) {
         const activeType = [...document.querySelectorAll("#type-tabs .tab")].find(
           (tab) => tab.dataset.type === state.type,
         );
@@ -679,6 +711,60 @@
           "aria-labelledby",
           ["current-diagram", ...[...selectedTabs].map((tab) => tab.id)].join(" "),
         );
+        if (syncHash) {
+          const nextHash = hashForState();
+          if (location.hash !== nextHash) {
+            // Replace the current entry so the shareable URL tracks the preview
+            // without burying the page the visitor arrived from.
+            try {
+              history.replaceState(null, "", nextHash);
+            } catch {
+              location.hash = nextHash;
+            }
+          }
+        }
+      }
+
+      // Deep links: #<type>/<variant> where variant is light (default), dark or full.
+      const VARIANT_KEYS = { "": "", light: "", dark: "-dark", full: "-full" };
+
+      function parseHash(hash) {
+        const raw = hash.replace(/^#/, "");
+        if (!raw) return null;
+        const parts = raw.split("/");
+        if (parts.length > 2) return null;
+        let type, variantKey;
+        try {
+          type = decodeURIComponent(parts[0]);
+          variantKey = decodeURIComponent(parts[1] || "");
+        } catch {
+          return null;
+        }
+        const tab = typeTabs.find((item) => item.dataset.type === type);
+        if (!tab || !Object.prototype.hasOwnProperty.call(VARIANT_KEYS, variantKey)) return null;
+        let variant = VARIANT_KEYS[variantKey];
+        if (tab.hasAttribute("data-single") || tab.hasAttribute("data-template")) variant = "";
+        return { type, variant };
+      }
+
+      function hashForState() {
+        const variantKey = state.variant.replace(/^-/, "");
+        return `#${state.type}${variantKey ? `/${variantKey}` : ""}`;
+      }
+
+      function applyHash() {
+        if (!location.hash) {
+          if (state.type === "architecture" && state.variant === "") return;
+          state.type = "architecture";
+          state.variant = "";
+          update({ syncHash: false });
+          return;
+        }
+        const next = parseHash(location.hash);
+        if (!next || (next.type === state.type && next.variant === state.variant)) return;
+        state.type = next.type;
+        state.variant = next.variant;
+        update({ syncHash: false });
       }
 
       function bindTabs(containerId, key) {
@@ -721,9 +807,15 @@
         });
       }
 
+      const initial = parseHash(location.hash);
+      if (initial) {
+        state.type = initial.type;
+        state.variant = initial.variant;
+      }
       bindTabs("type-tabs", "type");
       bindTabs("variant-tabs", "variant");
-      update();
+      window.addEventListener("hashchange", applyHash);
+      update({ syncHash: false });
     </script>
   </body>
 </html>
