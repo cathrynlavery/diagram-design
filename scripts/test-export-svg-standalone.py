@@ -10,9 +10,9 @@ from __future__ import annotations
 import contextlib
 import io
 import importlib.util
-import contextlib
-import io
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -398,6 +398,51 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             self.assertEqual(result, 2)
             self.assertIn("error:", stderr.getvalue())
             self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_cli_prints_non_ascii_paths_under_legacy_console_encoding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.html"
+            source.write_text('<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', encoding="utf-8")
+            output = Path(directory) / "图-导出.svg"
+            legacy_console = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+            result = subprocess.run(
+                [sys.executable, str(HELPER), str(source), str(output), "--system-fonts"],
+                capture_output=True,
+                env=legacy_console,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+            self.assertTrue(output.is_file())
+            self.assertEqual(result.stdout.decode("utf-8").strip(), str(output))
+            self.assertNotIn(b"Traceback", result.stderr)
+            missing = Path(directory) / "缺-失.html"
+            failed = subprocess.run(
+                [sys.executable, str(HELPER), str(missing)],
+                capture_output=True,
+                env=legacy_console,
+                check=False,
+            )
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn(str(missing), failed.stderr.decode("utf-8"))
+            self.assertNotIn(b"Traceback", failed.stderr)
+
+    def test_imported_main_leaves_caller_owned_stdio_alone(self) -> None:
+        class Stream(io.StringIO):
+            def __init__(self) -> None:
+                super().__init__()
+                self.reconfigured = False
+
+            def reconfigure(self, **_kwargs: object) -> None:
+                self.reconfigured = True
+
+        stdout, stderr = Stream(), Stream()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.html"
+            source.write_text('<svg viewBox="0 0 10 10"></svg>', encoding="utf-8")
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                result = self.mod.main([str(source), str(Path(directory) / "out.svg")])
+        self.assertEqual(result, 0)
+        self.assertFalse(stdout.reconfigured or stderr.reconfigured)
 
     def test_nested_namespace_does_not_replace_root_namespace(self) -> None:
         markup = '<svg viewBox="0 0 10 10"><g xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></g></svg>'
