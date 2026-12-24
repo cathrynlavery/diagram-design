@@ -1090,6 +1090,23 @@ def main() -> int:
             if errors != [expected]:
                 raise AssertionError(f"oversized description was not rejected: {errors}")
 
+    guide = "| `ink` | Primary text | `#2d3142` | `#f5f5f5` |\n"
+    sample = "\n## Step 4\n\n```diff\n{}\n```\n\n## Step 5\n"
+    old = "-| `ink` | Primary text | `#2d3142` | `#f5f5f5` |"
+    new = "+| `ink` | Primary text | `#111111` | `#efeee7` |"
+    for label, diff, expected in (
+        ("current sample diff", f"{old}\n{new}", None),
+        ("stale removed row", f"{old.replace('2d3142', '0b0d0b')}\n{new}", "does not have"),
+        ("old three-column row", f"-| `ink` | `#2d3142` | `#f5f5f5` |\n{new}", "does not have"),
+        ("added row without Purpose", f"{old}\n+| `ink` | `#111111` | `#efeee7` |", "same Role"),
+        ("missing added row", old, "same Role"),
+        ("missing diff", "", "no sample diff"),
+    ):
+        diff_errors: list[str] = []
+        verify.check_onboarding_diff_example(diff_errors, sample.format(diff), guide)
+        if bool(diff_errors) != bool(expected) or (expected and not any(expected in e for e in diff_errors)):
+            raise AssertionError(f"{label}: unexpected result {diff_errors}")
+
     errors: list[str] = []
     verify.check_onboarding_trust_boundary(
         errors,

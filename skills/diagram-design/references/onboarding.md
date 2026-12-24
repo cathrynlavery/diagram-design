@@ -158,15 +158,15 @@ If any check fails, propose an adjusted value and explain why.
 Show the proposed changes to the semantic-role and typography rows in `style-guide.md`. Keep the current values for roles the user has not approved changing.
 
 ```diff
--| `paper`  | `#f5f4ed` | `#1c1a17` |
--| `ink`    | `#0b0d0b` | `#f1efe7` |
--| `accent` | `#f7591f` | `#ff6a30` |
-+| `paper`  | `#f8f6f0` | `#1a1815` |
-+| `ink`    | `#111111` | `#efeee7` |
-+| `accent` | `#c73a2b` | `#e05440` |
+-| `paper` | Page background, default node fill | `#f5f5f5` (white-smoke) | `#2d3142` (jet-black) |
+-| `ink` | Primary text, primary stroke | `#2d3142` (jet-black) | `#f5f5f5` (white-smoke) |
+-| `accent` | Focal / 1–2 max per diagram | `#bf4520` (burnt-tangerine) | `#f08a59` |
++| `paper` | Page background, default node fill | `#f8f6f0` | `#1a1815` |
++| `ink` | Primary text, primary stroke | `#111111` | `#efeee7` |
++| `accent` | Focal / 1–2 max per diagram | `#c73a2b` | `#e05440` |
 ```
 
-Also regenerate the dark variant via the inversion rule (`rgba(11,13,11, X)` → `rgba(ink-rgb, X)`).
+Also regenerate the dark variant via the inversion rule (`rgba(45,49,66, X)` → `rgba(ink-rgb, X)`).
 
 Include a compact **brand fidelity receipt** with the preview:
 
