@@ -25,7 +25,7 @@
 
 ## Consultant special (2×2 scenario matrix)
 
-A **layout variant** of the standard quadrant — same house skin (warm paper, dot pattern, `title` serif, mono `eyebrow`s, one accent focal). The grammar shifts: axes hold a **range** rather than a measurement; cells hold **named scenarios** rather than positioned items.
+A **layout variant** of the standard quadrant — same house skin (white-smoke paper, dot pattern, `title` serif, mono `eyebrow`s, one accent focal). The grammar shifts: axes hold a **range** rather than a measurement; cells hold **named scenarios** rather than positioned items.
 
 **Use when:** you're framing four futures, archetypes, or strategic options across two independent drivers — classic scenario planning, positioning frames, or 2×2 strategy decks (BCG/McKinsey territory). The reader should come away with four named bets, not a point cloud.
 
@@ -71,7 +71,7 @@ Everything else — paper, dot pattern, typography, legend strip, 4px grid, comp
 
 ### Anti-patterns (variant-specific)
 
-- Plain white background — the warm paper + dot pattern is load-bearing across the skill; dropping it to "look consultant" turns the diagram generic.
+- Plain white background — the white-smoke paper + dot pattern is load-bearing across the skill; dropping it to "look consultant" turns the diagram generic.
 - Sans-serif H1 — keep the `title` role's serif for the page title. The title/diagram contrast is the house signature.
 - Unnamed cells ("Scenario 1/2/3/4") in a shipped diagram — OK as a blank template; not OK as a finished artifact.
 - Coral on more than one cell — same focal rule as everywhere else in the skill.
