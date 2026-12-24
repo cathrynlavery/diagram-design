@@ -1583,7 +1583,19 @@ def verify(path: Path, offline: bool = False) -> list[str]:
     return errors
 
 
+def _configure_stdout_errors() -> None:
+    """Escape path and label text a legacy Windows codepage cannot encode (#634).
+
+    Same as ``verify_geometry.py``: keeps the console's own encoding and only
+    swaps the ``strict`` handler for ``backslashreplace``.
+    """
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def main() -> int:
+    _configure_stdout_errors()
     argument_parser = argparse.ArgumentParser(description=__doc__)
     argument_parser.add_argument("files", nargs="+", type=Path)
     argument_parser.add_argument(
