@@ -1099,6 +1099,8 @@ def main() -> int:
         ("stale removed row", f"{old.replace('2d3142', '0b0d0b')}\n{new}", "does not have"),
         ("old three-column row", f"-| `ink` | `#2d3142` | `#f5f5f5` |\n{new}", "does not have"),
         ("added row without Purpose", f"{old}\n+| `ink` | `#111111` | `#efeee7` |", "same Role"),
+        ("added row without a color cell", f"{old}\n+| `ink` | Primary text | `#111111` |", "same Role"),
+        ("added row with an empty color cell", f"{old}\n+| `ink` | Primary text | `#111111` | |", "same Role"),
         ("missing added row", old, "same Role"),
         ("missing diff", "", "no sample diff"),
     ):
