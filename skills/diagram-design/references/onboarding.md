@@ -147,7 +147,7 @@ Before writing, validate:
 
 - **AA contrast**: `ink` on `paper` ≥ 4.5:1. `muted` on `paper` ≥ 4.5:1 for body text.
 - **Accent is the most saturated color**: not muted-ish, not near-grey.
-- **paper ≠ pure white**: if the site uses `#ffffff`, fall back to `#fafaf7` to preserve Diagram Design's warm-neutral feel — or ask the user to confirm pure-white is intentional.
+- **paper ≠ pure white**: if the site uses `#ffffff`, fall back to `#f5f5f5` (the shipped white-smoke paper) — or ask the user to confirm pure-white is intentional.
 
 If any check fails, propose an adjusted value and explain why.
 
@@ -184,7 +184,7 @@ The receipt is required when the user says “match this site,” “use their b
 
 Before overwriting a still-pristine guide, create or refresh the recoverable `default` snapshot following [`profiles.md`](profiles.md). Retain the pre-diff body for that snapshot; never snapshot newly customized tokens as `default`.
 
-Write the new tokens to `style-guide.md`. Suggest running the `/regenerate-examples` flow (if it exists) or rebuilding one example to verify the new skin reads cleanly.
+Write the new tokens to `style-guide.md`. Then rebuild one example (see **Final step — user verifies the output** below) to verify the new skin reads cleanly.
 
 After onboarding, the user should:
 
