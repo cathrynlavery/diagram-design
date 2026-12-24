@@ -67,6 +67,7 @@ ASSET_DIR = ROOT / "skills/diagram-design/assets"
 README = ROOT / "README.md"
 HIGH_LEVEL_REFERENCE = ROOT / "skills/diagram-design/references/type-high-level.md"
 ONBOARDING_REFERENCE = ROOT / "skills/diagram-design/references/onboarding.md"
+STYLE_GUIDE_REFERENCE = ROOT / "skills/diagram-design/references/style-guide.md"
 LINE_DARK_EXAMPLE = ROOT / "skills/diagram-design/assets/example-line-dark.html"
 LOOP_REFERENCE = ROOT / "skills/diagram-design/references/type-loop.md"
 LOOP_EXAMPLE_GLOB = "example-loop*.html"
@@ -207,6 +208,32 @@ def check_onboarding_user_verification(errors: list[str], markdown: str) -> None
         errors.append(
             "onboarding.md does not require user verification of the output document"
         )
+
+
+def check_onboarding_diff_example(
+    errors: list[str], markdown: str, style_guide: str
+) -> None:
+    """Step 4's sample diff must start from the rows style-guide.md ships (#634)."""
+    step = markdown.split("\n## Step 4", 1)[-1].split("\n## ", 1)[0]
+    block = re.search(r"^```diff\n(.*?)^```", step, re.DOTALL | re.MULTILINE)
+    lines = block.group(1).splitlines() if block else []
+    removed = [line[1:] for line in lines if line.startswith("-|")]
+    added = [line[1:] for line in lines if line.startswith("+|")]
+
+    def shape(rows: list[str]) -> list[tuple[list[str], int]]:
+        """Role and Purpose, which onboarding never changes, and the number of filled cells."""
+        cells = [[cell.strip() for cell in row.strip().strip("|").split("|")] for row in rows]
+        return [(row[:2], sum(map(bool, row))) for row in cells]
+
+    if not removed:
+        errors.append("onboarding.md Step 4 has no sample diff of style-guide.md rows")
+        return
+    shipped = set(style_guide.splitlines())
+    for row in removed:
+        if row not in shipped:
+            errors.append(f"onboarding.md Step 4 removes a row style-guide.md does not have: {row}")
+    if shape(added) != shape(removed):
+        errors.append("onboarding.md Step 4 must replace each removed row with the same Role, Purpose and number of cells")
 
 
 def check_unattended_style_gate(
@@ -1943,6 +1970,11 @@ def main() -> int:
     check_onboarding_user_verification(
         errors, ONBOARDING_REFERENCE.read_text(encoding="utf-8")
     )
+    check_onboarding_diff_example(
+        errors,
+        ONBOARDING_REFERENCE.read_text(encoding="utf-8"),
+        STYLE_GUIDE_REFERENCE.read_text(encoding="utf-8"),
+    )
     check_unattended_style_gate(
         errors,
         SKILL.read_text(encoding="utf-8"),
@@ -1977,7 +2009,8 @@ def main() -> int:
         "reference links and style-guide anchors, asset citations, packaged support "
         "files, routing surfaces, size-preset surfaces, "
         "manifest descriptions, Factory install contract, type-count routing, "
-        "High-Level invariants, onboarding trust boundary, unattended style gate, "
+        "High-Level invariants, onboarding trust boundary, onboarding sample diff, "
+        "unattended style gate, "
         "Line dark-skin contract, "
         "Loop station origin, "
         "font-link parity, title fallback order, type-ramp contract, registered legacy "
