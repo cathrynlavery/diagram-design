@@ -354,6 +354,21 @@ def main() -> int:
             output,
         )
 
+        missing_files = fixture(
+            tmp,
+            "missing-files",
+            skill_md=DEFAULT_SKILL_MD + "Run `python3 scripts/export_png.py`. Copy `icons.html`. Use `mcp_server.py`.\n",
+            omit=(f"{SKILL}/assets/icons.html",),
+        )
+        result = run("--root", str(missing_files), "--out", str(tmp / "bad-zip"))
+        check(
+            "missing commands and bare filenames block the build",
+            result.returncode == 1
+            and all(p in result.stderr for p in ("scripts/export_png.py", "assets/icons.html", "scripts/mcp_server.py"))
+            and not (tmp / "bad-zip").exists(),
+            result.stderr,
+        )
+
         extra = {
             f"{SKILL}/assets/example-pad-{i:03d}.html": EXAMPLE.encode("utf-8") for i in range(180)
         }
