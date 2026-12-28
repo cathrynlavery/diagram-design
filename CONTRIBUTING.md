@@ -157,8 +157,12 @@ don't submit this plugin to OpenAI or any other plugin directory yourself.
 Claude Desktop's custom-skill upload rejects a ZIP with more than 200 files
 ([#525](https://github.com/cathrynlavery/diagram-design/issues/525)).
 `scripts/build-claude-skill-zip.py --check` enforces that limit with a margin,
-the uncompressed size, SKILL.md `name`/`description` length, and that every
-path SKILL.md or a reference markdown-links to is in the ZIP.
+the [upload size](https://platform.claude.com/docs/en/build-with-claude/skills-guide),
+and the length of the skill name and description. It checks local Markdown
+links in the skill and references, plus filenames and commands in SKILL.md.
+
+For a GitHub release, tag the version bump on `main` as `v<plugin version>`.
+Publishing the release builds and attaches `diagram-design.zip` from that tag.
 
 Static geometry verifiers using `scripts/css_property_scan.py` refuse escaped CSS declaration names, including escaped custom-property names ([#518](https://github.com/cathrynlavery/diagram-design/issues/518)). Spell declaration names literally. Escapes in values, quoted data, comments and selector preludes retain each verifier's existing restrictions; `scripts/test-css-string-scan.py` covers both accepted data and rejected declarations.
 
