@@ -2,7 +2,7 @@
 """Verify the Context map pattern contract (semantic pattern 12).
 
 Checks a context map SVG (data-diagram-type="context-map") against the
-data-cm-* contract in references/semantic-patterns.md section 11:
+data-cm-* contract in references/semantic-patterns.md section 12:
 
 - unique context and relationship IDs, and relationship ends that resolve;
 - Context Mapper (CML) semantic rules 1 to 6 as errors and rule 7 (an ACL in a
