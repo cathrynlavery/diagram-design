@@ -44,6 +44,7 @@ def main() -> int:
 
     if build_icons.refuse_active_svg(normalized) != normalized:
         raise AssertionError("passive geometry must pass unchanged")
+    build_icons.refuse_active_svg('<svg><g transform="rotate(45 12 12)"><path d="M0 0"/></g></svg>')
     for label, raw in (
         ("script", "<svg><script>alert(1)</script></svg>"),
         ("event handler", '<svg><path onload="alert(1)" d="M0 0"/></svg>'),
@@ -51,6 +52,10 @@ def main() -> int:
         ("outside reference", '<svg><use href="https://example.invalid/a.svg#x"/></svg>'),
         ("linked path", '<svg><path xlink:href="javascript:alert(1)" d="M0 0"/></svg>'),
         ("stylesheet url", '<svg><path style="fill:url(https://example.invalid/a)" d="M0 0"/></svg>'),
+        ("HTML-escaped url", '<svg><path style="background-image:&#117;rl(https://example.invalid/a)" d="M0 0"/></svg>'),
+        ("CSS-escaped url", r'<svg><path style="background-image:\75 rl(https://example.invalid/a)" d="M0 0"/></svg>'),
+        ("escaped parenthesis", '<svg><path fill="url&#40;https://example.invalid/a&#41;" d="M0 0"/></svg>'),
+        ("image-set", """<svg><path style="background:image-set('https://example.invalid/a' 1x)" d="M0 0"/></svg>"""),
         ("unquoted handler", "<svg><path onload=alert(1) /></svg>"),
         ("slash-separated handler", '<svg><path/onload="alert(1)"/></svg>'),
         ("foreignObject", "<svg><foreignObject><p>x</p></foreignObject></svg>"),

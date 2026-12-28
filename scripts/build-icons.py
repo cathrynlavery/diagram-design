@@ -380,7 +380,14 @@ def refuse_active_svg(snippet: str) -> str:
         if name not in PASSIVE_TAGS and ":" not in name:
             raise ValueError(f"<{name}> is not allowed in an icon")
         for attr, value in re.findall(r"([\w:-]+)\s*=\s*(\"[^\"]*\"|'[^']*')", tag.group("attrs")):
-            if attr.lower().startswith("on") or attr.lower().split(":")[-1] == "href" or "url(" in value.lower():
+            # HTML references and CSS escapes can spell url( without containing it, so
+            # refuse the characters they need. Only transforms use parentheses.
+            unsafe = "&\\" if attr.lower() == "transform" else "&\\("
+            if (
+                attr.lower().startswith("on")
+                or attr.lower().split(":")[-1] == "href"
+                or any(char in value for char in unsafe)
+            ):
                 raise ValueError(f"{attr} on <{name}> is not allowed in an icon")
     if re.search(r"[<>]", PASSIVE_TAG_RE.sub("", snippet)):
         raise ValueError("markup the icon check cannot read")
