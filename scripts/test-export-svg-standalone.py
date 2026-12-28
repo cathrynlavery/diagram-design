@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -2075,6 +2076,50 @@ class ExportSvgStandaloneTests(unittest.TestCase):
         nested = self.mod.diagram_css_from_html('<style>@media screen {@layer second, first; @layer first {.paint{fill:red}}}</style>', 'layers-root')
         self.assertIn('@media screen {\n@layer second, first;', nested)
         ET.fromstring(exported)
+
+    def test_output_never_overwrites_the_source(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "same.svg"
+            markup = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'
+            source.write_text(markup, encoding="utf-8")
+            for arguments in ([str(source)], [str(source), str(source)]):
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.mod.main(arguments), 2)
+                self.assertIn("refuse to overwrite the source", errors.getvalue())
+                self.assertEqual(source.read_text(encoding="utf-8"), markup)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.main([str(source), str(Path(folder) / "copy.svg")]), 0)
+
+    def test_crafted_sources_export_or_fail_without_stalling(self) -> None:
+        svg = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg">'
+        marker = '<defs><marker id="m"/></defs>'
+        sources = {
+            "style text without a rule": (svg + marker + "<style>" + "a" * 100_000 + "</style></svg>", None),
+            "unfinished color": (svg + '<rect fill="rgba(1,2,3,' + "1" * 100_000 + 'x)"/></svg>', None),
+            "blank run in a reference": (svg + marker + '<rect fill="url(#a' + " " * 20_000 + 'x"/></svg>', None),
+            "many ids and rules": (
+                svg + "<defs>" + "".join(f'<marker id="m{i}"/>' for i in range(2_000)) + "</defs><style>"
+                + "".join(f"#m{i}{{fill:red}}" for i in range(2_000)) + "</style></svg>", None),
+            "open tags": (svg + "</svg>" + "<svg " * 40_000, "unclosed tags"),
+            "open tags before a stray quote": (svg + "</svg>" + "<a " * 40_000 + "'>", "unclosed tags"),
+            "open styles": (svg + "<style/>" * 40_000 + "</svg>", "unclosed '<style'"),
+            "open references": (svg + marker + '<rect fill="' + "url(#a " * 40_000 + '"/></svg>', "unclosed 'url('"),
+        }
+        for name, (source, message) in sources.items():
+            with self.subTest(name=name):
+                started = time.monotonic()
+                if message is None:
+                    self.mod.export_svg_document(source, Path("d.html"))
+                else:
+                    with self.assertRaisesRegex(ValueError, re.escape(message)):
+                        self.mod.export_svg_document(source, Path("d.html"))
+                self.assertLess(time.monotonic() - started, 5.0)
+
+    def test_a_few_unclosed_tags_still_export(self) -> None:
+        html = "<p title=\"a>b\">x < y <b" + '<svg viewBox="0 0 10 10"><rect width="1" height="1"/></svg><i'
+        self.mod.refuse_unclosed_markup(html)
+        self.assertIn("<rect", self.mod.export_svg_document(html.replace("<b<", "<"), Path("d.html")))
 
 
 if __name__ == "__main__":

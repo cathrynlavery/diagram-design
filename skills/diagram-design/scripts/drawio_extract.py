@@ -228,16 +228,25 @@ def parse_style(style: str | None) -> dict[str, str]:
     return out
 
 
+def _sub_closed(pattern: re.Pattern[str], closer: str, replacement: str, text: str) -> str:
+    """Substitute only up to the last ``closer``; no match can end after it.
+
+    Without the cut, every unterminated opener rescans the rest of the label.
+    """
+    end = text.rfind(closer) + len(closer)
+    return pattern.sub(replacement, text[:end]) + text[end:]
+
+
 def clean_label(value: str | None, *, is_html: bool = False) -> str:
     """Flatten HTML-enabled cells; preserve angle brackets in plain labels."""
     if not value:
         return ""
     text = value
     if is_html:
-        text = HTML_COMMENT_RE.sub("", text)
-        text = BREAK_RE.sub("\n", text)
+        text = _sub_closed(HTML_COMMENT_RE, "-->", "", text)
+        text = _sub_closed(BREAK_RE, ">", "\n", text)
         text = CELL_END_RE.sub(" ", text)
-        text = TAG_RE.sub("", text)
+        text = _sub_closed(TAG_RE, ">", "", text)
         text = html.unescape(text)
     text = text.replace("\xa0", " ")
     lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.split("\n")]

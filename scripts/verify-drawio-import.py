@@ -22,6 +22,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 from urllib.parse import quote
@@ -538,6 +539,21 @@ def check_plain_angle_brackets(tmp: Path) -> None:
     if nodes.get("comment") != "visible":
         fail(f"HTML comment leaked into the label: {nodes.get('comment')!r}")
     ok("plain angle brackets stay in labels and HTML tags still flatten")
+
+
+def check_unterminated_markup_stays_fast() -> None:
+    """Unterminated openers used to rescan the rest of a label, one by one."""
+    clean_label = load_extractor_module().clean_label
+    started = time.monotonic()
+    for opener in ("<!--", "<b ", "<div ", "<a:"):
+        text = opener * 60_000
+        if clean_label(text + "x", is_html=True) != text + "x":
+            fail(f"unterminated {opener!r} text changed")
+        if clean_label(f"a<!-- n --><b>c</b>{opener}", is_html=True) != f"ac{opener}".strip():
+            fail(f"markup before an unterminated {opener!r} was not removed")
+    if time.monotonic() - started > 5.0:
+        fail("unterminated markup stalled the label cleaner")
+    ok("unterminated markup in a label is kept as text without rescanning")
 
 
 def check_hidden_cells(tmp: Path) -> None:
@@ -1083,6 +1099,7 @@ def main() -> int:
         check_block_line_breaks(tmp)
         check_shared_first_line_endpoints(tmp)
         check_plain_angle_brackets(tmp)
+        check_unterminated_markup_stays_fast()
         check_hidden_cells(tmp)
         check_containers(tmp)
         check_legacy_stdout_encoding(tmp)
