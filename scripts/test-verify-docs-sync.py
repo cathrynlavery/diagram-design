@@ -382,6 +382,20 @@ def check_title_font_link(verify) -> None:
     print("OK title links: every template loads the Noto Serif its stack names")
 
 
+def check_template_eyebrows(verify) -> None:
+    with font_fixture() as root:
+        if errors := run_checks(root, verify.check_template_eyebrows):
+            raise AssertionError(f"shipped template eyebrows failed: {errors}")
+        for name in ("template.html", "template-dark.html"):
+            path = root / "skills/diagram-design/assets" / name
+            original = mutate(path, "[Type] · [Context]", "[Type] · Diagram Design")
+            errors = run_checks(root, verify.check_template_eyebrows)
+            expected = f"assets/{name} eyebrow carries the product name: [Type] · Diagram Design"
+            if errors != [expected]:
+                raise AssertionError(f"product name in {name} was not reported: {errors}")
+            path.write_bytes(original)
+
+
 def check_font_link_copies(verify) -> None:
     """A css2 link outside the required surfaces is still held to parity.
 
@@ -2434,6 +2448,7 @@ diagram-design/
     check_font_link_copies(verify)
     check_title_stack_order(verify)
     check_title_font_link(verify)
+    check_template_eyebrows(verify)
     check_style_guide_anchors(verify)
     check_heading_syntax(verify)
     check_size_preset_surfaces(verify)
