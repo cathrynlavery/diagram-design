@@ -19,7 +19,7 @@
 
 **[Website](https://diagramdesign.dev) · [Gallery](https://cathrynlavery.github.io/diagram-design/) · [Changelog](CHANGELOG.md)**
 
-[Install](#install) · [What it makes](#what-it-makes) · [Quickstart](#quickstart) · [Match your brand](#onboarding-make-it-look-like-your-brand) · [Import](#import-from-drawio-mermaid-excalidraw-or-plantuml) · [Export](#export-to-png--svg) · [Contributing](#contributing)
+[Claude desktop](#install-in-the-claude-desktop-app) · [Install](#install) · [What it makes](#what-it-makes) · [Quickstart](#quickstart) · [Match your brand](#onboarding-make-it-look-like-your-brand) · [Import](#import-from-drawio-mermaid-excalidraw-or-plantuml) · [Export](#export-to-png--svg) · [Contributing](#contributing)
 
 <code>npx skills add cathrynlavery/diagram-design</code>
 
@@ -46,6 +46,28 @@ The agent picks the type, states its plan, and writes one `.html` file you can o
 
 ---
 
+## Install in the Claude desktop app
+
+Pick one. Both work without a terminal.
+
+**Add the plugin**
+
+1. Open **Plugins** in the sidebar (or **Customize → Plugins**). Click **Add → Add marketplace → Add from a repository**.
+2. Click **Select a repository** and paste `cathrynlavery/diagram-design`. Click **Use “cathrynlavery/diagram-design”**, then **Sync**.
+3. Click **Add** next to **Diagram design**. Review the code notice and click **Continue**.
+
+**Or upload the ZIP**
+
+1. [Download diagram-design.zip](https://github.com/cathrynlavery/diagram-design/releases/latest/download/diagram-design.zip). Leave it zipped.
+2. Click **Plugins → Add → Upload plugin**. Click **browse**, choose the ZIP, then click **Upload**.
+   If your sidebar says **Customize**, go to **Customize → Skills**, click **+**, then **+ Create skill → Upload a skill** and choose the ZIP.
+
+**Try it in a new chat**
+
+> Use the Diagram Design skill to draw a simple flowchart of how a bakery takes a cake order, from the first phone call to pickup. Show me the diagram as an HTML artifact.
+
+If Claude asks which style to use, choose **Default style**.
+
 ## Install
 
 Works with any host that reads Agent Skills, including Cursor, Claude Code, Codex, Qoder, GitHub Copilot, Gemini CLI, Cline, Windsurf and Amp:
@@ -71,7 +93,7 @@ After installing, run `/plugin`, open **Marketplaces**, select **diagram-design*
 </details>
 
 <details>
-<summary><b>Claude Desktop</b></summary>
+<summary><b>Claude Desktop</b> (build the ZIP yourself)</summary>
 
 Claude Desktop's skill upload rejects a ZIP with more than 200 files, so the full `skills/diagram-design/` tree cannot be imported as-is. From a checkout, build a bounded ZIP:
 
@@ -79,9 +101,7 @@ Claude Desktop's skill upload rejects a ZIP with more than 200 files, so the ful
 python3 scripts/build-claude-skill-zip.py
 ```
 
-That writes `dist/diagram-design-claude-skill.zip` (gitignored). In Claude Desktop, open **Customize → Skills**, choose **Upload a skill**, and select that file. The archive is a top-level `diagram-design/` folder with `SKILL.md` at its root. It includes the references, packaged scripts, templates, and the default-light examples the skill copies or opens; it leaves out the gallery page and the dark, full, and animated example variants that the website and CI use.
-
-If a later GitHub release attaches this ZIP, you can download that instead of building it. Rebuild from this repository after you pull updates.
+That writes `dist/diagram-design-claude-skill.zip` (gitignored). Follow the [upload steps above](#install-in-the-claude-desktop-app) with that file. Rebuild after you pull updates.
 
 </details>
 
@@ -364,7 +384,7 @@ The model already understood the content. What it was missing was taste, so I wr
 </tr>
 </table>
 
-Several types have named variants that share their reference: Line covers slopegraph, ridgeline, streamgraph and bump; Scatter covers bubble, beeswarm and box plot; Treemap covers marimekko; Dependency covers arc diagram and problem investigation.
+Several types have named variants that share their reference: Line covers slopegraph, ridgeline, streamgraph and bump; Scatter covers bubble, beeswarm and box plot; Treemap covers marimekko; Dependency covers arc diagram and problem investigation; Timeline covers route strip.
 
 Architecture can nest administrative bands and traffic boxes in one snapshot when the hierarchy itself is the claim: dashed rx=4 bands for billing and permissions, solid rx=8 boxes for networks, and managed services outside every subnet. See the [containment example](skills/diagram-design/assets/example-architecture-containment.html) and [type-architecture.md](skills/diagram-design/references/type-architecture.md).
 
@@ -474,7 +494,7 @@ Ask the skill to “generate an interactive architecture document from this proj
 
 ### Semantic patterns and optional motion
 
-When behavior matters, the skill chooses a semantic pattern first and a visual type second. The nine routed patterns cover fan-in queues and bottlenecks, repeated stage slots, unstructured-input transformation, paired policy traces, secure paved roads, governance catalogs, compensating security layers, traceable block decomposition, and lifecycle phase maps. Each pattern defines its triggers, primitives, budget, anti-patterns, static fallback, and nearest visual type in [`semantic-patterns.md`](skills/diagram-design/references/semantic-patterns.md).
+When behavior matters, the skill chooses a semantic pattern first and a visual type second. The eleven routed patterns cover fan-in queues and bottlenecks, repeated stage slots, unstructured-input transformation, paired policy traces, secure paved roads, governance catalogs, compensating security layers, traceable block decomposition, lifecycle phase maps, problem-investigation decomposition, and route strips. Each pattern defines its triggers, primitives, budget, anti-patterns, static fallback, and nearest visual type in [`semantic-patterns.md`](skills/diagram-design/references/semantic-patterns.md).
 
 Motion is optional and does not create another visual type. [`animation.md`](skills/diagram-design/references/animation.md) defines `none`, `reveal`, `step`, and `loop` modes with a complete static first frame, deterministic timing, and controls when interaction is available. Reduced-motion output shows the complete static frame and hides/disables playback controls. Motion HTML uses the exact reviewed controller from `template-motion.html`; arbitrary or modified inline scripts, remote assets, CSS imports, and executable HTML attributes are rejected. The default is `none`: ordinary output remains static and script-free. [`example-policy-trace-animated.html`](skills/diagram-design/assets/example-policy-trace-animated.html) is the self-contained interactive example.
 

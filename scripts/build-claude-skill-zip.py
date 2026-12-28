@@ -3,7 +3,7 @@
 
 Claude Desktop's skill upload rejects an archive with more than 200 files
 (issue #525, November 2026). Public Agent Skills documentation states the
-frontmatter ``name``/``description`` limits and a 30 MiB uncompressed upload
+frontmatter ``name``/``description`` limits and a 30 MB uncompressed upload
 size, but does not publish a file-count cap; this builder uses the 200-file
 error the issue reported, with a margin so a new type cannot land on the
 ceiling unnoticed.
@@ -60,12 +60,10 @@ HOST_FILE_LIMIT = 200
 FILE_COUNT_MARGIN = 15
 MAX_FILES = HOST_FILE_LIMIT - FILE_COUNT_MARGIN
 
-# Skills API / Agent Skills authoring docs: uncompressed upload under 30 MiB.
-MAX_UNCOMPRESSED_BYTES = 30 * 1024 * 1024
+# The Skills guide requires an upload under 30 MB.
+MAX_UNCOMPRESSED_BYTES = 30_000_000 - 1
 
-# Agent Skills spec / API. The claude.ai support article also cites 200
-# characters for description; this repository's SKILL.md description is the
-# 1,024-character routing text (ADR 0004) and is checked at that cap.
+# Claude Help Center, "How to create custom skills".
 NAME_MAX = 64
 DESCRIPTION_MAX = 1024
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -78,6 +76,9 @@ FILE_ATTRS = (stat.S_IFREG | 0o644) << 16
 DIR_ATTRS = (stat.S_IFDIR | 0o755) << 16 | 0x10  # 0x10 is the MS-DOS directory flag
 
 MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+SKILL_PATH = re.compile(r"\b(?:assets|scripts|references)/[\w./-]+\.(?:html|py|md)\b")
+BARE_FILE = re.compile(r"`([\w-]+\.(?:html|py|md))`")
+FOLDERS = {".html": "assets", ".py": "scripts", ".md": "references"}
 FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
 FRONTMATTER_FIELD = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$")
 BLOCK_SCALAR = re.compile(r"^([|>])(?:([+-])([1-9])?|([1-9])?([+-])?)?\s*(?:#.*)?$")
@@ -155,9 +156,15 @@ def resolve_skill_target(source: str, target: str) -> str | None:
 
 
 def referenced_skill_paths(texts: dict[str, str]) -> dict[str, str]:
-    """Map each skill file a markdown link points at to the first source that names it."""
+    """Check links throughout the docs and concrete filenames in SKILL.md."""
     found: dict[str, str] = {}
     for source, text in texts.items():
+        if source == SKILL_PREFIX + "SKILL.md":
+            for path in SKILL_PATH.findall(text):
+                found[SKILL_PREFIX + path] = source
+            for name in BARE_FILE.findall(text):
+                folder = FOLDERS[PurePosixPath(name).suffix]
+                found[f"{SKILL_PREFIX}{folder}/{name}"] = source
         for match in MARKDOWN_LINK.finditer(text):
             resolved = resolve_skill_target(source, match.group(1))
             if resolved and resolved not in found:

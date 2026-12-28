@@ -59,4 +59,6 @@ Behavior is a separate axis. The semantic patterns in `references/semantic-patte
 
 **2026-12-06 - the pattern count is ten.** Problem-investigation decomposition routes to the existing Dependency graph type. It distinguishes investigative decomposition with shared information dependencies and one integration question from a strict hierarchy, which remains Tree. This adds a semantic pattern, not a visual type.
 
+**2026-12-17 — the pattern count is eleven.** Route strip uses Timeline’s proportional axis for distance along a linear asset. The visual-type count stays at 54.
+
 The decision itself is unchanged — semantic patterns still never add a type, and the count still moves only for a new *layout* grammar. What this amendment records is the procedure: the two counters are this ADR's enforcement, so a PR that edits them without amending this file has quietly made itself the authority. Amend here in the same PR, or the number in the test is just whatever the last contributor typed.

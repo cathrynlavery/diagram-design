@@ -1853,6 +1853,21 @@ def check_title_fallback_order(errors: list[str], root: Path) -> None:
             )
 
 
+TEMPLATE_EYEBROW = re.compile(r'<p class="(?:header-)?eyebrow">([^<]*)</p>')
+
+
+def check_template_eyebrows(errors: list[str], root: Path) -> None:
+    """A template must not put this skill's own name in a user's diagram (#634).
+
+    Agents fill the slots they see. The product name is not a slot, so it
+    survived into client deliverables.
+    """
+    for path in sorted((root / SKILL_PACKAGE / "assets").glob("template*.html")):
+        for eyebrow in TEMPLATE_EYEBROW.findall(path.read_text(encoding="utf-8")):
+            if "diagram design" in eyebrow.lower():
+                errors.append(f"assets/{path.name} eyebrow carries the product name: {eyebrow}")
+
+
 EXPORT_DEFAULTS = re.compile(r"^## Defaults\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 PRODUCE_BOTH = re.compile(r"produce\s+\**both\b", re.IGNORECASE)
 
@@ -1966,6 +1981,7 @@ def main() -> int:
     check_size_preset_surfaces(errors, ROOT)
     check_export_font_parity(errors, ROOT)
     check_title_fallback_order(errors, ROOT)
+    check_template_eyebrows(errors, ROOT)
     check_export_surface_parity(errors, ROOT)
     if errors:
         print("FAIL docs sync")
@@ -1980,7 +1996,7 @@ def main() -> int:
         "High-Level invariants, onboarding trust boundary, unattended style gate, "
         "Line dark-skin contract, "
         "Loop station origin, "
-        "font-link parity, title fallback order, type-ramp contract, registered legacy "
+        "font-link parity, title fallback order, neutral template eyebrows, type-ramp contract, registered legacy "
         "type sizes, split routing, export surface parity"
     )
     return 0
