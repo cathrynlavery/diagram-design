@@ -83,6 +83,7 @@ For behavior, state, enforcement, risk or distance, load [`references/semantic-p
 | One subject progresses through phases, waits, retries, cancellation, and terminal outcomes | **Lifecycle phase map** → State Machine |
 | An agreed problem needs investigation questions, shared information dependencies, and one integration decision | **Problem-investigation decomposition** → Dependency graph |
 | Sites along a linear asset to scale; span lengths; a declared axis break | **Route strip** → Timeline |
+| Bounded contexts with OHS/PL/CF/ACL roles | **Context map** → Architecture |
 
 The pattern owns semantic primitives and its tighter budget; the type owns layout grammar. Use [`references/animation.md`](references/animation.md) only when motion is requested or materially clarifies ordered change; static remains the default.
 

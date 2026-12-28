@@ -648,6 +648,16 @@ jobs:
         id: route_strip_tests
         run: python scripts/test-verify-route-strip.py
 
+      - name: Verify context map relationships, chips and tiers
+        if: always()
+        id: context_map
+        run: python scripts/verify-context-map.py --all
+
+      - name: Verify context map checker
+        if: always()
+        id: context_map_tests
+        run: python scripts/test-verify-context-map.py
+
       - name: Verify exploded examples match their builder
         if: always()
         id: exploded_build
@@ -890,6 +900,8 @@ jobs:
           echo "| Architecture Containment Checker | ${{ steps.architecture_containment_tests.outcome == 'success' && '✅ Passed' || (steps.architecture_containment_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Route Strip Geometry | ${{ steps.route_strip.outcome == 'success' && '✅ Passed' || (steps.route_strip.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Route Strip Checker | ${{ steps.route_strip_tests.outcome == 'success' && '✅ Passed' || (steps.route_strip_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Context Map Relationships | ${{ steps.context_map.outcome == 'success' && '✅ Passed' || (steps.context_map.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Context Map Checker | ${{ steps.context_map_tests.outcome == 'success' && '✅ Passed' || (steps.context_map_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Exploded Examples Match Builder | ${{ steps.exploded_build.outcome == 'success' && '✅ Passed' || (steps.exploded_build.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Exploded Axonometric Geometry | ${{ steps.exploded.outcome == 'success' && '✅ Passed' || (steps.exploded.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Exploded Axonometric Checker | ${{ steps.exploded_tests.outcome == 'success' && '✅ Passed' || (steps.exploded_tests.outcome == 'skipped' && '⏭️ Skipped' || '❌ Failed') }} |" >> "$GITHUB_STEP_SUMMARY"

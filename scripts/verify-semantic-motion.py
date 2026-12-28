@@ -43,6 +43,7 @@ PATTERN_NAMES = (
     "Lifecycle phase map",
     "Problem-investigation decomposition",
     "Route strip",
+    "Context map",
 )
 PATTERN_FIELDS = (
     "Selection triggers:",
