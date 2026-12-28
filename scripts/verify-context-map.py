@@ -402,6 +402,8 @@ def check_map(svg: ET.Element, accents: set[tuple[int, int, int]] = ACCENTS,
             errors.append(f"{key} on <{tag}> moves or clips context map geometry")
         for key in sorted(styled & GEOMETRY_CSS):
             errors.append(f"inline style {key} on <{tag}> moves context map geometry away from its attributes")
+        for key in sorted(styled & {"font", "all"}):
+            errors.append(f"inline style {key} on <{tag}> overrides the label size this check reads; use font-size")
         if "class" in node.attrib:
             errors.append(f"class on <{tag}>: paint context map marks with attributes, not stylesheet classes")
         for key in node.attrib:

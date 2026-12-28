@@ -256,6 +256,9 @@ def geometry_and_budget() -> None:
            "covers context")
     expect("foreign element", once(SOURCE, CHIPS_COMMENT, '<use href="#dots" x="0" y="0"/>\n' + CHIPS_COMMENT),
            "<use> is not part of a context map")
+    for value in ("font: 0px monospace", "all: initial"):
+        expect(f"inline {value!r} overrides a role's font-size",
+               in_line(SOURCE, R3_DOWN, '<text x="880"', f'<text style="{value}" x="880"'), "overrides the label size")
     expect("inline style moves a context", in_line(SOURCE, CATALOG, '<rect x="460"', '<rect style="y:420px" x="460"'),
            "inline style y")
     expect("self join", once(SOURCE, 'data-cm-a="SHIPPING" data-cm-b="ORDERING"', 'data-cm-a="ORDERING" data-cm-b="ORDERING"'),
