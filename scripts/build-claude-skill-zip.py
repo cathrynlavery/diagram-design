@@ -3,7 +3,7 @@
 
 Claude Desktop's skill upload rejects an archive with more than 200 files
 (issue #525, November 2026). Public Agent Skills documentation states the
-frontmatter ``name``/``description`` limits and a 30 MiB uncompressed upload
+frontmatter ``name``/``description`` limits and a 30 MB uncompressed upload
 size, but does not publish a file-count cap; this builder uses the 200-file
 error the issue reported, with a margin so a new type cannot land on the
 ceiling unnoticed.
@@ -57,15 +57,13 @@ OUTPUT_NAME = "diagram-design-claude-skill.zip"
 # checked 2026-11-19 (Agent Skills overview, skills-guide, "How to create
 # custom skills") do not state this number.
 HOST_FILE_LIMIT = 200
-FILE_COUNT_MARGIN = 20
+FILE_COUNT_MARGIN = 15
 MAX_FILES = HOST_FILE_LIMIT - FILE_COUNT_MARGIN
 
-# Skills API / Agent Skills authoring docs: uncompressed upload under 30 MiB.
-MAX_UNCOMPRESSED_BYTES = 30 * 1024 * 1024
+# The Skills guide requires an upload under 30 MB.
+MAX_UNCOMPRESSED_BYTES = 30_000_000 - 1
 
-# Agent Skills spec / API. The claude.ai support article also cites 200
-# characters for description; this repository's SKILL.md description is the
-# 1,024-character routing text (ADR 0004) and is checked at that cap.
+# Claude Help Center, "How to create custom skills".
 NAME_MAX = 64
 DESCRIPTION_MAX = 1024
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -78,9 +76,13 @@ FILE_ATTRS = (stat.S_IFREG | 0o644) << 16
 DIR_ATTRS = (stat.S_IFDIR | 0o755) << 16 | 0x10  # 0x10 is the MS-DOS directory flag
 
 MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+SKILL_PATH = re.compile(r"\b(?:assets|scripts|references)/[\w./-]+\.(?:html|py|md)\b")
+BARE_FILE = re.compile(r"`([\w-]+\.(?:html|py|md))`")
+FOLDERS = {".html": "assets", ".py": "scripts", ".md": "references"}
 FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
 FRONTMATTER_FIELD = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$")
 BLOCK_SCALAR = re.compile(r"^([|>])(?:([+-])([1-9])?|([1-9])?([+-])?)?\s*(?:#.*)?$")
+QUOTED_SCALAR = re.compile(r"""('(?:[^']|'')*'|"(?:[^"\\]|\\.)*")(?:[ \t]+#.*)?""")
 UNPARSED = "\0unparsed"
 
 
@@ -154,9 +156,15 @@ def resolve_skill_target(source: str, target: str) -> str | None:
 
 
 def referenced_skill_paths(texts: dict[str, str]) -> dict[str, str]:
-    """Map each skill file a markdown link points at to the first source that names it."""
+    """Check links throughout the docs and concrete filenames in SKILL.md."""
     found: dict[str, str] = {}
     for source, text in texts.items():
+        if source == SKILL_PREFIX + "SKILL.md":
+            for path in SKILL_PATH.findall(text):
+                found[SKILL_PREFIX + path] = source
+            for name in BARE_FILE.findall(text):
+                folder = FOLDERS[PurePosixPath(name).suffix]
+                found[f"{SKILL_PREFIX}{folder}/{name}"] = source
         for match in MARKDOWN_LINK.finditer(text):
             resolved = resolve_skill_target(source, match.group(1))
             if resolved and resolved not in found:
@@ -177,6 +185,25 @@ def fold_block(lines: list[str]) -> str:
         out += line
         pending_breaks = 0
     return out
+
+
+def strip_plain_comment(line: str) -> str:
+    """In a plain YAML scalar, only a separated hash starts a comment."""
+    return re.split(r"(?:^|[ \t])#", line, maxsplit=1)[0].strip()
+
+
+def decode_yaml_escape(match: re.Match[str]) -> str:
+    escape = match.group(1)
+    if len(escape) > 1:
+        code = int(escape[1:], 16)
+        if 0xD800 <= code <= 0xDFFF or code > 0x10FFFF:
+            raise ValueError("invalid Unicode scalar")
+        return chr(code)
+    return {
+        "0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n",
+        "v": "\v", "f": "\f", "r": "\r", "e": "\x1b", " ": " ", '"': '"',
+        "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029",
+    }[escape]
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -232,14 +259,30 @@ def parse_frontmatter(text: str) -> dict[str, str]:
                 value += "\n"
             fields[key] = value
             continue
-        if value[:1] in "|>&*!{[" or (value[:1] in "\"'" and body):
+        body = [line for line in body if not line.lstrip().startswith("#")]
+        if value.startswith(("'", '"')):
+            quoted = QUOTED_SCALAR.fullmatch(value)
+            if not quoted or body:
+                fields[key] = UNPARSED
+            elif value.startswith("'"):
+                fields[key] = quoted.group(1)[1:-1].replace("''", "'")
+            else:
+                try:
+                    fields[key] = re.sub(
+                        r"\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|.)",
+                        decode_yaml_escape, quoted.group(1)[1:-1], flags=re.ASCII,
+                    )
+                except (KeyError, ValueError):
+                    fields[key] = UNPARSED
+            continue
+        value = strip_plain_comment(value)
+        if not value:
+            fields[key] = UNPARSED if any(line.strip() for line in body) else ""
+            continue
+        if value[0] in "|>&*!{[":
             fields[key] = UNPARSED
             continue
-        if body:
-            value = fold_block([value] + [line.strip() for line in body])
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        fields[key] = value
+        fields[key] = fold_block([value] + [strip_plain_comment(line) for line in body])
     return fields
 
 

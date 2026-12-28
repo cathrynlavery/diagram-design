@@ -385,6 +385,21 @@ def main() -> int:
             source, "not a bin position",
             "a tick drawn off the bins it labels",
         )
+        # A superscript passes isdigit() but not int(). Report it and keep
+        # checking the remaining ticks on the same scale.
+        invalid = source.replace('data-tick="2"', 'data-tick="²"', 1)
+        invalid = invalid.replace('data-tick="3"', 'data-tick="bad"', 1)
+        invalid = invalid.replace('data-tick="4"', 'data-tick="-1"', 1)
+        code, output = run(write(directory, "tick-indices.html", invalid))
+        for index in ("²", "bad", "-1"):
+            expected = "data-tick=%r, which is not a tick index" % index
+            if code != 1 or expected not in output:
+                failures.append("missing invalid tick index %r: %s" % (index, output.strip()))
+        accept(
+            failures, directory, "tick-decimal",
+            source.replace('data-tick="2"', 'data-tick="٢"', 1),
+            source, "a tick indexed with a Unicode decimal digit",
+        )
 
         # 14. Transforms: on the ridge, on an ancestor, and from CSS. Raw
         #     coordinates are the basis, so any of the three moves the rendered

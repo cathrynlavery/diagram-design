@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the Context map pattern contract (semantic pattern 11).
+"""Verify the Context map pattern contract (semantic pattern 12).
 
 Checks a context map SVG (data-diagram-type="context-map") against the
 data-cm-* contract in references/semantic-patterns.md section 11:

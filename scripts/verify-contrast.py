@@ -134,6 +134,9 @@ def parse_tokens(markdown: str) -> tuple[dict[str, dict[str, str]], list[str]]:
             findings.append(f"row `{match.group(1)}` does not have light and dark columns")
             continue
         role = match.group(1)
+        if role in tokens["light"]:
+            findings.append(f"duplicate semantic role `{role}`")
+            continue
         tokens["light"][role] = cells[-2]
         tokens["dark"][role] = cells[-1]
     if not table_started:

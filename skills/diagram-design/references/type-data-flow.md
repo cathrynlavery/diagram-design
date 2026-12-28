@@ -4,6 +4,8 @@
 
 Prefer standard **Swimlane** for cross-functional business processes (HR approvals, support tickets). Use **Data flow** when the subject is a data pipeline with typed payloads (raw files, tables, reports) and role-scoped access boundaries.
 
+**Drawing a real codebase?** Follow [Diagrams of a codebase](type-architecture.md#diagrams-of-a-codebase) first: every arrow needs evidence in the code.
+
 This type is **parametric** — the inputs schema in §1 drives every coordinate via the formulas in §2. Two generations from the same inputs must produce visually identical SVG.
 
 ---

@@ -46,7 +46,7 @@ Exit: 0 clean, 1 findings, 2 usage.
 
 from __future__ import annotations
 
-from css_property_scan import escaped_property_findings
+from css_property_scan import _Styles
 
 import argparse
 import html
@@ -65,7 +65,17 @@ LINE_RE = re.compile(r"<line\b(?P<attrs>[^>]*?)/?>", re.IGNORECASE)
 TEXT_RE = re.compile(r"<text\b(?P<attrs>[^>]*)>(?P<body>.*?)</text>", re.IGNORECASE | re.DOTALL)
 ATTR_RE = re.compile(r'(?P<name>[\w:-]+)="(?P<value>[^"]*)"')
 TAG_RE = re.compile(r"<[^>]+>")
-COMMENT_RE = re.compile(r"<!--(?:-?>|.*?--!?>)", re.DOTALL)
+# Stands in for a removed HTML comment. No mark pattern matches it, so the text on either
+# side of a comment never joins into a tag the browser did not parse (`<<!-- -->rect` stays
+# text). Where the browser does join text across a comment (a printed label, SVG `<style>`
+# text) the reader strips it. The noncharacter keeps it from matching literal source.
+COMMENT_BOUNDARY = "<!\ufdd0>"
+# Mirrors the diagnostic `css_property_scan.escaped_property_findings` returns.
+ESCAPED_PROPERTY_FINDING = (
+    "escaped CSS property names are unsupported; spell declaration names literally so geometry can be verified"
+)
+# A waterfall is under 100 KB. The cap bounds the comment bookkeeping below.
+MAX_SOURCE_BYTES = 1_000_000
 GROUP_OPEN_RE = re.compile(r"<(?:g|svg)\b(?P<attrs>[^>]*?)(?P<selfclose>/?)>", re.IGNORECASE)
 GROUP_CLOSE_RE = re.compile(r"</(?:g|svg)\s*>", re.IGNORECASE)
 STYLE_RE = re.compile(r"<style\b[^>]*>(?P<body>.*?)</style>", re.IGNORECASE | re.DOTALL)
@@ -152,6 +162,59 @@ def blank_comments_outside_strings(css: str) -> str:
     )
 
 
+class _CommentSpans(_Styles):
+    """The shared CSS scanner's tokenizer, also recording where each HTML comment sits."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fed = 0
+        self.spans: list[tuple[int, int]] = []
+
+    def feed(self, data: str) -> None:
+        self.fed += len(data)
+        super().feed(data)
+
+    def _record_span(self, i: int, end: int) -> int:
+        if end == -1:
+            # The browser ends an unterminated comment at EOF; the source is fed whole.
+            end = len(self.rawdata)
+        if not self.plaintext:
+            base = self.fed - len(self.rawdata)
+            self.spans.append((base + i, base + end))
+        return end
+
+    def parse_comment(self, i: int, report: bool = True) -> int:
+        return self._record_span(i, super().parse_comment(i, report))
+
+    def parse_bogus_comment(self, i: int, report: int = 1) -> int:
+        return self._record_span(i, super().parse_bogus_comment(i, report))
+
+    def parse_pi(self, i: int) -> int:
+        return self._record_span(i, super().parse_pi(i))
+
+
+def scan_source(source: str) -> tuple[list[str], str]:
+    """One scan of the file as written: its escaped-property findings and its live markup.
+
+    Live markup is the source with every HTML comment the browser sees replaced by
+    COMMENT_BOUNDARY. The scanner tells HTML raw text from SVG `<style>`, never reads a
+    comment inside a quoted attribute, and runs an unterminated comment to EOF, so the
+    checks below read what is drawn.
+    """
+    scanner = _CommentSpans()
+    scanner.feed(source)
+    scanner.finish()
+    findings = [ESCAPED_PROPERTY_FINDING] if scanner.escaped else []
+    parts: list[str] = []
+    position = 0
+    for start, end in scanner.spans:
+        parts.append(source[position:start])
+        parts.append(COMMENT_BOUNDARY)
+        position = min(end, len(source))
+    parts.append(source[position:])
+    return findings, "".join(parts)
+
+
 def attrs_of(tag_attrs: str) -> dict[str, str]:
     return {m.group("name").lower(): m.group("value") for m in ATTR_RE.finditer(tag_attrs)}
 
@@ -225,7 +288,6 @@ def transformed_spans(source: str) -> list[tuple[int, int, str]]:
 
 def check_transforms(source: str, errors: list[str]) -> None:
     """Reject transforms that make rendered bar/carry geometry differ from raw coordinates."""
-    source = COMMENT_RE.sub("", source)
     spans = transformed_spans(source)
 
     def enclosing(offset: int) -> str | None:
@@ -250,7 +312,8 @@ def check_transforms(source: str, errors: list[str]) -> None:
                 )
 
     for match in STYLE_RE.finditer(source):
-        found = CSS_MOVES_MARK_RE.search(blank_css_strings(match.group("body")))
+        css = match.group("body").replace(COMMENT_BOUNDARY, "")  # SVG text joins across a comment
+        found = CSS_MOVES_MARK_RE.search(blank_css_strings(css))
         if found is not None:
             errors.append(
                 f"CSS {found.group('prop').lower()!r} declaration can move verified waterfall "
@@ -496,7 +559,8 @@ def printed_values(source: str, bar: Bar) -> list[tuple[Fraction, bool]]:
             continue
         if abs(x - (bar.x + bar.w / 2)) > GEOMETRY_TOLERANCE or abs(y - expected_y) > GEOMETRY_TOLERANCE:
             continue
-        body = html.unescape(TAG_RE.sub("", match.group("body"))).strip()
+        # A tag or comment ends a character reference, so decode each text run on its own.
+        body = "".join(html.unescape(run) for run in TAG_RE.split(match.group("body"))).strip()
         value, signed = parse_signed(body, signed_required=False)
         if value is not None:
             values.append((value, signed))
@@ -563,8 +627,12 @@ def check_sign_treatment(bars: list[Bar], errors: list[str], paper: str) -> None
 
 def verify_file(path: Path) -> list[str]:
     errors: list[str] = []
-    source = path.read_text(encoding="utf-8")
-    errors.extend(escaped_property_findings(source))
+    if path.stat().st_size > MAX_SOURCE_BYTES:
+        return [f"file is larger than {MAX_SOURCE_BYTES} bytes; a waterfall is a small hand-drawn SVG"]
+    raw_source = path.read_text(encoding="utf-8")
+    # Every check reads what is drawn, so a commented-out mark counts for nothing.
+    findings, source = scan_source(raw_source)
+    errors.extend(findings)
     paper_match = re.search(r'--color-paper\s*:\s*(#[0-9a-fA-F]{6})', source)
     paper = paper_match[1].lower() if paper_match else None
     bars = parse_bars(source, errors)

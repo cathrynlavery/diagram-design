@@ -19,7 +19,7 @@
 
 **[Website](https://diagramdesign.dev) · [Gallery](https://cathrynlavery.github.io/diagram-design/) · [Changelog](CHANGELOG.md)**
 
-[Install](#install) · [What it makes](#what-it-makes) · [Quickstart](#quickstart) · [Match your brand](#onboarding-make-it-look-like-your-brand) · [Import](#import-from-drawio-mermaid-excalidraw-or-plantuml) · [Export](#export-to-png--svg) · [Contributing](#contributing)
+[Claude desktop](#install-in-the-claude-desktop-app) · [Install](#install) · [What it makes](#what-it-makes) · [Quickstart](#quickstart) · [Match your brand](#onboarding-make-it-look-like-your-brand) · [Import](#import-from-drawio-mermaid-excalidraw-or-plantuml) · [Export](#export-to-png--svg) · [Contributing](#contributing)
 
 <code>npx skills add cathrynlavery/diagram-design</code>
 
@@ -46,6 +46,28 @@ The agent picks the type, states its plan, and writes one `.html` file you can o
 
 ---
 
+## Install in the Claude desktop app
+
+Pick one. Both work without a terminal.
+
+**Add the plugin**
+
+1. Open **Plugins** in the sidebar (or **Customize → Plugins**). Click **Add → Add marketplace → Add from a repository**.
+2. Click **Select a repository** and paste `cathrynlavery/diagram-design`. Click **Use “cathrynlavery/diagram-design”**, then **Sync**.
+3. Click **Add** next to **Diagram design**. Review the code notice and click **Continue**.
+
+**Or upload the ZIP**
+
+1. [Download diagram-design.zip](https://github.com/cathrynlavery/diagram-design/releases/latest/download/diagram-design.zip). Leave it zipped.
+2. Click **Plugins → Add → Upload plugin**. Click **browse**, choose the ZIP, then click **Upload**.
+   If your sidebar says **Customize**, go to **Customize → Skills**, click **+**, then **+ Create skill → Upload a skill** and choose the ZIP.
+
+**Try it in a new chat**
+
+> Use the Diagram Design skill to draw a simple flowchart of how a bakery takes a cake order, from the first phone call to pickup. Show me the diagram as an HTML artifact.
+
+If Claude asks which style to use, choose **Default style**.
+
 ## Install
 
 Works with any host that reads Agent Skills, including Cursor, Claude Code, Codex, Qoder, GitHub Copilot, Gemini CLI, Cline, Windsurf and Amp:
@@ -71,7 +93,7 @@ After installing, run `/plugin`, open **Marketplaces**, select **diagram-design*
 </details>
 
 <details>
-<summary><b>Claude Desktop</b></summary>
+<summary><b>Claude Desktop</b> (build the ZIP yourself)</summary>
 
 Claude Desktop's skill upload rejects a ZIP with more than 200 files, so the full `skills/diagram-design/` tree cannot be imported as-is. From a checkout, build a bounded ZIP:
 
@@ -79,9 +101,7 @@ Claude Desktop's skill upload rejects a ZIP with more than 200 files, so the ful
 python3 scripts/build-claude-skill-zip.py
 ```
 
-That writes `dist/diagram-design-claude-skill.zip` (gitignored). In Claude Desktop, open **Customize → Skills**, choose **Upload a skill**, and select that file. The archive is a top-level `diagram-design/` folder with `SKILL.md` at its root. It includes the references, packaged scripts, templates, and the default-light examples the skill copies or opens; it leaves out the gallery page and the dark, full, and animated example variants that the website and CI use.
-
-If a later GitHub release attaches this ZIP, you can download that instead of building it. Rebuild from this repository after you pull updates.
+That writes `dist/diagram-design-claude-skill.zip` (gitignored). Follow the [upload steps above](#install-in-the-claude-desktop-app) with that file. Rebuild after you pull updates.
 
 </details>
 
@@ -364,11 +384,11 @@ The model already understood the content. What it was missing was taste, so I wr
 </tr>
 </table>
 
-Several types have named variants that share their reference: Line covers slopegraph, ridgeline, streamgraph and bump; Scatter covers bubble, beeswarm and box plot; Treemap covers marimekko; Dependency covers arc diagram and problem investigation.
+Several types have named variants that share their reference: Line covers slopegraph, ridgeline, streamgraph and bump; Scatter covers bubble, beeswarm and box plot; Treemap covers marimekko; Dependency covers arc diagram and problem investigation; Timeline covers route strip.
 
 Architecture can nest administrative bands and traffic boxes in one snapshot when the hierarchy itself is the claim: dashed rx=4 bands for billing and permissions, solid rx=8 boxes for networks, and managed services outside every subnet. See the [containment example](skills/diagram-design/assets/example-architecture-containment.html) and [type-architecture.md](skills/diagram-design/references/type-architecture.md).
 
-Architecture also draws a DDD context map when the boxes are bounded contexts and the lines are relationships between their models and teams: a printed CORE, SUPPORTING, GENERIC or BIG BALL OF MUD tier on each context, and a U or D chip with its Context Mapper roles (OHS, PL, CF, ACL) at each end of a line, so no arrowhead is needed. See the [context map example](skills/diagram-design/assets/example-architecture-context-map.html) and the [Context map pattern](skills/diagram-design/references/semantic-patterns.md#11-context-map).
+Architecture also draws a DDD context map when the boxes are bounded contexts and the lines are relationships between their models and teams: a printed CORE, SUPPORTING, GENERIC or BIG BALL OF MUD tier on each context, and a U or D chip with its Context Mapper roles (OHS, PL, CF, ACL) at each end of a line, so no arrowhead is needed. See the [context map example](skills/diagram-design/assets/example-architecture-context-map.html) and the [Context map pattern](skills/diagram-design/references/semantic-patterns.md#12-context-map).
 
 Architecture delta compares synchronized topologies through a Before · Changes · After ledger of added, removed, changed, moved, and rewired objects. See its [reference](skills/diagram-design/references/type-architecture-delta.md) and [order-fulfilment example](skills/diagram-design/assets/example-architecture-delta.html). Attribute-only comparisons remain tables; a single snapshot uses Architecture.
 
@@ -476,7 +496,7 @@ Ask the skill to “generate an interactive architecture document from this proj
 
 ### Semantic patterns and optional motion
 
-When behavior matters, the skill chooses a semantic pattern first and a visual type second. The eleven routed patterns cover fan-in queues and bottlenecks, repeated stage slots, unstructured-input transformation, paired policy traces, secure paved roads, governance catalogs, compensating security layers, traceable block decomposition, lifecycle phase maps, problem-investigation decomposition, and DDD context maps. Each pattern defines its triggers, primitives, budget, anti-patterns, static fallback, and nearest visual type in [`semantic-patterns.md`](skills/diagram-design/references/semantic-patterns.md).
+When behavior matters, the skill chooses a semantic pattern first and a visual type second. The twelve routed patterns cover fan-in queues and bottlenecks, repeated stage slots, unstructured-input transformation, paired policy traces, secure paved roads, governance catalogs, compensating security layers, traceable block decomposition, lifecycle phase maps, problem-investigation decomposition, route strips, and DDD context maps. Each pattern defines its triggers, primitives, budget, anti-patterns, static fallback, and nearest visual type in [`semantic-patterns.md`](skills/diagram-design/references/semantic-patterns.md).
 
 Motion is optional and does not create another visual type. [`animation.md`](skills/diagram-design/references/animation.md) defines `none`, `reveal`, `step`, and `loop` modes with a complete static first frame, deterministic timing, and controls when interaction is available. Reduced-motion output shows the complete static frame and hides/disables playback controls. Motion HTML uses the exact reviewed controller from `template-motion.html`; arbitrary or modified inline scripts, remote assets, CSS imports, and executable HTML attributes are rejected. The default is `none`: ordinary output remains static and script-free. [`example-policy-trace-animated.html`](skills/diagram-design/assets/example-policy-trace-animated.html) is the self-contained interactive example.
 
@@ -515,7 +535,7 @@ The point isn't conversion, it's **fitting the output to where it's going**. Sam
 |---|---|---|
 | **Format** | `html` · `svg` · `png` · `html+png` | The deliverable. SVG for Figma, PNG for slides, HTML for the web. |
 | **Size** | `doc-inline` · `doc-wide` · `slide-16x9` · `slide-4x3` · `social-og` · `social-square` · `print-a4-landscape` · `print-a3-landscape` · `print-letter-landscape` · `fit` | The `viewBox` **and the type ramp**: a projected slide gets 16px node names, not 12px. |
-| **Detail** | `faithful` (≤24 nodes, zoned) · `balanced` (≤12) · `simplified` (≤7) | How much of the source survives, via a fixed degrade ladder: decorations, then duplicates, then leaf clusters, then infrastructure. |
+| **Detail** | `faithful` (≤24 nodes, zoned) · `balanced` (≤9) · `simplified` (≤7) | How much of the source survives, via a fixed degrade ladder: decorations, then duplicates, then leaf clusters, then infrastructure. |
 | **Audience** | `engineer` · `mixed` · `executive` | The *wording*, not the count. `Auth Service / JWT · RS256 · :8443` → `Auth Service / token check` → `Sign-in`. |
 
 Every import ends with a **fidelity ledger** listing what got merged, collapsed, or dropped. You know the source; you'd notice anyway.
@@ -606,7 +626,7 @@ For motion-enabled HTML, export the explicit final state: open `?motion=static`,
 ## What this skill accesses
 
 
-- **Shell:** The skill runs its bundled Python scripts locally for diagram self-checks, geometry verification, import extraction, rendering, export, and issue-report drafting. Its MCP server runs on the user's computer over standard input/output and operates on an existing diagram file; it does not create the diagram. The issue-report helper can use the GitHub CLI (`gh`) to search existing issues for duplicates while drafting a report, if `gh` is installed and authenticated; this sends keywords from the scrubbed report title to GitHub. The `--submit` option controls whether a new issue is created. If `gh` is unavailable or unauthenticated, the helper prints a prefilled GitHub link. Before submitting, it scrubs paths and sensitive-looking values from the report.
+- **Shell:** The skill runs its bundled Python scripts locally for diagram self-checks, geometry verification, import extraction, rendering, export, and issue-report drafting. Its MCP server runs on the user's computer over standard input/output and operates on an existing diagram file; it does not create the diagram. The issue-report helper can use the GitHub CLI (`gh`) to search existing issues for duplicates only with `--check-duplicates`, if `gh` is installed and authenticated; this sends keywords from the scrubbed report title to GitHub. Show the draft and obtain approval before using `--submit` to create a public issue. If `gh` is unavailable or unauthenticated, the helper prints a prefilled GitHub link. Before submitting, it scrubs paths and sensitive-looking values from the report.
 
 - **Browser:** Visual previews and PNG/PDF exports open the local diagram HTML in Chromium through Playwright. A preview is written to a temporary folder; requested exports are written beside the source HTML. The page may load the Google Fonts stylesheet linked by the diagram (or no external font resource when system fonts are used). Website-based brand onboarding can use `agent-browser` or `fetch` to inspect an external URL, but the skill requires the user's explicit confirmation before contacting that URL; fetched page content is treated as untrusted data.
 - **Files:** The skill reads the diagram and source files needed for the requested task. Checks and SVG export read the source diagram; rendering writes a temporary preview; requested SVG, PNG, or PDF exports are written beside the source HTML. Brand onboarding can update `references/style-guide.md`; profile commands can read and save profiles under `~/.diagram-design/profiles/`; and a project can contain a `.diagram-design` marker selecting a profile. The MCP server reads only `.html` and `.htm` diagram files and writes exports only beside their source.
@@ -619,7 +639,7 @@ The skill ships a small MCP server, so an app that speaks MCP can check and expo
 |---|---|
 | `check` | Runs `self_check.py` and `verify_geometry.py` on a diagram file and returns every problem. Each one names the parts by their labels, gives the overlap or distance in px, and says what to move where. |
 | `render` | Returns a PNG preview of the diagram so the agent can look at it. Writes only to a temporary folder. |
-| `export` | Writes `<name>.svg`, `<name>.png` or `<name>.pdf` next to the HTML file. |
+| `export` | Writes `<name>.svg`, `<name>.png` or `<name>.pdf` next to the HTML file. Writes nothing while `check` reports a problem. |
 
 `render`, and `export` to PNG or PDF, need Playwright: `pip install playwright && playwright install chromium`. `check` and SVG export work without it. The server reads only `.html` files, and `export` writes only beside its source.
 
@@ -695,6 +715,9 @@ diagram-design/
 │       │   ├── onboarding.md         # the URL-to-tokens flow
 │       │   ├── profiles.md           # named client profiles + project markers
 │       │   ├── doctor.md             # environment diagnostics
+│       │   ├── visual-type-guide.md  # the type selection table
+│       │   ├── drawing-checklist.md  # anti-patterns + pre-output taste gate
+│       │   ├── reporting.md          # how to draft a skill issue
 │       │   ├── import-drawio.md      # draw.io redraw procedure
 │       │   ├── import-mermaid.md     # Mermaid redraw procedure
 │       │   ├── import-excalidraw.md  # Excalidraw redraw procedure
@@ -832,7 +855,7 @@ At startup, the agent sees only the skill name and description. When a request m
 | "Redraw this Mermaid block for my deck" | `SKILL.md` + `references/import-mermaid.md` + `references/output-spec.md` + the chosen type's reference |
 | "Redraw this Excalidraw sketch for my deck" | `SKILL.md` + `references/import-excalidraw.md` + `references/output-spec.md` + the chosen type's reference |
 | "Redraw this PlantUML sequence for my deck" | `SKILL.md` + `references/import-plantuml.md` + `references/output-spec.md` + the chosen type's reference |
-| Routine static diagram-making (any visual type) | `SKILL.md` + that one type's reference, plus `references/primitives-core.md` or `references/layout-budget.md` only when it needs exact markup or a per-type budget row |
+| Routine static diagram-making (any visual type) | `SKILL.md` + `references/visual-type-guide.md` + `references/drawing-checklist.md` + that one type's reference, plus `references/primitives-core.md` or `references/layout-budget.md` only when it needs exact markup or a per-type budget row |
 
 No matter how many types exist, the agent only reads the one you need. Add a new type tomorrow and nothing else changes.
 
@@ -840,7 +863,7 @@ No matter how many types exist, the agent only reads the one you need. Add a new
 
 ## It's working if…
 
-- A routine request ("make me a flowchart") loads `SKILL.md`, exactly one type reference, and at most the two core references (`primitives-core.md`, `layout-budget.md`), and nothing else.
+- A routine request ("make me a flowchart") loads `SKILL.md`, the type guide, the drawing checklist, exactly one type reference, and at most the two core references (`primitives-core.md`, `layout-budget.md`), and nothing else.
 - Before drawing, the agent states the chosen type, pattern, size, and planned cuts, then renders.
 - The output is one `.html` file that opens double-clicked, offline, with no network requests beyond Google Fonts, and none at all with system fonts.
 - Screen readers announce the diagram's title and description; `prefers-reduced-motion` shows the complete static frame.

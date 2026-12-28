@@ -29,7 +29,7 @@ Accepts `.mmd`, `.mermaid`, and Markdown files containing fenced `mermaid` block
 
 - `--format` — `html` (default), `svg`, `png`, or `html+png`. Non-HTML formats are produced from HTML through `references/export.md`.
 - `--size` — any preset in `output-spec.md` §2: `doc-inline`, `doc-wide`, `slide-16x9`, `slide-4x3`, `social-og`, `social-square`, `print-a4-landscape`, `print-a3-landscape`, `print-letter-landscape`, `fit`.
-- `--detail` — `faithful` (≤24 nodes, zoned), `balanced` (≤12), `simplified` (≤7).
+- `--detail` — `faithful` (≤24 nodes, zoned), `balanced` (≤9), `simplified` (≤7).
 - `--audience` — `engineer`, `mixed`, `executive`. Governs wording, not element count.
 - `--type` — force a diagram type instead of inferring it.
 - `--diagram` — diagram index or `all` (one file per block). Only selected blocks are parsed: the header gives their kind and node/edge counts and lists every other block as `[N] not selected`. Rerun with another index to inspect that block. `all` fails if any block fails.

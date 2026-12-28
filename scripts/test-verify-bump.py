@@ -415,6 +415,27 @@ def main() -> int:
             "a focal vertex with a non-focal dot",
         )
 
+        # A dot can still claim its vertex while rendering one row lower.
+        dot = '<circle cx="320" cy="144" r="3" fill="rgba(45,49,66,0.80)"/>'
+        for label, moved, reason in (
+            ("dot-transform", dot.replace("<circle ", '<circle transform="translate(0 56)" '),
+             "dot carries transform="),
+            ("dot-style", dot.replace("<circle ", '<circle style="translate: 0 56px" '),
+             "the translate property"),
+            ("dot-group", '<g transform="translate(0 56)">' + dot + "</g>",
+             "dot carries an ancestor <g>/<svg> transform"),
+        ):
+            case(
+                failures, directory, label, source.replace(dot, moved, 1),
+                source, reason, "a rank dot moved by %s" % label,
+            )
+
+        decoration = '<circle cx="20" cy="20" r="3" transform="translate(0 56)"/>'
+        decorated = source.replace("</svg>", decoration + "</svg>", 1)
+        code, output = run(write(directory, "decorated.html", decorated))
+        if decorated == source or code != 0:
+            failures.append("transformed decoration outside the grid: %s" % output.strip())
+
         # 15. Unreadable declarations are findings, never skips.
         case(
             failures, directory, "no-ranks",
