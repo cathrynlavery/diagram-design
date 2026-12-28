@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -856,6 +858,28 @@ def main() -> int:
         failures.append(f"offline: a system-font file should pass, got {errors}")
     else:
         print("OK: offline mode passes a file without the font link")
+
+    # A legacy Windows codepage cannot encode every path or label (#634). Run as
+    # a subprocess: only the command line writes to the console's own encoding.
+    with tempfile.TemporaryDirectory() as scratch:
+        valid = Path(scratch) / "\u56fe.html"
+        valid.write_text(static, encoding="utf-8")
+        broken = Path(scratch) / "broken.html"
+        broken.write_text(static.replace("</html>", '<img src="//cdn.example/\u56fe.png"></html>'), encoding="utf-8")
+        for label, candidate, code, expected in (
+            ("a non-ASCII path", valid, 0, "\\u56fe.html"),
+            ("a non-ASCII finding", broken, 1, "\\u56fe.png"),
+        ):
+            result = subprocess.run(
+                [sys.executable, str(SELF_CHECK), str(candidate)],
+                cwd=ROOT, capture_output=True, check=False,
+                env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+            )
+            output = (result.stdout + result.stderr).decode("cp1252", errors="replace")
+            if result.returncode != code or "Traceback" in output or expected not in output:
+                failures.append(f"cp1252 console did not get {label}: {result.returncode} {output}")
+            else:
+                print(f"OK: cp1252 console prints {label} as an escape")
 
     if failures:
         for failure in failures:

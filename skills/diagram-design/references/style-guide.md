@@ -227,6 +227,6 @@ Four options:
 - **One accent**: pick one color for `accent`. Two accents erases the focal signal.
 - **No rainbow palette**: if your brand ships 8 colors, pick 3 (paper, ink, accent). The rest become `muted` variants.
 - **Font families**: use at most three families. For an all-sans brand, retain Instrument Serif for `title` and `callout` unless the user requested a brand match. For a requested match, use the brand's heading family for both roles, its body family for body labels, and one mono family for technical labels.
-- **Paper is warm-neutral, not pure white**: pure white turns the design sterile. Pick a cream, bone, or light grey with a hint of warmth.
+- **Paper is not pure white**: pure white turns the design sterile. Pick a light grey or soft off-white that fits the brand; the shipped default is the cool `#f5f5f5` (white-smoke).
 - **Dot pattern is optional, not default**: the 22×22 dot pattern is an opt-in "dotted paper" variant (good for long-form editorial hero diagrams). The default background is a clean `paper` fill, no pattern. When the pattern is enabled, it should sit at ~10% opacity of `ink` on `paper` — visible but quiet.
 - **Container is clean by default**: the diagram sits directly on the page paper, no secondary container background or border. A framed variant (`paper-2` bg + `rule` border + 8px radius + padding) is available as an opt-in for card-heavy layouts, but don't reach for it by default — the extra chrome fights the figure.
