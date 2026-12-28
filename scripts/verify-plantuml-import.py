@@ -1348,6 +1348,40 @@ def check_diamond_navigability(tmp: Path) -> None:
     ok("diamond arrows keep navigability apart from the diamond in JSON and the digest")
 
 
+def check_crafted_lines_stay_fast(tmp: Path) -> None:
+    """Blank runs and nested markup under the statement cap must not stall."""
+    blanks = " " * 4000
+    started = time.monotonic()
+    diagram = extract_json(
+        write_puml(tmp, "blank-run.puml", f'participant A\nparticipant "B{blanks}!" as B\nA -> B{blanks}++{blanks[:9]}#gold : hi\n=={blanks}Phase{blanks[:9]}==')
+    )
+    shortcut = load_extractor_module()._activation_shortcut
+    if shortcut(f"a{blanks}\0") != (f"a{blanks}\0", ()):
+        fail("a blank run before a stray character changed the participant name")
+    write_puml(tmp, "open-divider.puml", f"A -> B : hi\n=={blanks}x")
+    invoke([str(tmp / "open-divider.puml"), "--json"])
+    if time.monotonic() - started > 5.0:
+        fail("a long blank run stalled the PlantUML import")
+    if [item["action"] for item in diagram["activations"]] != ["activate"]:
+        fail(f"padded activation shortcut was lost: {diagram['activations']}")
+    if [item["label"] for item in diagram["fragments"]] != ["Phase"]:
+        fail(f"padded divider label changed: {diagram['fragments']}")
+    for text, expected in (
+        ("B ++ #gold", ("B", ("activate",))), ("B--++", ("B", ("deactivate", "activate"))),
+        ("B#gold", ("B", ())), ("+++", ("+", ("activate",))), ("--", ("--", ())), ("#a", ("#a", ())),
+    ):
+        if shortcut(text) != expected:
+            fail(f"activation shortcut {text!r} read as {shortcut(text)}")
+    if load_extractor_module().clean_label("a" + "<$" * 20 + ">" * 20) != "a":
+        fail("20 levels of nested markup must still be cleaned")
+    nested = "<$" * 900 + ">" * 900
+    expect_error(
+        [str(write_puml(tmp, "nested-markup.puml", f"A -> B : {nested}"))],
+        "label markup is nested more than 20 levels deep",
+    )
+    ok("blank runs and nested markup import or fail fast")
+
+
 def check_oversized_dash_line(tmp: Path) -> None:
     """A dash-only line over the statement cap errors before the arrow scan."""
     cap = load_extractor_module().MAX_STATEMENT_CHARS
@@ -1514,6 +1548,7 @@ def main() -> int:
         check_block_errors_stay_local(tmp)
         check_declaration_edge_forms(tmp)
         check_adversarial(tmp)
+        check_crafted_lines_stay_fast(tmp)
         check_errors_and_limits(tmp)
         check_legacy_stdout_encoding(tmp)
         check_detection_matches_parsers(tmp)

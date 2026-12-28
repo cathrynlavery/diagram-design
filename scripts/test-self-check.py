@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -858,6 +859,22 @@ def main() -> int:
         failures.append(f"offline: a system-font file should pass, got {errors}")
     else:
         print("OK: offline mode passes a file without the font link")
+
+    # CSS that never closes must not stall the checker, and a real url() before it
+    # is still caught. Nothing may follow the payload: a later ")" would end the scan.
+    started = time.monotonic()
+    for css in ("/* url(" + " " * 8_000 + " */", "url(" * 60_000):
+        errors = []
+        document = f"<style>.x{{fill:url( 'https://cdn.example/a.svg' )}}{css}</style>"
+        module.check_css_references(module.parsed_document(document), errors)
+        if errors != ["non-fragment CSS url() is not allowed"]:
+            failures.append(f"a remote url() before {css[:12]!r}... was misread: {errors}")
+    if module.unstatic_css_subjects("<style>.x{display:none}" + "a" * 100_000 + "</style>") != [("", {"x"}, set(), set())]:
+        failures.append("a rule before trailing CSS text was misread")
+    if time.monotonic() - started > 5.0:
+        failures.append("unclosed CSS stalled the checker")
+    else:
+        print("OK: unclosed CSS is checked without rescanning")
 
     # A legacy Windows codepage cannot encode every path or label (#634). Run as
     # a subprocess: only the command line writes to the console's own encoding.
