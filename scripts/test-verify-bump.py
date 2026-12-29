@@ -381,6 +381,18 @@ def main() -> int:
             source, "no caption for snapshot 3",
             "a snapshot with no caption",
         )
+        case(
+            failures, directory, "caption-axis-superscript",
+            source.replace('data-axis="2"', 'data-axis="²"', 1),
+            source, "is not a column index",
+            "a snapshot caption with a superscript data-axis",
+        )
+        case(
+            failures, directory, "caption-axis-overlong",
+            source.replace('data-axis="2"', 'data-axis="' + "9" * 5000 + '"', 1),
+            source, "is not a column index",
+            "a snapshot caption with an overlong digit data-axis",
+        )
 
         # 12. A second accent series spends the accent entirely.
         case(
