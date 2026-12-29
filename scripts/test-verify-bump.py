@@ -81,6 +81,9 @@ def case(failures, directory, name, source, original, expect, describe):
     code, output = run(write(directory, "%s.html" % name, source))
     if code == 0:
         failures.append("%s was accepted" % describe)
+    elif code != 1 or "Traceback" in output:
+        failures.append("%s did not fail with findings (exit %d): %s"
+                        % (describe, code, output.strip()))
     elif expect not in output:
         failures.append("%s was reported without the expected reason: %s"
                         % (describe, output.strip()))
