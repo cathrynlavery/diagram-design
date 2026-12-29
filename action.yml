@@ -19,6 +19,14 @@ runs:
         FILES: ${{ inputs.files }}
         RUNNER: ${{ github.action_path }}/scripts/check-diagrams.py
       run: |
-        python="$(command -v python3 || command -v python)" || { echo "::error::diagram-design needs Python 3.9 or later on the runner"; exit 1; }
+        python=""
+        for candidate in python3 python; do
+          exe="$(command -v "$candidate" || true)"
+          if [ -n "$exe" ] && "$exe" -c 'import sys; raise SystemExit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+            python="$exe"
+            break
+          fi
+        done
+        [ -n "$python" ] || { echo "::error::diagram-design needs Python 3.9 or later on the runner"; exit 1; }
         set -f  # pass patterns through unexpanded; the runner expands ** itself
         "$python" "$RUNNER" $FILES

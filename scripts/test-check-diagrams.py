@@ -183,6 +183,32 @@ def main() -> int:
             result = subprocess.run([bash, "-c", script], cwd=repo, env=env, capture_output=True,
                                     text=True, encoding="utf-8", errors="replace", check=False)
             expect("the action step fails on a problem", result.returncode == 1, result.stdout)
+
+            shims = Path(scratch) / "python-shims"
+            shims.mkdir()
+            for label, py3_body, py_body, code, text in (
+                ("a broken python3 shim", "exit 49", 'exec "$REALPY" "$@"',
+                 0, "1 file(s) checked"),
+                ("an outdated python3", 'if [ "$1" = "-c" ]; then exit 1; fi; exec "$REALPY" "$@"',
+                 'exec "$REALPY" "$@"', 0, "1 file(s) checked"),
+                ("no working interpreter", "exit 49", "exit 1",
+                 1, "needs Python 3.9 or later"),
+            ):
+                for name, body in (("python3", py3_body), ("python", py_body)):
+                    shim = shims / name
+                    shim.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+                    shim.chmod(0o755)
+                shim_env = dict(
+                    env,
+                    FILES="docs/diagrams/clean.html",
+                    REALPY=sys.executable,
+                    PATH=f"{shims}{os.pathsep}{env.get('PATH', '')}",
+                )
+                result = subprocess.run([bash, "-c", script], cwd=repo, env=shim_env, capture_output=True,
+                                        text=True, encoding="utf-8", errors="replace", check=False)
+                out = result.stdout + result.stderr
+                expect(f"the action interpreter lookup handles {label}",
+                       result.returncode == code and text in out and (code != 0 or "Traceback" not in out), out)
         else:
             print("SKIP: no POSIX bash to run the action step")
 
