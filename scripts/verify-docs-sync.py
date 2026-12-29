@@ -220,10 +220,10 @@ def check_onboarding_diff_example(
     removed = [line[1:] for line in lines if line.startswith("-|")]
     added = [line[1:] for line in lines if line.startswith("+|")]
 
-    def shape(rows: list[str]) -> list[tuple[list[str], int]]:
-        """Role and Purpose, which onboarding never changes, and the number of filled cells."""
+    def shape(rows: list[str]) -> list[tuple[list[str], list[bool]]]:
+        """Role and Purpose, which onboarding never changes, and which cells are filled."""
         cells = [[cell.strip() for cell in row.strip().strip("|").split("|")] for row in rows]
-        return [(row[:2], sum(map(bool, row))) for row in cells]
+        return [(row[:2], list(map(bool, row))) for row in cells]
 
     if not removed:
         errors.append("onboarding.md Step 4 has no sample diff of style-guide.md rows")
@@ -233,7 +233,7 @@ def check_onboarding_diff_example(
         if row not in shipped:
             errors.append(f"onboarding.md Step 4 removes a row style-guide.md does not have: {row}")
     if shape(added) != shape(removed):
-        errors.append("onboarding.md Step 4 must replace each removed row with the same Role, Purpose and number of cells")
+        errors.append("onboarding.md Step 4 must replace each removed row with the same Role, Purpose and filled cells")
 
 
 def check_unattended_style_gate(

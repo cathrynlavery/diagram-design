@@ -1101,6 +1101,9 @@ def main() -> int:
         ("added row without Purpose", f"{old}\n+| `ink` | `#111111` | `#efeee7` |", "same Role"),
         ("added row without a color cell", f"{old}\n+| `ink` | Primary text | `#111111` |", "same Role"),
         ("added row with an empty color cell", f"{old}\n+| `ink` | Primary text | `#111111` | |", "same Role"),
+        ("extra cell hiding an empty color", f"{old}\n+| `ink` | Primary text | | `#efeee7` | extra |", "same Role"),
+        ("extra filled cell", f"{old}\n{new} extra |", "same Role"),
+        ("extra empty cell", f"{old}\n{new} |", "same Role"),
         ("missing added row", old, "same Role"),
         ("missing diff", "", "no sample diff"),
     ):
