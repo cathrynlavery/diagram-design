@@ -1,4 +1,5 @@
-.claude/
+.claude/*
+!.claude/CLAUDE.md
 .mcp.json
 __pycache__/
 *.py[cod]
