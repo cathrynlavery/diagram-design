@@ -776,8 +776,16 @@ def _paths(args: argparse.Namespace) -> list[Path]:
     return paths
 
 
+def _configure_stdout_errors() -> None:
+    """Escape stdout paths a legacy Windows codepage cannot encode (#634)."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
+    _configure_stdout_errors()
     parser = argparse.ArgumentParser(
         description="Verify problem-investigation decomposition topology."
     )
