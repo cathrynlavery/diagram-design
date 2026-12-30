@@ -440,6 +440,8 @@ class Presentation(TokenizerComments, HTMLParser):
         """Record a size-key circle; it counts only when the reader can see it apart from the grid."""
         if "data-unit-cell" in attributes:
             self.errors.append("a size legend circle must be separate from the grid cells")
+        if "class" in attributes:
+            self.errors.append("a size legend circle class can attach stylesheet rules; use presentation attributes")
         fill = stroke = stroke_width = stroke_opacity = None
         for depth, (tag, element) in enumerate(reversed(self.open)):  # the circle is already open
             element_style = declarations(element.get("style"))
@@ -711,9 +713,10 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             r_idx = int(mark["data-unit-row"])
             c_idx = int(mark["data-unit-col"])
             val = float(mark["data-unit-value"])
-            cx = float(mark["cx"])
-            cy = float(mark["cy"])
-            r = float(mark["r"])
+            # float() accepts spellings such as 1_3 that SVG does not draw.
+            cx, cy, r = (number(mark[name]) for name in ("cx", "cy", "r"))
+            if None in (cx, cy, r):
+                raise ValueError
         except (KeyError, ValueError):
             findings.append(f"{path.name}: every punch card cell needs numeric row, col, value, cx, cy, and r")
             continue
@@ -779,9 +782,6 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             if lval is None or lval <= 0 or lr is None or lr <= 0:
                 findings.append(f"{path.name}: size legend circle must have positive numeric value and radius")
                 break
-            if has_visible_stroke(lcircle.get("_stroke"), lcircle.get("_stroke_width"), lcircle.get("_stroke_opacity")):
-                findings.append(f"{path.name}: size legend circle must not carry a stroke; strokes distort the encoded circle area")
-                break
             if not math.isclose(lr, k_ref * math.sqrt(lval), rel_tol=0.03, abs_tol=0.05):
                 findings.append(f"{path.name}: size legend circle value {lval:g} radius {lr:g} does not match grid scale K={k_ref:g}")
                 break
@@ -796,6 +796,8 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
     for lcircle in presentation.legend_circles:
         if color(lcircle["_fill"]) not in allowed_label_fills:
             findings.append(f"{path.name}: size legend circle is painted {lcircle['_fill']}; use --ink or --muted")
+        if has_visible_stroke(lcircle["_stroke"], lcircle["_stroke_width"], lcircle["_stroke_opacity"]):
+            findings.append(f"{path.name}: size legend circle must not carry a stroke; strokes distort the encoded circle area")
         lbox = drawn_box("circle", lcircle, "", 0.0)
         if lbox is None:
             findings.append(f"{path.name}: size legend circle needs numeric cx, cy, and r")
