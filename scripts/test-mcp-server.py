@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -76,6 +77,16 @@ def main() -> int:
     expect("an unknown protocol version gets the newest", by_id[3]["result"]["protocolVersion"] == "2025-06-18")
     expect("tools/list offers check, render and export",
            [tool["name"] for tool in by_id[4]["result"]["tools"]] == ["check", "render", "export"], by_id[4])
+    export_schema = by_id[4]["result"]["tools"][2]["inputSchema"]
+    pdf_source = (SERVER.parent / "export_pdf.py").read_text(encoding="utf-8")
+    pdf_sizes_block = re.search(r"PAGE_SIZES[^=]*=\s*\{(.*?)\}", pdf_source, re.DOTALL)
+    pdf_sizes = re.findall(r'"([a-z0-9]+)"\s*:', pdf_sizes_block.group(1)) if pdf_sizes_block else []
+    expect("export tool exposes the SVG and PDF options as optional inputs",
+           set(export_schema["properties"]) == {"path", "format", "systemFonts", "pageSize", "fullPage"}
+           and export_schema["required"] == ["path", "format"], export_schema)
+    expect("export page sizes match export_pdf.PAGE_SIZES",
+           export_schema["properties"]["pageSize"]["enum"] == pdf_sizes == ["a4", "a3", "letter"],
+           (export_schema["properties"]["pageSize"], pdf_sizes))
     expect("check advertises problem-investigation topology",
            "problem-investigation" in by_id[4]["result"]["tools"][0]["description"], by_id[4])
     expect("ping answers", by_id[5].get("result") == {}, by_id[5])
@@ -114,6 +125,8 @@ def main() -> int:
         broken.write_text(BROKEN, encoding="utf-8")
         copy = Path(scratch) / "copy.html"
         shutil.copy(EXAMPLE, copy)
+        options_copy = Path(scratch) / "options.html"
+        shutil.copy(EXAMPLE, options_copy)
         note = Path(scratch) / "notes.txt"
         note.write_text("not a diagram", encoding="utf-8")
 
@@ -126,6 +139,13 @@ def main() -> int:
             call(6, "export", {"path": str(copy), "format": "svg"}),
             call(7, "export", {"path": str(copy), "format": "gif"}),
             call(8, "render", {"path": str(copy), "scale": 9}),
+            call(9, "export", {"path": str(options_copy), "format": "svg", "systemFonts": True}),
+            call(10, "export", {"path": str(options_copy), "format": "svg", "systemFonts": "yes"}),
+            call(11, "export", {"path": str(options_copy), "format": "png", "systemFonts": True}),
+            call(12, "export", {"path": str(options_copy), "format": "pdf", "pageSize": "poster"}),
+            call(13, "export", {"path": str(options_copy), "format": "png", "pageSize": "a4"}),
+            call(14, "export", {"path": str(options_copy), "format": "svg", "fullPage": True}),
+            call(15, "export", {"path": str(options_copy), "format": "pdf", "fullPage": 1}),
         )
         by_id = {reply["id"]: reply for reply in replies}
         expect("a shipped example checks clean",
@@ -170,6 +190,27 @@ def main() -> int:
         expect("export writes the SVG beside its source",
                text_of(by_id[6]) == f"Wrote {svg.resolve()}" and svg.read_text(encoding="utf-8").lstrip().startswith("<"),
                by_id[6])
+        expect("default SVG export keeps the Google Fonts import",
+               "fonts.googleapis.com" in svg.read_text(encoding="utf-8"), svg)
+        options_svg = options_copy.with_suffix(".svg")
+        options_text = options_svg.read_text(encoding="utf-8") if options_svg.is_file() else ""
+        expect("SVG export with systemFonts omits the web-font request",
+               text_of(by_id[9]) == f"Wrote {options_svg.resolve()}"
+               and options_text.lstrip().startswith("<?xml")
+               and "fonts.googleapis.com" not in options_text, by_id[9])
+        for ident, needle in (
+            (10, "systemFonts must be true or false"),
+            (11, "systemFonts applies only to format svg"),
+            (12, "pageSize must be a4, a3 or letter"),
+            (13, "pageSize and fullPage apply only to format pdf"),
+            (14, "pageSize and fullPage apply only to format pdf"),
+            (15, "fullPage must be true or false"),
+        ):
+            reply = by_id[ident]
+            expect(f"invalid export option {ident} is a tool error",
+                   reply["result"]["isError"] is True and needle in text_of(reply), reply)
+        expect("rejected export options write nothing",
+               not options_copy.with_suffix(".png").exists() and not options_copy.with_suffix(".pdf").exists())
 
         no_svg = Path(scratch) / "no-svg.html"
         no_svg.write_text("<!DOCTYPE html><html><body><p>No diagram.</p></body></html>", encoding="utf-8")
@@ -206,6 +247,13 @@ def main() -> int:
                    png["result"]["isError"] is False and copy.with_suffix(".png").read_bytes()[:4] == b"\x89PNG", png)
             expect("export writes the PDF beside its source",
                    pdf["result"]["isError"] is False and copy.with_suffix(".pdf").read_bytes()[:5] == b"%PDF-", pdf)
+            pdf_options = session(
+                call(1, "export", {"path": str(options_copy), "format": "pdf", "pageSize": "a4", "fullPage": True})
+            )
+            expect("PDF export honors pageSize and fullPage",
+                   pdf_options[0]["result"]["isError"] is False
+                   and text_of(pdf_options[0]) == f"Wrote {options_copy.with_suffix('.pdf').resolve()}"
+                   and options_copy.with_suffix(".pdf").read_bytes()[:5] == b"%PDF-", pdf_options[0])
         else:
             for label, reply in (("render", render), ("png export", png), ("pdf export", pdf)):
                 expect(f"{label} without Playwright says how to install it",
