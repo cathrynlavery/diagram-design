@@ -1,6 +1,6 @@
 ---
 description: Run one-shot environment diagnostics for Diagram Design readiness
-argument-hint: "[--strict] [--json] [--host claude-code|cowork|codex|cursor|pi|auto]"
+argument-hint: "[--strict] [--json] [--host claude-code|cowork|codex|cursor|pi|auto] [--channel msedge|chrome]"
 allowed-tools:
   - Read
   - Bash
