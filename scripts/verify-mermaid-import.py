@@ -1828,6 +1828,27 @@ def check_quadrant_chart(tmp: Path) -> None:
         [str(over_limit_title_point)], f"point limit exceeded (max {extractor.MAX_POINTS})"
     )
 
+    axis_quadrant_brackets = tmp / "quadrant-axis-brackets.mmd"
+    axis_quadrant_brackets.write_text(
+        "quadrantChart\n"
+        "x-axis Range: [0.1, 0.2] --> High\n"
+        "y-axis Low --> Band: [0.3, 0.8]\n"
+        "quadrant-1 Target: [0.5, 0.5]\n"
+        "quadrant-4 Floor: [0.0, 1.0]\n"
+        '"x-axis": [0.2, 0.4]\n'
+        "Item: [0.6, 0.7]\n",
+        encoding="utf-8",
+    )
+    aq_diagram = json.loads(run_extract([str(axis_quadrant_brackets), "--json"]))["diagrams"][0]
+    if aq_diagram["x_axis"] != {"low": "Range: [0.1, 0.2]", "high": "High"}:
+        fail(f"x-axis with bracketed pair was lost or misread as a point: {aq_diagram['x_axis']!r}")
+    if aq_diagram["y_axis"] != {"low": "Low", "high": "Band: [0.3, 0.8]"}:
+        fail(f"y-axis with bracketed pair was lost or misread as a point: {aq_diagram['y_axis']!r}")
+    if aq_diagram["quadrants"].get("1") != "Target: [0.5, 0.5]" or aq_diagram["quadrants"].get("4") != "Floor: [0.0, 1.0]":
+        fail(f"quadrant label with bracketed pair was lost: {aq_diagram['quadrants']!r}")
+    if [item["label"] for item in aq_diagram["points"]] != ["x-axis", "Item"]:
+        fail(f"axis/quadrant statements leaked into points: {aq_diagram['points']!r}")
+
     ok("quadrantChart parses, refuses named failures, and keeps docs in sync")
 
 

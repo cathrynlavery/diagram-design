@@ -1671,27 +1671,10 @@ def _parse_quadrant_statement(
         return
     if len(text) > MAX_STATEMENT_CHARS:
         _statement_too_long(line_number)
-    # Point names may themselves be style or click keywords (`Class A: [0.2, 0.3]`,
-    # `click here: [0.1, 0.2]`, `Title of X: [0.1, 0.2]`), so a statement is offered
-    # to the point syntax parser before the `title` and `accTitle`/`accDescr` keywords.
-    # Only syntactic/coordinate failures fall through, so keyword statements such as
-    # `accTitle: Phase: [beta]` keep their meaning, while semantic point errors
-    # (duplicate labels, point limits) propagate instead of being swallowed.
-    parsed = _quadrant_point(text)
-    if parsed is not None:
-        try:
-            point = _quadrant_parse_point(line_number, parsed)
-        except ExtractError:
-            point = None
-        if point is not None:
-            _quadrant_commit_point(diagram, line_number, point)
-            return
-    if _QUADRANT_ACC.match(text):
-        return
-    title = re.match(r"^title(?:\s+(.*))?$", text, re.I)
-    if title:
-        diagram.title = _quadrant_label(title.group(1) or "")
-        return
+    # Structural axis and quadrant keywords always take precedence over point
+    # syntax (matching Mermaid's lexer), so axis or quadrant labels containing
+    # `[x, y]` are never misread as points; quoted point names such as
+    # `"x-axis": [0.2, 0.4]` do not match the unquoted keyword prefixes.
     axis = re.match(r"^(x-axis|y-axis)\b\s*(.*)$", text, re.I)
     if axis:
         target = diagram.x_axis if axis.group(1).casefold() == "x-axis" else diagram.y_axis
@@ -1706,6 +1689,27 @@ def _parse_quadrant_statement(
     quadrant = re.match(r"^quadrant-([1-4])\b\s*(.*)$", text, re.I)
     if quadrant:
         diagram.quadrants[quadrant.group(1)] = _quadrant_label(quadrant.group(2))
+        return
+    # Point names may themselves start with style, click, or title/accessibility
+    # words (`Class A: [0.2, 0.3]`, `click here: [0.1, 0.2]`, `Title of X: [0.1, 0.2]`),
+    # so a statement is offered to the point syntax parser before `title` and
+    # `accTitle`/`accDescr`. Only syntactic/coordinate failures fall through, so
+    # keyword statements such as `accTitle: Phase: [beta]` keep their meaning,
+    # while semantic point errors (duplicate labels, point limits) propagate.
+    parsed = _quadrant_point(text)
+    if parsed is not None:
+        try:
+            point = _quadrant_parse_point(line_number, parsed)
+        except ExtractError:
+            point = None
+        if point is not None:
+            _quadrant_commit_point(diagram, line_number, point)
+            return
+    if _QUADRANT_ACC.match(text):
+        return
+    title = re.match(r"^title(?:\s+(.*))?$", text, re.I)
+    if title:
+        diagram.title = _quadrant_label(title.group(1) or "")
         return
     if parsed is not None:
         _quadrant_commit_point(
