@@ -509,6 +509,29 @@ def check_bidirectional_cycle(tmp: Path) -> None:
     ok("bidirectional cycles are reported and excluded from tree candidates")
 
 
+def check_tree_candidates(tmp: Path) -> None:
+    board = tmp / "branches.excalidraw"
+    nodes = [{"id": name, "type": "rectangle"} for name in ("root", "a", "b", "end")]
+    branches = [("root", "a"), ("root", "b"), ("a", "end")]
+    for links, expect_tree in ((branches, True), (branches + [("b", "end")], False)):
+        edges = [
+            {
+                "id": f"{source}-{target}",
+                "type": "arrow",
+                "startBinding": {"elementId": source},
+                "endBinding": {"elementId": target},
+            }
+            for source, target in links
+        ]
+        board.write_text(scene("branches", nodes + edges), encoding="utf-8")
+        analysis = json.loads(run_extract([str(board), "--json"]))["scene"]["analysis"]
+        if analysis["has_cycle"] or analysis["entry_points"] != ["root"]:
+            fail("both branch layouts should be acyclic with one entry point")
+        if ("tree" in analysis["type_candidates"]) != expect_tree:
+            fail(f"unexpected tree suggestion for {links}: {analysis['type_candidates']}")
+    ok("a tree can branch, but two branches cannot share a child")
+
+
 def check_adversarial(tmp: Path) -> None:
     payload_text = run_extract([str(ADVERSARIAL), "--json"])
     payload = json.loads(payload_text)["scene"]
@@ -952,6 +975,7 @@ def main() -> int:
         check_bindings_and_shapes(tmp)
         check_arrow_directions(tmp)
         check_bidirectional_cycle(tmp)
+        check_tree_candidates(tmp)
         check_adversarial(tmp)
         check_errors_and_limits(tmp)
         check_legacy_stdout_encoding(tmp)
