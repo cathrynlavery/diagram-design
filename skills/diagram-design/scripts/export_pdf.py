@@ -191,19 +191,33 @@ def request_allowed(request: Request, source_uri: str) -> bool:
     return False
 
 
-def proxied(url: str) -> bool:
-    """True when this host reaches the URL through an environment or system proxy."""
-    host = urlsplit(url).hostname or ""
-    return bool(urllib.request.getproxies().get("https")) and not urllib.request.proxy_bypass(host)
+def proxy_for(url: str) -> str | None:
+    """The environment or system proxy this host uses for the URL, as urllib reports it."""
+    proxies = urllib.request.getproxies()
+    proxy = proxies.get("https") or proxies.get("all")
+    return None if urllib.request.proxy_bypass(urlsplit(url).hostname or "") else proxy
 
 
-def fetch_font(url: str, headers: dict[str, str], deadline: float):
+def warn_failed_font(request: Request) -> None:
+    """Report a font Chromium could not reach, such as behind a proxy urllib cannot see."""
+    failure = request.failure or ""
+    # Requests this exporter aborts are already reported.
+    if urlsplit(request.url).hostname in FONT_HOSTS and failure not in ("net::ERR_ABORTED", "net::ERR_FAILED"):
+        print(
+            f"warning: could not load {request.url} ({failure}); captured with fallback "
+            "typography. Behind a proxy, set HTTPS_PROXY.",
+            file=sys.stderr,
+        )
+
+
+def fetch_font(url: str, proxy: str, headers: dict[str, str], deadline: float):
     """Return (status, headers, body), or the error, never later than the deadline."""
     outcome: list = []
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy}))
 
     def download() -> None:
         try:
-            with urllib.request.urlopen(
+            with opener.open(
                 urllib.request.Request(url, headers=headers), timeout=PROXY_SOCKET_TIMEOUT_S
             ) as response:
                 kept = {
@@ -222,10 +236,12 @@ def fetch_font(url: str, headers: dict[str, str], deadline: float):
     return outcome[0] if outcome else TimeoutError("timed out")
 
 
-def fulfill_through_proxy(route: Route, request: Request, deadline: float) -> None:
+def fulfill_through_proxy(
+    route: Route, request: Request, proxy: str, deadline: float
+) -> None:
     """Fetch an allowed font file here; the resolver rule keeps Chromium off the proxy."""
     headers = {k: v for k, v in request.headers.items() if k.lower() != "accept-encoding"}
-    result = fetch_font(request.url, headers, deadline)
+    result = fetch_font(request.url, proxy, headers, deadline)
     if isinstance(result, Exception):
         print(
             f"warning: could not load {request.url} through the proxy ({result}); "
@@ -243,8 +259,9 @@ def block_outside_content(
 ) -> None:
     """Enforce the request allowlist and report blocked resources on stderr."""
     if request_allowed(request, source_uri):
-        if urlsplit(request.url).scheme == "https" and proxied(request.url):
-            fulfill_through_proxy(route, request, font_deadline)
+        proxy = proxy_for(request.url) if urlsplit(request.url).scheme == "https" else None
+        if proxy:
+            fulfill_through_proxy(route, request, proxy, font_deadline)
         else:
             route.continue_()
         return
@@ -290,6 +307,7 @@ def export_pdf(
                 ),
             )
             page = context.new_page()
+            page.on("requestfailed", warn_failed_font)
             page.goto(
                 source_uri + "?motion=static",
                 wait_until="domcontentloaded",

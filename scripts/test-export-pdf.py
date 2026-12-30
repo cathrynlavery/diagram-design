@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import re
 import socket
 import subprocess
@@ -884,7 +885,9 @@ def require_proxy_fonts(exporter) -> None:
         headers["Content-Type"] = "text/css"
         headers["Set-Cookie"] = "x=1"
 
-    def decide(url: str, kind: str, urlopen, budget: float = 5.0) -> tuple[list, str]:
+    def decide(
+        url: str, kind: str, urlopen, budget: float = 5.0, scheme: str = "https"
+    ) -> tuple[list, str]:
         calls: list = []
         request = SimpleNamespace(
             url=url, resource_type=kind, headers={"user-agent": "UA", "accept-encoding": "br"}
@@ -896,9 +899,9 @@ def require_proxy_fonts(exporter) -> None:
             fulfill=lambda **kwargs: calls.append(kwargs),
         )
         stderr = io.StringIO()
-        with mock.patch("urllib.request.getproxies", return_value={"https": "http://proxy.invalid:1"}), \
+        with mock.patch("urllib.request.getproxies", return_value={scheme: "http://proxy.invalid:1"}), \
                 mock.patch("urllib.request.proxy_bypass", return_value=False), \
-                mock.patch("urllib.request.urlopen", urlopen), contextlib.redirect_stderr(stderr):
+                mock.patch("urllib.request.OpenerDirector.open", urlopen), contextlib.redirect_stderr(stderr):
             exporter.block_outside_content(
                 route, request, "file:///diagram.html", time.monotonic() + budget
             )
@@ -910,6 +913,17 @@ def require_proxy_fonts(exporter) -> None:
         raise AssertionError(f"proxied stylesheet was not fulfilled: {calls}")
     if opened.call_args.args[0].headers != {"User-agent": "UA"}:
         raise AssertionError("proxied font request sent the wrong headers")
+    all_proxy = mock.Mock(return_value=Response(b"css"))
+    decide(css, "stylesheet", all_proxy, scheme="all")
+    if not all_proxy.called:
+        raise AssertionError("ALL_PROXY was ignored for a font request")
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        for url, failure in ((css, "net::ERR_PROXY_CONNECTION_FAILED"), (css, "net::ERR_ABORTED"),
+                             ("https://example.invalid/", "net::ERR_NAME_NOT_RESOLVED")):
+            exporter.warn_failed_font(SimpleNamespace(url=url, failure=failure))
+    if stderr.getvalue().count("warning:") != 1 or "HTTPS_PROXY" not in stderr.getvalue():
+        raise AssertionError(f"unreachable font warning is wrong: {stderr.getvalue()!r}")
     calls, warning = decide(css, "stylesheet", mock.Mock(side_effect=OSError("down")))
     if calls != ["abort"] or "fallback typography" not in warning:
         raise AssertionError(f"failed proxy fetch was not reported: {calls} {warning}")
@@ -1205,7 +1219,15 @@ m.export_pdf(
         server.server_close()
 
 
+def ignore_host_proxy() -> None:
+    """The stall fixtures supply their own proxy; the exporter must not see the host's."""
+    for name in [name for name in os.environ if name.lower().endswith("_proxy")]:
+        del os.environ[name]
+    os.environ["no_proxy"] = "*"  # also stops urllib reading system settings
+
+
 def main() -> int:
+    ignore_host_proxy()
     check_source_anchors()
     try:
         from playwright.sync_api import sync_playwright  # noqa: F401
