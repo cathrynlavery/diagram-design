@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -10,6 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "scripts/verify-steps.py"
+if str(CHECKER.parent) not in sys.path:
+    sys.path.insert(0, str(CHECKER.parent))
+checker_main = runpy.run_path(str(CHECKER))["main"]
 GOOD = ROOT / "skills/diagram-design/assets/example-steps.html"
 
 
@@ -41,16 +47,24 @@ def sheet(css: str) -> tuple[str, str]:
     return "</head>", f"<style>{css}</style></head>"
 
 
-def run(path: Path) -> tuple[int, str]:
-    result = subprocess.run([sys.executable, str(CHECKER), str(path)], capture_output=True, text=True)
+def invoke(argv: list[str]) -> tuple[int, str]:
+    result = subprocess.run(argv, capture_output=True, text=True)
     return result.returncode, result.stdout + result.stderr
+
+
+def run(path: Path) -> tuple[int, str]:
+    """Reuse the checker for mutations. The shipped examples and multi-file run exercise the CLI."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        code = checker_main([str(path)])
+    return code, stdout.getvalue() + stderr.getvalue()
 
 
 def main() -> int:
     source = GOOD.read_text(encoding="utf-8")
     failures: list[str] = []
     for path in sorted(GOOD.parent.glob("example-steps*.html")):
-        code, output = run(path)
+        code, output = invoke([sys.executable, str(CHECKER), str(path)])
         if code:
             failures.append(f"shipped {path.name} failed\n{output}")
         else:

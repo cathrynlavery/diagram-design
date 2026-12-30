@@ -312,6 +312,33 @@ def run_cases(h: Harness) -> int:
     except subprocess.TimeoutExpired:
         h.check("20,000 declarations scan within 10 seconds", False,
                 "selector escape scan timed out")
+
+    title = "unfinished input leaves the fade scan quiet within 60 seconds"
+    code = """
+import sys
+sys.path.insert(0, %r)
+verify = __import__('verify-box-plot')
+fade = ('@keyframes vanish{to{opacity:0}}'
+        '[data-role="median"]{animation:vanish 1s forwards}')
+sheet = '<style>' + fade + '%%s</style>'
+for source in (
+        sheet %% ('a{' + 'color:red;' * 20000),
+        sheet %% ('x' * 200000),
+        sheet %% ('x' * 200000 + '{a{b{}}}'),
+        sheet %% ('@keyframes k{to{opacity:0' + ' ' * 200000 + 'x}}'),
+        sheet %% ('a{' + 'opacity:' * 40000 + '}'),
+        sheet %% '' + '<p display=' + ' ' * 200000 + 'x>',
+        sheet %% '' + '<style>' * 40000):
+    document = verify.SelectorDocument(source)
+    faded = verify.plain_fade_test(source, source, document)
+    assert not any(map(faded, document.nodes))
+""" % str(ROOT / "scripts")
+    try:
+        result = subprocess.run([sys.executable, "-c", code],
+                                capture_output=True, text=True, timeout=60)
+        h.check(title, result.returncode == 0, result.stderr.strip())
+    except subprocess.TimeoutExpired:
+        h.check(title, False, "the fade scan timed out")
     for path in SHIPPED:
         h.check("shipped %s exists" % path.name, path.is_file())
         parsed_document = verify.SelectorDocument(verify.blank_comments(path.read_text(encoding="utf-8")))
@@ -1241,11 +1268,115 @@ def run_cases(h: Harness) -> int:
          [styled('g[data-name="Auth"] [data-role="box"]{fill:#bf4520}')]),
         ("a prefix attribute selector painting var(--color-accent)",
          [styled('[data-name^="Au"] rect{stroke:var(--color-accent)}')]),
+        # currentColor resolves to the element's inherited CSS `color` (#487 item 5).
+        ("a stylesheet color:#bf4520 paired with stroke:currentColor",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:currentColor}')]),
+        ("an inline style color:var(--color-accent) on the series group with stroke=\"currentColor\"",
+         [(AUTH_G, '<g style="color:var(--color-accent)" data-name="Auth"'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("a color=\"#bf4520\" presentation attribute with inline style fill:currentColor",
+         [(AUTH_BOX, AUTH_BOX.replace("/>", ' color="#bf4520" style="fill:currentColor"/>'))]),
+        ("an accent color inherited from <svg> paired with stroke=\"currentColor\"",
+         [('<svg viewBox="0 0 1000 500"', '<svg style="color:#bf4520" viewBox="0 0 1000 500"'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an inherited stroke=\"currentColor\" on the series group paired with stylesheet color:#bf4520",
+         [(AUTH_G, '<g stroke="currentColor" data-name="Auth"'),
+          styled('[data-name="Auth"]{color:#bf4520}')]),
+        ("a custom property resolving to currentColor paired with accent color",
+         [auth_fill('fill="var(--color-cc)"'),
+          ("--color-accent: #bf4520;",
+           "--color-accent: #bf4520;\n      --color-cc: currentColor;"),
+          styled('[data-name="Auth"]{color:var(--color-accent)}')]),
+        ("a case-insensitive CURRENTCOLOR stroke paired with an hsl() accent color",
+         [styled('[data-name="Auth"]{color:hsl(14,71%,44%)}[data-name="Auth"] rect{stroke:CURRENTCOLOR}')]),
+        ("an <a> wrapper carrying color:#bf4520 around a stroke=\"currentColor\" box",
+         [(AUTH_BOX, '<a style="color:#bf4520">'
+           + AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"') + '</a>')]),
+        ("a <switch> wrapper carrying color:#bf4520 around a stroke=\"currentColor\" box",
+         [(AUTH_BOX, '<switch style="color:#bf4520">'
+           + AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"') + '</switch>')]),
+        ("an <a> wrapper carrying fill=\"currentColor\" around a box with color:#bf4520",
+         [(AUTH_BOX, '<a fill="currentColor">'
+           + AUTH_BOX.replace("/>", ' style="color:#bf4520"/>') + '</a>')]),
+        ("a nested <g style=\"color:#bf4520\"> around a stroke=\"currentColor\" box",
+         [(AUTH_BOX, '<g style="color:#bf4520">'
+           + AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"') + '</g>')]),
+        ("a page ancestor .frame{color:#bf4520} paired with stroke=\"currentColor\"",
+         [styled(".frame{color:#bf4520}"),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("a CSS backslash escape stroke:currentC\\olor paired with color:#bf4520",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:currentC\\olor}')]),
+        ("a hex CSS escape stroke:cur\\72 entColor paired with color:#bf4520",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:cur\\72 entColor}')]),
+        ("an escaped var() call stroke:v\\61 r(--color-cc) resolving to currentColor",
+         [styled(':root{--color-cc:currentColor}[data-name="Auth"]{color:#bf4520}'
+                 '[data-name="Auth"] rect{stroke:v\\61 r(--color-cc)}')]),
+        ("a CSS comment inside a custom property --cc/* */:currentColor",
+         [styled(':root{--cc/* */:currentColor}[data-name="Auth"]{color:#bf4520}'
+                 '[data-name="Auth"] rect{stroke:var(--cc)}')]),
+        ("a CSS comment inside var(/* */--c1) chaining to currentColor",
+         [styled(':root{--c1:currentColor;--c2:var(/* */--c1)}[data-name="Auth"]{color:#bf4520}'
+                 '[data-name="Auth"] rect{stroke:var(--c2)}')]),
+        ("a CSS comment with a quote before currentColor in a custom property",
+         [styled(':root{--cc: /* " */ currentColor;}[data-name="Auth"]{color:#bf4520}'
+                 '[data-name="Auth"] rect{stroke:var(--cc)}')]),
+        ("an inline HTML entity &#x63;urrentColor in a custom property",
+         [(AUTH_G, '<g style="--cc: &#x63;urrentColor; color: #bf4520" data-name="Auth"'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="var(--cc)"'))]),
+        ("a presentation attribute stroke=\"var(/* */--cc)\" resolving to currentColor",
+         [styled(':root{--cc:currentColor}[data-name="Auth"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="var(/* */--cc)"'))]),
+        ("a color/* x */:#bf4520 rule in the same <style> as an escaped currentC\\olor",
+         [styled('[data-name="Auth"]{color/* x */:#bf4520}[data-name="Auth"] rect{stroke:currentC\\olor}')]),
+        ("a var(--missing, currentColor) fallback paired with accent color",
+         [styled('[data-name="Auth"]{color:#bf4520 !important}'
+                 '[data-name="Auth"] rect{stroke:var(--missing, currentColor) !important}')]),
+        ("a <path> with inline color:#bf4520 and escaped fill:currentC\\olor",
+         [(AUTH_BOX, AUTH_BOX
+           + '<path d="M196 64 h20 v32 h-20 z" style="color:#bf4520;fill:currentC\\olor"/>')]),
+        ("a sibling combinator rule setting color:#bf4520 with stroke=\"currentColor\"",
+         [(AUTH_G, '<g class="x"></g>' + AUTH_G),
+          styled('.x + [data-name="Auth"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an SVG <style> character reference stroke:&#99;urrentColor paired with color:#bf4520",
+         [(AUTH_G, '<style>[data-name="Auth"]{color:#bf4520}'
+           '[data-name="Auth"] rect{stroke:&#99;urrentColor}</style>' + AUTH_G)]),
+        ("an SVG <style> character reference in custom property and color:&#35;bf4520",
+         [(AUTH_G, '<style>:root{--cc:&#x63;urrentColor}[data-name="Auth"]{color:&#35;bf4520}'
+           '[data-name="Auth"] rect{stroke:var(--cc)}</style>' + AUTH_G)]),
+        ("an SVG <style> CDATA section painting color:#bf4520 with stroke:currentColor",
+         [(AUTH_G, '<style><![CDATA[[data-name="Auth"]{color:#bf4520}'
+           '[data-name="Auth"] rect{stroke:currentColor}]]></style>' + AUTH_G)]),
     ):
         h.expect_findings(
             "%s on a muted series is one finding" % title,
             shipped_with(*swaps), 1, "at most one focal",
         )
+    h.expect_findings(
+        "an <a> wrapper around a series carrying color:#bf4520 with stroke=\"currentColor\" is one finding",
+        shipped_with(
+            (AUTH_G, '<a style="color:#bf4520">' + AUTH_G),
+            (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"')),
+            ('      </g>\n      <g data-name="Catalog"',
+             '      </g></a>\n      <g data-name="Catalog"'),
+        ),
+        1, "at most one focal",
+    )
+    h.expect_findings(
+        "an implied <body> rule body{color:#bf4520} paired with stroke=\"currentColor\" is one finding",
+        shipped_with(
+            styled('body{color:#bf4520}[data-name="Auth"] rect{stroke:currentColor}'),
+            ("<body>", ""), ("</body>", ""),
+        ),
+        1, "at most one focal",
+    )
+    h.expect_findings(
+        "dark accent #f08a59 via color + currentColor on a muted series is one finding",
+        shipped_with(
+            styled('[data-name="Auth"]{color:#f08a59}[data-name="Auth"] rect{stroke:currentColor}'),
+            index=1),
+        1, "at most one focal",
+    )
     h.expect_findings(
         "an hsl() spelling of the dark accent on a muted series is one finding",
         shipped_with(
@@ -1438,6 +1569,38 @@ def run_cases(h: Harness) -> int:
         ("a type selector painting a muted stroke", [styled("line{stroke:#4f5d75}")]),
         ("a series group that states visibility and a nonzero opacity",
          [(AUTH_G, '<g visibility="visible" opacity="0.9" data-name="Auth"')]),
+        ("stroke=\"currentColor\" on a muted box when inherited color is house ink",
+         [(AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an accent color on a muted series that never uses currentColor",
+         [styled('[data-name="Auth"]{color:#bf4520}')]),
+        ("accent color on the focal series while a muted sibling uses stroke=\"currentColor\"",
+         [styled('[data-name="Checkout"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("background-color:#bf4520 does not count as CSS color for currentColor",
+         [styled('[data-name="Auth"]{background-color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("fill:url(#currentColor) under accent color is not the currentColor keyword",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{fill:url(#currentColor)}')]),
+        ("a commented-out /* --muted: currentColor; */ does not taint --muted",
+         [styled(':root{--muted:#4f5d75;/* --muted:currentColor; */}'
+                 '[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:var(--muted)}')]),
+        ("disjoint sibling <g>s with accent color and currentColor do not combine",
+         [(AUTH_BOX, '<g style="color:#bf4520"><line x1="0" y1="0" x2="0" y2="0"/></g>'
+           '<g stroke="currentColor">' + AUTH_BOX + '</g>')]),
+        ("an unrelated page element .eyebrow{color:#bf4520} does not reach currentColor",
+         [styled(".eyebrow{color:#bf4520}"),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("<text fill=\"currentColor\"> under accent color is excluded from mark accent",
+         [styled('[data-name="Auth"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX + '<text x="0" y="0" fill="currentColor">note</text>')]),
+        ("an impossible sibling combinator color:#bf4520 does not reach currentColor",
+         [styled('.missing + [data-name="Auth"]{color:#bf4520}'),
+          (AUTH_BOX, AUTH_BOX.replace('stroke="#4f5d75"', 'stroke="currentColor"'))]),
+        ("an HTML <style> character reference stroke:&#99;urrentColor stays literal outside <svg>",
+         [styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:&#99;urrentColor}')]),
+        ("an SVG <style> CDATA character reference --cc:&#99;urrentColor stays literal",
+         [(AUTH_G, '<style><![CDATA[:root{--cc:&#99;urrentColor}]]></style>' + AUTH_G),
+          styled('[data-name="Auth"]{color:#bf4520}[data-name="Auth"] rect{stroke:var(--cc)}')]),
     ):
         h.expect_clean("%s passes" % title, shipped_with(*swaps))
 
@@ -1511,6 +1674,112 @@ def run_cases(h: Harness) -> int:
         ("a type-only hiding rule no chart element can match", "p{opacity:0}"),
     ):
         h.expect_clean("%s passes" % title, shipped_with(styled(css)))
+
+    # #487 item 3: a fade that ends a bound mark at opacity 0. Only the plain
+    # case is reported; anything a browser would have to resolve stays quiet.
+    vanish = "@keyframes vanish{to{opacity:0}}"
+    medians = '[data-role="median"]'
+    fade = medians + "{animation:vanish 1s forwards}"
+    for title, swaps, count in (
+        ("every median", [styled(vanish + fade)], 5),
+        ("from/to with easing, delay and both",
+         [styled("@keyframes out{from{opacity:1}to{opacity:0}}"
+                 "line{animation:out .5s ease-in 200ms both}")], 5),
+        ("zero written as 0.0", [styled("@keyframes vanish{to{opacity:0.0}}" + fade)], 5),
+        ("zero written as .0", [styled("@keyframes vanish{to{opacity:.0}}" + fade)], 5),
+        ("percentages in both frames",
+         [styled("@keyframes vanish{from{opacity:100%}to{opacity:0%}}" + fade)], 5),
+        ("a selector list", [styled(vanish + medians + ', [data-role="box"]{animation:vanish 1s forwards}')], 5),
+        ("a class on the series group",
+         [styled(vanish + ".gone{animation:vanish 1s forwards}"),
+          (AUTH_G, '<g class="gone" data-name="Auth"')], 1),
+        ("an id on the series group",
+         [styled(vanish + "#auth-series{animation:vanish 1s forwards}"),
+          (AUTH_G, '<g id="auth-series" data-name="Auth"')], 1),
+        ("an inline style on one mark",
+         [styled(vanish), (AUTH_MEDIAN, AUTH_MEDIAN.replace(
+             "<line ", '<line style="animation:vanish 1s forwards" '))], 1),
+    ):
+        h.expect_findings("a plain fade on %s is %d finding(s)" % (title, count),
+                          shipped_with(*swaps), count, "fades to opacity 0")
+    for title, css in (
+        ("a repeating fade under prefers-reduced-motion",
+         vanish + "@media (prefers-reduced-motion:reduce){%s{animation:vanish 1s infinite}}" % medians),
+        ("a fade inside @media", vanish + "@media (max-width:1px){%s}" % fade),
+        ("a fade inside @supports inside @media",
+         vanish + "@media screen{@supports (display:grid){%s}}" % fade),
+        ("a fade cancelled under prefers-reduced-motion",
+         vanish + fade + "@media (prefers-reduced-motion:reduce){%s{animation:none}}" % medians),
+        ("keyframes inside @media", "@media print{%s}" % vanish + fade),
+        ("keyframes redefined later", vanish + fade + "@keyframes vanish{to{opacity:1}}"),
+        ("a fade-in", "@keyframes vanish{from{opacity:0}to{opacity:1}}" + fade),
+        ("a fade to half", "@keyframes vanish{to{opacity:.5}}" + fade),
+        ("a fade to nearly zero", "@keyframes vanish{to{opacity:0.05}}" + fade),
+        ("a fade to a small percentage", "@keyframes vanish{to{opacity:5%}}" + fade),
+        ("a variable opacity", "@keyframes vanish{to{opacity:var(--o)}}" + fade),
+        ("a variable duration", vanish + medians + "{animation:vanish var(--t) forwards}"),
+        ("a fade with no fill mode", vanish + medians + "{animation:vanish 1s}"),
+        ("a repeating fade", vanish + medians + "{animation:vanish 1s infinite}"),
+        ("an alternating fade", vanish + medians + "{animation:vanish 1s 2 alternate forwards}"),
+        ("a reversed fade", vanish + medians + "{animation:vanish 1s reverse forwards}"),
+        ("a paused fade", vanish + medians + "{animation:vanish 1s forwards paused}"),
+        ("a longhand override", vanish + fade + medians + "{animation-fill-mode:none}"),
+        ("an important opacity", vanish + fade + medians + "{opacity:1 !important}"),
+        ("a pseudo-class", vanish + medians + ":hover{animation:vanish 1s forwards}"),
+        ("a combinator", vanish + ".missing line{animation:vanish 1s forwards}"),
+        ("a value in another case", vanish + '[data-name="auth"]{animation:vanish 1s forwards}'),
+        ("a class nothing carries", vanish + ".missing{animation:vanish 1s forwards}"),
+        ("a fade held inside brackets",
+         vanish + medians + "{color:rgb(0,0,0;animation:vanish 1s forwards;)}"),
+        ("a fade swallowed by an open string",
+         vanish + medians + "{content:';animation:vanish 1s forwards}"),
+        ("a fade quoted in a string",
+         vanish + medians + '{content:"a;animation:vanish 1s forwards;b"}'),
+        ("a no-break space in the shorthand", vanish + medians + "{animation:vanish\u00a01s forwards}"),
+        ("a vertical tab in the shorthand", vanish + medians + "{animation:vanish\x0b1s forwards}"),
+        ("a no-break space in a keyframe", "@keyframes vanish{to{\u00a0opacity:0}}" + fade),
+        ("keyframes named auto",
+         "@keyframes auto{to{opacity:0}}" + medians + "{animation:auto 1s forwards}"),
+        ("a string after the shorthand", vanish + medians + '{animation:vanish 1s forwards "x"}'),
+        ("a string in a keyframe", '@keyframes vanish{to{opacity:0 "x"}}' + fade),
+        ("brackets opened inside a string",
+         vanish + 'h1{color:(")"";}\n' + fade),
+        ("a linked sheet's import", "@import url(x.css);" + vanish + fade),
+    ):
+        h.expect_clean("%s stays quiet" % title, shipped_with(styled(css)))
+    h.expect_clean(
+        'a fade in a <style media="print"> block stays quiet',
+        shipped_with(("  </style>", '  </style>\n  <style media="print">%s</style>' % (vanish + fade))),
+    )
+    faded = styled(vanish + fade)
+    cancel = medians + "{animation:none !important}"
+    for title, swaps in (
+        ("a second sheet with a title",
+         [("  </style>", '  </style>\n  <style title="a">h1{color:red}</style>\n'
+                         '  <style title="b">%s</style>' % (vanish + fade))]),
+        ('an override closed by "</style >"',
+         [faded, ("  </style>", "  </style>\n  <style>%s</style >" % cancel)]),
+        ("an override between <!-- and -->", [styled(vanish + fade + "\n<!-- %s -->" % cancel)]),
+        ("a sheet shown as text",
+         [("  </style>", "  </style>\n  <textarea><style>%s</style></textarea>" % (vanish + fade))]),
+        ("a no-break space in a class",
+         [styled(vanish + ".gone{animation:vanish 1s forwards}"),
+          (AUTH_G, '<g class="a\u00a0gone" data-name="Auth"')]),
+        ("a faded group with no box",
+         [styled(vanish + ".gone{animation:vanish 1s forwards}"),
+          (AUTH_G, '<g class="gone" display="contents" data-name="Auth"')]),
+        ("a file with a script", [faded, ("  </style>", "  </style>\n  <script></script>")]),
+    ):
+        h.expect_clean("%s stays quiet" % title, shipped_with(*swaps))
+    h.expect_findings(
+        "a linked stylesheet is the only finding, not the fade it might cancel",
+        shipped_with(faded, ("  </style>", '  </style>\n  <link rel="stylesheet" href="motion.css">')),
+        1, "a stylesheet link other than the font link",
+    )
+    h.expect_clean(
+        "a commented-out fade stays quiet",
+        shipped_with(("  </style>", "  </style>\n  <!-- <style>%s</style> -->" % (vanish + fade))),
+    )
 
     for bogus in ("</ g>", "</>"):
         h.expect_findings(

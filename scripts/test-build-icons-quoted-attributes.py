@@ -3,24 +3,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import re
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-ROOT = Path(__file__).resolve().parent.parent
-BUILD = ROOT / "scripts" / "build-icons.py"
-
-
-def load_build_module():
-    sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location("diagram_design_build_icons", BUILD)
-    if spec is None or spec.loader is None:
-        raise AssertionError("could not load build-icons.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from build_icons_module import load_build_module  # noqa: E402
 
 
 def main() -> int:
@@ -51,6 +41,32 @@ def main() -> int:
     ):
         raise AssertionError(f"standalone quoted colours were not normalized: {normalized}")
     print("PASS: URL SVG normalization handles single-quoted attributes")
+
+    if build_icons.refuse_active_svg(normalized) != normalized:
+        raise AssertionError("passive geometry must pass unchanged")
+    build_icons.refuse_active_svg('<svg><g transform="rotate(45 12 12)"><path d="M0 0"/></g></svg>')
+    for label, raw in (
+        ("script", "<svg><script>alert(1)</script></svg>"),
+        ("event handler", '<svg><path onload="alert(1)" d="M0 0"/></svg>'),
+        ("viewBox breakout", """<svg viewBox='0 0 1 1" onload="alert(1)'><path d="M0 0"/></svg>"""),
+        ("outside reference", '<svg><use href="https://example.invalid/a.svg#x"/></svg>'),
+        ("linked path", '<svg><path xlink:href="javascript:alert(1)" d="M0 0"/></svg>'),
+        ("stylesheet url", '<svg><path style="fill:url(https://example.invalid/a)" d="M0 0"/></svg>'),
+        ("HTML-escaped url", '<svg><path style="background-image:&#117;rl(https://example.invalid/a)" d="M0 0"/></svg>'),
+        ("CSS-escaped url", r'<svg><path style="background-image:\75 rl(https://example.invalid/a)" d="M0 0"/></svg>'),
+        ("escaped parenthesis", '<svg><path fill="url&#40;https://example.invalid/a&#41;" d="M0 0"/></svg>'),
+        ("image-set", """<svg><path style="background:image-set('https://example.invalid/a' 1x)" d="M0 0"/></svg>"""),
+        ("unquoted handler", "<svg><path onload=alert(1) /></svg>"),
+        ("slash-separated handler", '<svg><path/onload="alert(1)"/></svg>'),
+        ("foreignObject", "<svg><foreignObject><p>x</p></foreignObject></svg>"),
+        ("comment", "<svg><!--><script>alert(1)</script>--></svg>"),
+    ):
+        try:
+            build_icons.refuse_active_svg(build_icons.normalize_url(raw))
+        except ValueError:
+            continue
+        raise AssertionError(f"icon with {label} was accepted")
+    print("PASS: icons with active or outside content are refused")
     return 0
 
 

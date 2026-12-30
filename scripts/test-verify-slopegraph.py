@@ -390,6 +390,33 @@ def run_cases(h: Harness) -> int:
         r"'Search' prints '180' at its to endpoint but declares 208",
     )
 
+    # The sign must survive whichever way the minus is written: ASCII hyphen,
+    # literal U+2212, or the named and numeric entities that decode to it.
+    for printed in ("-512", "−512", "&minus;512", "&#8722;512", "&#x2212;512"):
+        shown = printed.replace("&minus;", "−").replace(
+            "&#8722;", "−").replace("&#x2212;", "−")
+        h.expect_only_one(
+            "a negative label (%s) contradicts a positive endpoint" % printed,
+            document(series("Search", 512, 208)
+                     + labels("Search", 512, 208, shown_from=printed)
+                     + honest_rows_block([r for r in ROWS if r[0] != "Search"])),
+            r"'Search' prints '%s' at its from endpoint but declares 512" % shown,
+        )
+
+    h.expect_clean(
+        "a typeset minus on a negative endpoint matches the declared negative value",
+        document(series("Search", -512, 208)
+                 + labels("Search", -512, 208, shown_from="−512")
+                 + honest_rows_block([r for r in ROWS if r[0] != "Search"])),
+    )
+
+    h.expect_clean(
+        "a typeset minus in an exponent keeps the value it prints",
+        document(series("Search", 512, 208)
+                 + labels("Search", 512, 208, shown_to="2080e&minus;1")
+                 + honest_rows_block([r for r in ROWS if r[0] != "Search"])),
+    )
+
     h.expect_finding(
         "a thousands separator that changes the value is reported",
         document(series("Search", 512, 208)

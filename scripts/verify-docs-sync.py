@@ -61,11 +61,13 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills/diagram-design/SKILL.md"
+VISUAL_GUIDE = SKILL.parent / "references/visual-type-guide.md"
 GALLERY = ROOT / "skills/diagram-design/assets/index.html"
 ASSET_DIR = ROOT / "skills/diagram-design/assets"
 README = ROOT / "README.md"
 HIGH_LEVEL_REFERENCE = ROOT / "skills/diagram-design/references/type-high-level.md"
 ONBOARDING_REFERENCE = ROOT / "skills/diagram-design/references/onboarding.md"
+STYLE_GUIDE_REFERENCE = ROOT / "skills/diagram-design/references/style-guide.md"
 LINE_DARK_EXAMPLE = ROOT / "skills/diagram-design/assets/example-line-dark.html"
 LOOP_REFERENCE = ROOT / "skills/diagram-design/references/type-loop.md"
 LOOP_EXAMPLE_GLOB = "example-loop*.html"
@@ -141,6 +143,7 @@ REQUIRED_PACKAGED_RUNTIME_FILES = frozenset(
         "scripts/report_issue.py",
         "assets/template.html",
         "assets/template-dark.html",
+        "assets/template-explore.html",
         "assets/template-full.html",
         "assets/template-motion.html",
         "assets/template-terminal.html",
@@ -207,6 +210,83 @@ def check_onboarding_user_verification(errors: list[str], markdown: str) -> None
         )
 
 
+def check_onboarding_diff_example(
+    errors: list[str], markdown: str, style_guide: str
+) -> None:
+    """Step 4's sample diff must start from the rows style-guide.md ships (#634)."""
+    step = markdown.split("\n## Step 4", 1)[-1].split("\n## ", 1)[0]
+    block = re.search(r"^```diff\n(.*?)^```", step, re.DOTALL | re.MULTILINE)
+    lines = block.group(1).splitlines() if block else []
+    removed = [line[1:] for line in lines if line.startswith("-|")]
+    added = [line[1:] for line in lines if line.startswith("+|")]
+
+    def shape(rows: list[str]) -> list[tuple[list[str], list[bool]]]:
+        """Role and Purpose, which onboarding never changes, and which cells are filled."""
+        cells = [[cell.strip() for cell in row.strip().strip("|").split("|")] for row in rows]
+        return [(row[:2], list(map(bool, row))) for row in cells]
+
+    if not removed:
+        errors.append("onboarding.md Step 4 has no sample diff of style-guide.md rows")
+        return
+    shipped = set(style_guide.splitlines())
+    for row in removed:
+        if row not in shipped:
+            errors.append(f"onboarding.md Step 4 removes a row style-guide.md does not have: {row}")
+    if shape(added) != shape(removed):
+        errors.append("onboarding.md Step 4 must replace each removed row with the same Role, Purpose and filled cells")
+
+
+def check_unattended_style_gate(
+    errors: list[str], skill_markdown: str, onboarding_markdown: str
+) -> None:
+    """Unattended runs take an explicit, never-silent default through §0 (ADR 0022)."""
+    gate = skill_markdown.split("## 0.", 1)[-1].split("\n## ", 1)[0]
+    skill = normalized(gate)
+    skill_ok = (
+        "**unattended runs**" in skill
+        and "take **(e)** without writing a marker or editing `style-guide.md`" in skill
+        and "state beside the deliverable that it uses the shipped default skin" in skill
+        and "can be restyled on request" in skill
+        and "never ship it silently" in skill
+        and "if a user can answer, ask" in skill
+        and "(references/onboarding.md#unattended-runs)" in skill
+    )
+    if not skill_ok:
+        errors.append(
+            "SKILL.md §0 lost the unattended-runs branch of the style gate "
+            "(explicit, never-silent default; ADR 0022)"
+        )
+
+    # One case-insensitive match both finds the section and proves it exists, so a
+    # case-only heading edit (same `#unattended-runs` anchor) cannot crash the check.
+    heading = re.search(
+        r"^##[ \t]+unattended runs[ \t]*#*[ \t]*$",
+        onboarding_markdown,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    if heading is None:
+        errors.append("onboarding.md has no '## Unattended runs' section")
+        return
+    section = onboarding_markdown[heading.end():].split("\n## ", 1)[0]
+    text = normalized(section)
+    onboarding_ok = (
+        "resolve any `.diagram-design` marker first" in text
+        and "never substitute the default skin for a named profile" in text
+        and "take **(e) default** without asking" in text
+        and "do not write a `.diagram-design` marker and do not edit `style-guide.md`" in text
+        and "state beside the deliverable" in text
+        and "can be restyled on request" in text
+        and "never ship the default skin silently" in text
+        and "when a user can answer, the gate asks as usual" in text
+    )
+    if not onboarding_ok:
+        errors.append(
+            "onboarding.md 'Unattended runs' lost a rule: marker first, no default "
+            "for a named profile, (e) without asking, no marker or style-guide writes, "
+            "a stated default with its restyle offer, or asking when a user can answer"
+        )
+
+
 def check_line_dark_skin(errors: list[str], source: str) -> None:
     """The dark Line example must not silently drift back to the light skin."""
     required = (
@@ -269,10 +349,9 @@ def frontmatter_description(markdown: str) -> str:
 
 def selection_table_types(markdown: str) -> list[str]:
     start = markdown.find("### Visual-type guide")
-    end = markdown.find("Rules of thumb", start)
-    if start < 0 or end < 0:
+    if start < 0:
         return []
-    names = re.findall(r"^\|[^|]*\|\s*\*\*([^*]+)\*\*\s*\|", markdown[start:end], re.MULTILINE)
+    names = re.findall(r"^\|[^|]*\|\s*\*\*([^*]+)\*\*\s*\|", markdown[start:], re.MULTILINE)
     return [name.strip() for name in names]
 
 
@@ -292,7 +371,7 @@ def check_description(errors: list[str]) -> None:
     if not description:
         errors.append("SKILL.md frontmatter description is missing")
         return
-    types = selection_table_types(markdown)
+    types = selection_table_types(VISUAL_GUIDE.read_text(encoding="utf-8"))
     if len(types) != VISUAL_TYPE_COUNT:
         errors.append(
             f"expected {VISUAL_TYPE_COUNT} visual types in the selection table; found {len(types)}"
@@ -312,23 +391,30 @@ def check_description(errors: list[str]) -> None:
             )
 
 
-def gallery_types(source: str) -> list[str]:
-    return re.findall(r'data-type="([^"]+)"', source)
-
-
 def check_gallery(errors: list[str]) -> None:
     source = GALLERY.read_text(encoding="utf-8")
-    types = gallery_types(source)
-    if not types:
+    reachable: set[str] = set()
+    for tag in re.findall(r"<button[^>]*>", source):
+        match = re.search(r'data-type="([^"]*)"', tag)
+        if not match:
+            continue
+        name = match.group(1)
+        if not re.fullmatch(r"[a-z0-9-]+", name):
+            errors.append(f"gallery tab has an invalid data-type: {name!r}")
+            continue
+        prefix = "template" if "data-template" in tag else "example"
+        variants = ("",) if "data-single" in tag else VARIANTS
+        for variant in variants:
+            filename = f"{prefix}-{name}{variant}.html"
+            reachable.add(filename)
+            if not (ASSET_DIR / filename).is_file():
+                errors.append(f"gallery tab {name!r} is missing {filename}")
+    if not reachable:
         errors.append("gallery has no data-type tabs")
         return
-    reachable = {f"example-{name}{variant}.html" for name in types for variant in VARIANTS}
     on_disk = {path.name for path in ASSET_DIR.glob("example-*.html")}
     for name in sorted(on_disk - reachable):
         errors.append(f"gallery cannot reach shipped example {name}; add a tab to assets/index.html")
-    for name in sorted(types):
-        if f"example-{name}.html" not in on_disk:
-            errors.append(f"gallery tab {name!r} points at a missing example-{name}.html")
     # Parse eyebrow numbers and parent-type bindings from tab buttons.
     # Independent tabs carry a bare number and form a contiguous ascending
     # 01..N sequence in document order. A variant (data-parent-type) carries
@@ -415,25 +501,6 @@ def check_gallery(errors: list[str]) -> None:
                 f"the next variant of {parent!r} must be {tab_eyebrows[parent] + next_letter!r}"
             )
         next_letter = chr(ord(tab_suffixes[t] or next_letter) + 1)
-    # Detect data-single types so we can skip the three-variant check for them.
-    single_types: set[str] = set()
-    for btn in re.finditer(r"<button[^>]+>", source):
-        tag = btn.group(0)
-        if "data-single" in tag:
-            tm = re.search(r'data-type="([^"]+)"', tag)
-            if tm:
-                single_types.add(tm.group(1))
-    # Verify that every non-single gallery tab has dark and full variants on disk.
-    for name in sorted(types):
-        if name in single_types:
-            continue
-        for variant in ("-dark", "-full"):
-            fname = f"example-{name}{variant}.html"
-            if fname not in on_disk:
-                errors.append(
-                    f"gallery tab {name!r} is missing {fname}; "
-                    "add the variant or mark the tab data-single"
-                )
 
 
 def check_gallery_type_parity(errors: list[str], gallery: Path, references: Path) -> None:
@@ -605,6 +672,52 @@ def check_packaged_support_references(
         )
 
 
+# A *runnable* instruction, not a mention: prose that says "`scripts/verify-x.py`
+# checks this" describes where the check lives and is true in the repository.
+# Asking a reader to type the path is what breaks inside an installed skill.
+#
+# Two shapes ask the reader to type: an interpreter prefix, and an inline-code
+# path followed straight by a flag. Both are pasteable out of an installed
+# skill, where scripts/ does not exist. A bare mention with no flag is not.
+README_ONLY_SCRIPT = re.compile(
+    r"python3\s+(?P<path>(?:<repo-root>/)?scripts/(?:verify|test-verify|lint|build)-[\w.-]+\.py)"
+)
+BACKTICK_FLAG_SCRIPT = re.compile(
+    r"`(?P<path>(?:<repo-root>/)?scripts/(?:verify|test-verify|lint|build)-[\w.-]+\.py)\s+--[\w-]"
+)
+REPOSITORY_ONLY_SCRIPTS = (README_ONLY_SCRIPT, BACKTICK_FLAG_SCRIPT)
+# A citation is honest when the same line says the file lives in the repository
+# checkout, or when it is written as <repo-root>/scripts/... . Without either, a
+# reader inside an installed skill runs a path that is not there.
+REPOSITORY_QUALIFIER = re.compile(
+    r"repository checkout|repo-root|repository's `scripts/`|in the repository|maintainer-checkout",
+    re.IGNORECASE,
+)
+
+
+def check_repository_only_script_citations(
+    errors: list[str], markdown: str, skill_directory: Path, name: str
+) -> None:
+    """Require every runnable repo-only command to say it is repository-only."""
+    for line in markdown.splitlines():
+        targets = {
+            match.group("path")
+            for pattern in REPOSITORY_ONLY_SCRIPTS
+            for match in pattern.finditer(line)
+        }
+        for target in sorted(targets):
+            if target.startswith("<repo-root>/"):
+                continue  # already names the checkout
+            if (skill_directory / target).is_file():
+                continue  # it ships; a bare path is correct
+            if REPOSITORY_QUALIFIER.search(line):
+                continue
+            errors.append(
+                f"{name} runs repository-only script {target!r} without saying so; "
+                "write it as <repo-root>/scripts/... or name the repository checkout"
+            )
+
+
 def check_routing_surfaces(errors: list[str], root: Path) -> None:
     for relative, reference_link in ROUTING_SURFACES.items():
         reference = root / "skills/diagram-design" / reference_link
@@ -755,6 +868,7 @@ COUNT_SURFACES = (
     Path("README.md"),
     Path("CONTRIBUTING.md"),
     Path("skills/diagram-design/SKILL.md"),
+    Path("skills/diagram-design/references/visual-type-guide.md"),
     Path("skills/diagram-design/references/onboarding.md"),
     Path("skills/diagram-design/references/semantic-patterns.md"),
 )
@@ -1373,6 +1487,9 @@ def check_type_ramp_surfaces(errors: list[str], root: Path) -> None:
 # not stand in for it. The checks above follow the content there, and this
 # keeps agents following too.
 SPLIT_ROUTES = (
+    ("## 3.", "references/visual-type-guide.md"),
+    ("## 4.", "references/drawing-checklist.md"),
+    ("## 9.", "references/drawing-checklist.md"),
     ("## 5.", "references/style-guide.md#node-type--treatment"),
     ("## 5.", "references/style-guide.md#typography"),
     ("## 6.", "references/primitives-core.md"),
@@ -1381,6 +1498,7 @@ SPLIT_ROUTES = (
     ("## 7.", "references/layout-budget.md#complexity-budget-per-diagram"),
     ("## 8.", "references/layout-budget.md#summary-card-pattern"),
     ("## 12.", "references/primitives-core.md#accessible-svg-contract"),
+    ("## 13.", "references/reporting.md"),
 )
 LINK_TARGET = re.compile(r"\]\(([^)\s]+)")
 
@@ -1542,7 +1660,7 @@ def check_manifest_descriptions(errors: list[str], root: Path) -> None:
     description = normalized(frontmatter_description(markdown))
     if not description:
         return
-    types = selection_table_types(markdown)
+    types = selection_table_types(VISUAL_GUIDE.read_text(encoding="utf-8"))
     for relative, keys in MANIFEST_DESCRIPTIONS:
         path = root / relative
         if not path.exists():
@@ -1762,6 +1880,21 @@ def check_title_fallback_order(errors: list[str], root: Path) -> None:
             )
 
 
+TEMPLATE_EYEBROW = re.compile(r'<p class="(?:header-)?eyebrow">([^<]*)</p>')
+
+
+def check_template_eyebrows(errors: list[str], root: Path) -> None:
+    """A template must not put this skill's own name in a user's diagram (#634).
+
+    Agents fill the slots they see. The product name is not a slot, so it
+    survived into client deliverables.
+    """
+    for path in sorted((root / SKILL_PACKAGE / "assets").glob("template*.html")):
+        for eyebrow in TEMPLATE_EYEBROW.findall(path.read_text(encoding="utf-8")):
+            if "diagram design" in eyebrow.lower():
+                errors.append(f"assets/{path.name} eyebrow carries the product name: {eyebrow}")
+
+
 EXPORT_DEFAULTS = re.compile(r"^## Defaults\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 PRODUCE_BOTH = re.compile(r"produce\s+\**both\b", re.IGNORECASE)
 
@@ -1837,6 +1970,13 @@ def main() -> int:
         SKILL.read_text(encoding="utf-8"),
         SKILL.parent,
     )
+    check_repository_only_script_citations(
+        errors, SKILL.read_text(encoding="utf-8"), SKILL.parent, "SKILL.md"
+    )
+    for reference in sorted((SKILL.parent / "references").glob("*.md")):
+        check_repository_only_script_citations(
+            errors, reference.read_text(encoding="utf-8"), SKILL.parent, reference.name
+        )
     check_type_counts(errors, ROOT)
     check_high_level_reference(errors, HIGH_LEVEL_REFERENCE.read_text(encoding="utf-8"))
     check_onboarding_trust_boundary(
@@ -1844,6 +1984,16 @@ def main() -> int:
     )
     check_onboarding_user_verification(
         errors, ONBOARDING_REFERENCE.read_text(encoding="utf-8")
+    )
+    check_onboarding_diff_example(
+        errors,
+        ONBOARDING_REFERENCE.read_text(encoding="utf-8"),
+        STYLE_GUIDE_REFERENCE.read_text(encoding="utf-8"),
+    )
+    check_unattended_style_gate(
+        errors,
+        SKILL.read_text(encoding="utf-8"),
+        ONBOARDING_REFERENCE.read_text(encoding="utf-8"),
     )
     check_line_dark_skin(errors, LINE_DARK_EXAMPLE.read_text(encoding="utf-8"))
     check_loop_station_origin(
@@ -1863,6 +2013,7 @@ def main() -> int:
     check_size_preset_surfaces(errors, ROOT)
     check_export_font_parity(errors, ROOT)
     check_title_fallback_order(errors, ROOT)
+    check_template_eyebrows(errors, ROOT)
     check_export_surface_parity(errors, ROOT)
     if errors:
         print("FAIL docs sync")
@@ -1874,9 +2025,11 @@ def main() -> int:
         "reference links and style-guide anchors, asset citations, packaged support "
         "files, routing surfaces, size-preset surfaces, "
         "manifest descriptions, Factory install contract, type-count routing, "
-        "High-Level invariants, onboarding trust boundary, Line dark-skin contract, "
+        "High-Level invariants, onboarding trust boundary, onboarding sample diff, "
+        "unattended style gate, "
+        "Line dark-skin contract, "
         "Loop station origin, "
-        "font-link parity, title fallback order, type-ramp contract, registered legacy "
+        "font-link parity, title fallback order, neutral template eyebrows, type-ramp contract, registered legacy "
         "type sizes, split routing, export surface parity"
     )
     return 0

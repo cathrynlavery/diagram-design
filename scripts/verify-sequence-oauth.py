@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
 from html_comments import TokenizerComments
@@ -233,24 +234,32 @@ def css_parts(source: str, separators: str) -> list[str]:
     return parts
 
 
+@lru_cache(maxsize=256)
+def selector_requirements(selector: str) -> tuple[str | None, tuple[str, ...], frozenset[str]]:
+    """Parse the last compound once across nodes. Only cache selector data."""
+    compounds = css_parts(selector, " >+~")
+    last = compounds[-1] if compounds else ""
+    tag = re.match(r"^(?:[\w*-]*\|)?([\w-]+|\*)", last)
+    required_tag = None
+    if tag and tag[1] != "*" and not last[tag.end():].startswith("\\"):
+        required_tag = tag[1]
+    if any(char in last for char in (":", "\\", "[")):
+        return required_tag, (), frozenset()
+    ids = tuple(re.findall(r"#([\w-]+)", last))
+    classes = frozenset(re.findall(r"\.([\w-]+)", last))
+    return required_tag, ids, classes
+
+
 def selector_may_match(selector: str, node: Element) -> bool:
     """Conservative CSS hiding check, following the architecture verifier.
 
     This bounded static checker does not implement the CSS cascade: a possible
     hiding rule is refused even if another rule might restore visibility.
     """
-    compounds = css_parts(selector, " >+~")
-    last = compounds[-1] if compounds else ""
-    if not last:
-        return True
-    tag = re.match(r"^(?:[\w*-]*\|)?([\w-]+|\*)", last)
-    escaped_tag = tag is not None and last[tag.end():].startswith("\\")
-    if tag and not escaped_tag and tag[1] not in {node.tag, "*"}:
-        return False
-    if any(char in last for char in (":", "\\", "[")):
-        return True
-    return (all(value == node.attrs.get("id") for value in re.findall(r"#([\w-]+)", last))
-            and set(re.findall(r"\.([\w-]+)", last)) <= set(node.attrs.get("class", "").split()))
+    tag, ids, classes = selector_requirements(selector)
+    return ((tag is None or tag == node.tag)
+            and all(value == node.attrs.get("id") for value in ids)
+            and (not classes or classes.issubset(node.attrs.get("class", "").split())))
 
 
 def coordinate(node: Element, name: str) -> float:

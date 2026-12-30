@@ -22,6 +22,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+from mobile_example import check_mobile_example  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills/diagram-design/SKILL.md"
 EXTRACT = ROOT / "skills/diagram-design/scripts/plantuml_extract.py"
@@ -258,6 +260,61 @@ def check_review_regressions(tmp: Path) -> None:
     if set(nodes) != {"A", "B"} or nodes["A"]["fields"] != ["+id: int"]:
         fail(f"inline class body became an id or lost its member: {diagram['nodes']}")
     expect_error([str(write_puml(tmp, "tail-junk.puml", "participant A extra\nA -> A : x"))], "malformed statement at line 2")
+
+    # Relationship direction drives entry_points, terminals, and cycle detection.
+    seq_oneway = extract_json(write_puml(tmp, "dir-seq-oneway.puml", "participant A\nparticipant B\nA -> B : go"))
+    if (
+        seq_oneway["analysis"]["entry_points"] != ["A"]
+        or seq_oneway["analysis"]["terminals"] != ["B"]
+        or seq_oneway["analysis"]["has_cycle"] is not False
+    ):
+        fail(f"one-way sequence direction analysis drifted: {seq_oneway['analysis']}")
+
+    seq_bidir = extract_json(write_puml(tmp, "dir-seq-bidir.puml", "participant A\nparticipant B\nA <-> B : sync"))
+    if (
+        seq_bidir["analysis"]["entry_points"] != []
+        or seq_bidir["analysis"]["terminals"] != []
+        or seq_bidir["analysis"]["has_cycle"] is not True
+    ):
+        fail(f"bidirectional sequence direction analysis drifted: {seq_bidir['analysis']}")
+
+    cls_bidir = extract_json(write_puml(tmp, "dir-cls-bidir.puml", "class A\nclass B\nA <--> B"))
+    if (
+        cls_bidir["analysis"]["entry_points"] != []
+        or cls_bidir["analysis"]["terminals"] != []
+        or cls_bidir["analysis"]["has_cycle"] is not True
+    ):
+        fail(f"bidirectional class direction analysis drifted: {cls_bidir['analysis']}")
+
+    cls_undir = extract_json(write_puml(tmp, "dir-cls-undir.puml", "class A\nclass B\nA -- B"))
+    if (
+        cls_undir["analysis"]["entry_points"] != []
+        or cls_undir["analysis"]["terminals"] != []
+        or cls_undir["analysis"]["has_cycle"] is not False
+    ):
+        fail(f"undirected class direction analysis drifted: {cls_undir['analysis']}")
+
+    for name, second in (
+        ("dir-parallel.puml", "A -- B"),
+        ("dir-parallel-reversed.puml", "B -- A"),
+    ):
+        body = f"class A\nclass B\nA -- B : owns\n{second} : audits"
+        parallel = extract_json(write_puml(tmp, name, body))
+        if [edge["label"] for edge in parallel["edges"]] != ["owns", "audits"]:
+            fail(f"expected both named associations in {name}: {parallel['edges']}")
+        if parallel["analysis"]["has_cycle"] is not False:
+            fail(f"parallel associations reported as a cycle in {name}")
+
+    for name, body in (
+        ("dir-self.puml", "class A\nA -- A"),
+        ("dir-tri-ca.puml", "class A\nclass B\nclass C\nA -- B\nB -- C\nC -- A"),
+        ("dir-tri-ac.puml", "class A\nclass B\nclass C\nA -- B\nB -- C\nA -- C"),
+        ("dir-mixed-cycle.puml", "class A\nclass B\nclass C\nA --> B\nB -- C\nC --> A"),
+    ):
+        diagram = extract_json(write_puml(tmp, name, body))
+        if diagram["analysis"]["has_cycle"] is not True:
+            fail(f"expected cycle in {name}: {diagram['analysis']}")
+    ok("relationship direction analysis honors one-way, bidirectional, undirected, and mixed cycles")
     expect_error([str(write_puml(tmp, "class-junk.puml", "class A extends B\nA --> C"))], "malformed statement at line 2")
 
     # Exact ids are case-sensitive.
@@ -1145,6 +1202,10 @@ def check_errors_and_limits(tmp: Path) -> None:
     )
 
     expect_error([str(SEQUENCE), "--diagram", "first"], "--diagram must be an index or 'all'")
+    # Superscripts pass isdigit() but cannot be converted to an integer.
+    expect_error([str(SEQUENCE), "--diagram", "²"], "--diagram must be an index or 'all'")
+    if run_extract([str(SEQUENCE), "--diagram", "٠"]) != run_extract([str(SEQUENCE), "--diagram", "0"]):
+        fail("a decimal Unicode index must select the same diagram as its ASCII equivalent")
     expect_error([str(SEQUENCE), "--max-rows", "0"], "--max-rows must be at least 1")
     ok("all documented exit-2 paths and resource caps fire specifically")
 
@@ -1287,6 +1348,40 @@ def check_diamond_navigability(tmp: Path) -> None:
     ok("diamond arrows keep navigability apart from the diamond in JSON and the digest")
 
 
+def check_crafted_lines_stay_fast(tmp: Path) -> None:
+    """Blank runs and nested markup under the statement cap must not stall."""
+    blanks = " " * 4000
+    started = time.monotonic()
+    diagram = extract_json(
+        write_puml(tmp, "blank-run.puml", f'participant A\nparticipant "B{blanks}!" as B\nA -> B{blanks}++{blanks[:9]}#gold : hi\n=={blanks}Phase{blanks[:9]}==')
+    )
+    shortcut = load_extractor_module()._activation_shortcut
+    if shortcut(f"a{blanks}\0") != (f"a{blanks}\0", ()):
+        fail("a blank run before a stray character changed the participant name")
+    write_puml(tmp, "open-divider.puml", f"A -> B : hi\n=={blanks}x")
+    invoke([str(tmp / "open-divider.puml"), "--json"])
+    if time.monotonic() - started > 5.0:
+        fail("a long blank run stalled the PlantUML import")
+    if [item["action"] for item in diagram["activations"]] != ["activate"]:
+        fail(f"padded activation shortcut was lost: {diagram['activations']}")
+    if [item["label"] for item in diagram["fragments"]] != ["Phase"]:
+        fail(f"padded divider label changed: {diagram['fragments']}")
+    for text, expected in (
+        ("B ++ #gold", ("B", ("activate",))), ("B--++", ("B", ("deactivate", "activate"))),
+        ("B#gold", ("B", ())), ("+++", ("+", ("activate",))), ("--", ("--", ())), ("#a", ("#a", ())),
+    ):
+        if shortcut(text) != expected:
+            fail(f"activation shortcut {text!r} read as {shortcut(text)}")
+    if load_extractor_module().clean_label("a" + "<$" * 20 + ">" * 20) != "a":
+        fail("20 levels of nested markup must still be cleaned")
+    nested = "<$" * 900 + ">" * 900
+    expect_error(
+        [str(write_puml(tmp, "nested-markup.puml", f"A -> B : {nested}"))],
+        "label markup is nested more than 20 levels deep",
+    )
+    ok("blank runs and nested markup import or fail fast")
+
+
 def check_oversized_dash_line(tmp: Path) -> None:
     """A dash-only line over the statement cap errors before the arrow scan."""
     cap = load_extractor_module().MAX_STATEMENT_CHARS
@@ -1415,45 +1510,6 @@ def check_docs_and_wiring() -> None:
     ok("reference, SKILL.md, command, prompt, and example stay in sync")
 
 
-def check_mobile_example() -> None:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        ok("worked example has the static mobile-containment contract (browser check runs in lint-render)")
-        return
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        context = browser.new_context(viewport={"width": 390, "height": 844})
-        context.route("http*", lambda route: route.abort())
-        page = context.new_page()
-        page.goto(EXAMPLE.resolve().as_uri(), wait_until="load")
-        facts = page.evaluate(
-            """
-            () => {
-              const documentElement = document.documentElement;
-              const svg = document.querySelector('svg');
-              const scroller = svg && svg.parentElement;
-              const overflow = scroller && getComputedStyle(scroller).overflowX;
-              return {
-                pageOverflow: documentElement.scrollWidth - documentElement.clientWidth,
-                svgWidth: svg ? svg.getBoundingClientRect().width : 0,
-                localScroller: Boolean(scroller &&
-                  (overflow === 'auto' || overflow === 'scroll') &&
-                  scroller.scrollWidth > scroller.clientWidth + 1),
-              };
-            }
-            """
-        )
-        browser.close()
-    if facts["pageOverflow"] > 1:
-        fail(f"worked example overflows the 390px page by {facts['pageOverflow']:.1f}px")
-    if facts["svgWidth"] < 900:
-        fail("worked example shrinks its labeled SVG below the 900px legibility floor")
-    if not facts["localScroller"]:
-        fail("worked example lacks a functioning local horizontal scroller at 390px")
-    ok("worked example is contained and locally scrollable at 390px")
-
-
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="diagram-design-plantuml-") as directory:
         tmp = Path(directory)
@@ -1492,11 +1548,12 @@ def main() -> int:
         check_block_errors_stay_local(tmp)
         check_declaration_edge_forms(tmp)
         check_adversarial(tmp)
+        check_crafted_lines_stay_fast(tmp)
         check_errors_and_limits(tmp)
         check_legacy_stdout_encoding(tmp)
         check_detection_matches_parsers(tmp)
         check_docs_and_wiring()
-        check_mobile_example()
+        check_mobile_example(EXAMPLE, ok, fail)
     print("\nAll PlantUML import gates passed.")
     return 0
 

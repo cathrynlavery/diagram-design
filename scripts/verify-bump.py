@@ -67,7 +67,7 @@ Exit: 0 clean, 1 findings, 2 usage.
 
 from __future__ import annotations
 
-from css_property_scan import escaped_property_findings
+from css_property_scan import CSS_STRING_RE, blank_css_strings, escaped_property_findings
 
 import argparse
 import html
@@ -124,57 +124,6 @@ MIN_SNAPSHOTS, MAX_SNAPSHOTS = 3, 6
 MIN_SERIES, MAX_SERIES = 4, 8
 FOCAL_WIDTH, PLAIN_WIDTH = 2.4, 1.2
 ACCENTS = {"#bf4520", "#f08a59"}   # light and dark skin accent tokens
-
-
-# Quoted CSS data is not a declaration: `--note: "a;transform:b"` moves nothing (#431).
-# A quote opens a string only where the browser tokenizes one, so a comment, an
-# unquoted url() (escapes included, so `url(a\)"b)` is one token; not a `url(` right
-# after a name character, `#`, `@` or a NUL (read as U+FFFD), as in `myurl(`, `#url(` or
-# `@url(`) and an escaped character are consumed first and kept as written. A string
-# that never closes on its line is kept as well - a line feed, carriage return or form
-# feed ends it - so the checker still fails closed on it, though its `/*` and `*/`
-# become spaces: they open and close no comment. Every other character of a string becomes a space and its newlines
-# stay, so each offset and line number still points into the CSS as written.
-# Only a string in a declaration is blanked. One the next `{` follows before any `;` or `}`
-# sits in a selector or an at-rule prelude, as does one in a statement that starts with
-# `@`; it is kept exactly as written, because selectors are matched against it. Inside
-# a url() every character but a name character becomes `_`. Comments are removed with
-# blank_comments_outside_strings, never a bare `/* ... */` regex, so a `/*` or `*/` in a
-# kept string opens and closes no comment.
-# CSS the browser may read differently comes back unblanked: a character reference
-# (decoded before CSS sees it inside <svg> and in every attribute value) or an escape
-# left outside a string (`u\72 l(` is `url(`). Its `/*` and `*/` become spaces, since
-# a string may hold them, so no comment remover can hide a declaration in it.
-CSS_STRING_RE = re.compile(
-    r"""/\*.*?(?:\*/|\Z)|(?<![-#@\w\x00\x80-\U0010ffff])url\((?![ \t\n\r\f]*["'])(?:\\[\s\S]|[^)\\])*\)|\\[\s\S]"""
-    r"""|(?P<string>"(?:\\[\s\S]|[^"\\\n\r\f])*"|'(?:\\[\s\S]|[^'\\\n\r\f])*')"""
-    r"""|(?P<bad>"(?:\\[\s\S]|[^"\\\n\r\f])*|'(?:\\[\s\S]|[^'\\\n\r\f])*)""",
-    re.DOTALL | re.IGNORECASE,
-)
-
-
-def blank_css_strings(css: str) -> str:
-    """CSS with the contents of every quoted string in a declaration blanked, same length and lines."""
-    masked = CSS_STRING_RE.sub(lambda found: " " * len(found.group()), css)
-
-    def blank(found):
-        text = found.group()
-        if text[0] in "/\\":
-            return text  # a comment or an escape
-        if found.group("bad") is not None:
-            return text.replace("/*", "  ").replace("*/", "  ")
-        if text[0] not in "\"'":
-            return text[:4] + re.sub(r"[^\w\n-]", "_", text[4:-1]) + ")"  # url()
-        after = re.compile(r"[{;}]").search(masked, found.end())
-        start = max(masked.rfind(mark, 0, found.start()) for mark in "{;}") + 1
-        if (after and after.group() == "{") or masked[start:found.start()].lstrip().startswith("@"):
-            return text
-        return re.sub(r"[^\n]", " ", text)
-
-    blanked = CSS_STRING_RE.sub(blank, css)
-    if "\\" in blanked or html.unescape(css) != css:
-        return css.replace("/*", "  ").replace("*/", "  ")
-    return blanked
 
 
 def blank_comments_outside_strings(css: str) -> str:
@@ -406,7 +355,7 @@ def transformed_spans(source: str) -> list:
     return spans
 
 
-def check_transforms(source: str, findings: list, name: str) -> None:
+def check_transforms(source: str, findings: list, name: str, vertex_dots: dict) -> None:
     """No transform may move verified geometry or a bound label."""
     spans = transformed_spans(source)
 
@@ -437,6 +386,9 @@ def check_transforms(source: str, findings: list, name: str) -> None:
             continue
         what = "series %r" % attrs["data-series"]
         check_element(match.start(), attrs, what)
+
+    for offset, attrs in vertex_dots.items():
+        check_element(offset, attrs, "a vertex dot")
 
     for match in TEXT_RE.finditer(source):
         attrs = attrs_of(match.group("attrs"))
@@ -556,19 +508,23 @@ def check_grid(series: list, findings: list, source: str, name: str) -> None:
             )
 
 
-def check_dots(series: list, source: str, findings: list, name: str) -> None:
-    """Every vertex carries its dot, sized by focus."""
+def check_dots(series: list, source: str, findings: list, name: str) -> dict:
+    """Check dot sizes and return only circles at vertices for transform checks."""
     dots = []
+    vertex_dots = {}
     for match in CIRCLE_RE.finditer(source):
         attrs = attrs_of(match.group("attrs"))
         cx, cy, r = (number(attrs.get(k)) for k in ("cx", "cy", "r"))
         if None not in (cx, cy, r):
-            dots.append((cx, cy, r))
+            dots.append((cx, cy, r, match.start(), attrs))
     for s in series:
         want = 4.0 if s.focal else 3.0
         for rank, (x, y) in zip(s.ranks, s.points):
-            hit = [r for cx, cy, r in dots
-                   if abs(cx - x) <= DOT_TOLERANCE and abs(cy - y) <= DOT_TOLERANCE]
+            hit = []
+            for cx, cy, r, offset, attrs in dots:
+                if abs(cx - x) <= DOT_TOLERANCE and abs(cy - y) <= DOT_TOLERANCE:
+                    hit.append(r)
+                    vertex_dots[offset] = attrs
             if not hit:
                 findings.append(
                     "%s:%d: series %r has no dot at its rank-%d vertex (%g,%g) — "
@@ -584,6 +540,7 @@ def check_dots(series: list, source: str, findings: list, name: str) -> None:
                        "/".join("%g" % r for r in hit), x, y,
                        "focal" if s.focal else "non-focal", want)
                 )
+    return vertex_dots
 
 
 def check_focus(series: list, findings: list, source: str, name: str) -> None:
@@ -782,14 +739,18 @@ def check_captions(series: list, source: str, findings: list, name: str) -> None
         axis = attrs.get("data-axis")
         if axis is None:
             continue
-        if not axis.isdigit() or not 0 <= int(axis) < len(columns):
+        try:
+            index = int(axis) if axis.isdigit() else None
+        except ValueError:
+            # Superscripts and overlong digit strings pass isdigit().
+            index = None
+        if index is None or not 0 <= index < len(columns):
             findings.append(
                 "%s:%d: a snapshot caption has data-axis=%r, which is not a column "
                 "index 0..%d" % (name, line_of(source, match.start()), axis,
                                  len(columns) - 1)
             )
             continue
-        index = int(axis)
         if index in seen:
             findings.append(
                 "%s:%d: a second caption for snapshot %d — one column, one caption"
@@ -875,10 +836,10 @@ def check_source(path: Path, raw: str) -> list:
             % (path.name, columns, MIN_SNAPSHOTS, MAX_SNAPSHOTS, MAX_SNAPSHOTS)
         )
 
-    check_transforms(source, findings, path.name)
     check_columns(series, findings, source, path.name)
     check_grid(series, findings, source, path.name)
-    check_dots(series, source, findings, path.name)
+    vertex_dots = check_dots(series, source, findings, path.name)
+    check_transforms(source, findings, path.name, vertex_dots)
     check_focus(series, findings, source, path.name)
     check_labels(series, source, findings, path.name)
     check_captions(series, source, findings, path.name)
