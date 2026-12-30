@@ -69,6 +69,12 @@ REFERENCE_ATTRS = {
     "action",
     "formaction",
 }
+DISALLOWED_ELEMENTS = frozenset({"base", "embed", "object", "iframe", "handler"})
+
+
+def local_name(name: str) -> str:
+    """Return the local part of an XML-prefixed tag or attribute name."""
+    return name.rsplit(":", 1)[-1]
 VIEWBOX_TOLERANCE = 2.0
 # Width budget from references/style-guide.md: em per character by face; wide and
 # full-width characters cost 1em.
@@ -227,29 +233,31 @@ class DiagramParser(HTMLParser):
         self._current_svg: dict[str, object] | None = None
         self._capture: str | None = None
         self._current_script: dict[str, object] | None = None
-        self._in_style = False
+        self._style_depth = 0
         self._element_stack: list[str] = []
         self._motion_root_depth: int | None = None
         self._controls_depth: int | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.casefold()
+        tag_local = local_name(tag)
         normalized_attrs = [(key.casefold(), value or "") for key, value in attrs]
         data: dict[str, str] = {}
         for key, value in normalized_attrs:
             data.setdefault(key, value)
         if data.get("id"):
             self.ids[data["id"]] += 1
-        if tag in {"base", "embed", "object", "iframe"}:
+        if tag_local in DISALLOWED_ELEMENTS or (":" in tag and tag_local == "script"):
             self.unsafe.append(f"<{tag}> is not allowed in a diagram file")
         for key, value in normalized_attrs:
-            if key.startswith("on"):
+            attr_local = local_name(key)
+            if key.startswith("on") or attr_local.startswith("on"):
                 self.unsafe.append(f"executable attribute {key} on <{tag}>")
-            if key == "srcdoc":
+            if key == "srcdoc" or attr_local == "srcdoc":
                 self.unsafe.append(f"srcdoc attribute on <{tag}>")
-            if key in REFERENCE_ATTRS:
+            if key in REFERENCE_ATTRS or attr_local in REFERENCE_ATTRS:
                 self.references.append((tag, data.get("rel", ""), value))
-            if key in CSS_REFERENCE_ATTRS:
+            if key in CSS_REFERENCE_ATTRS or attr_local in CSS_REFERENCE_ATTRS:
                 self.css_attributes.append(value)
             if key.startswith("data-problem-"):
                 self.problem_contract = True
@@ -301,8 +309,8 @@ class DiagramParser(HTMLParser):
                 "closed": False,
             }
             self.scripts.append(self._current_script)
-        if tag == "style":
-            self._in_style = True
+        if tag_local == "style":
+            self._style_depth += 1
         self._element_stack.append(tag)
         if tag == "svg" and self._svg_depth == 0:
             self._svg_depth = 1
@@ -320,11 +328,12 @@ class DiagramParser(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.casefold()
+        tag_local = local_name(tag)
         if tag == "script" and self._current_script is not None:
             self._current_script["closed"] = True
             self._current_script = None
-        if tag == "style":
-            self._in_style = False
+        if tag_local == "style" and self._style_depth:
+            self._style_depth -= 1
         if self._svg_depth:
             if tag in {"title", "desc"}:
                 self._capture = None
@@ -374,7 +383,7 @@ class DiagramParser(HTMLParser):
             body = self._current_script["body"]
             assert isinstance(body, list)
             body.append(data)
-        if self._in_style:
+        if self._style_depth:
             self.styles.append(data)
         if self._capture and self._current_svg:
             node = self._current_svg[self._capture]
@@ -575,9 +584,10 @@ def is_approved_google_fonts_stylesheet(value: str) -> bool:
 def reference_error(tag: str, rel: str, value: str) -> str | None:
     stripped = value.strip()
     lowered = stripped.casefold()
+    compact = "".join(ch for ch in stripped if ord(ch) > 32).casefold()
     if not stripped or stripped.startswith("#"):
         return None
-    if lowered.startswith("javascript:") or lowered.startswith("data:text/html"):
+    if compact.startswith("javascript:") or compact.startswith("data:text/html"):
         return f"executable URL on <{tag}>: {stripped[:80]}"
     remote = lowered.startswith(("http://", "https://", "//")) or (
         ":" in stripped.split("/", 1)[0] and not lowered.startswith("data:")

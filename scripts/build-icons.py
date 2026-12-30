@@ -237,6 +237,21 @@ def normalize_simple(raw: str) -> str:
     )
 
 
+VIEWBOX_RE = re.compile(
+    r"^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[\s,]+[+-]?(?:\d+(?:\.\d*)?|\.\d+)){3}\s*$"
+)
+
+
+def _validated_viewbox(raw: str, default: str = "0 0 128 128") -> str:
+    vb_match = re.search(r'\bviewBox\s*=\s*(["\'])(.*?)\1', raw, flags=re.IGNORECASE)
+    if not vb_match:
+        return default
+    viewbox = vb_match.group(2).strip()
+    if not VIEWBOX_RE.match(viewbox):
+        raise ValueError(f"invalid viewBox attribute: {viewbox!r}")
+    return viewbox
+
+
 def normalize_url(raw: str) -> str:
     """Generic normalizer for directly-fetched SVGs (icepanel, vendor CDNs, etc.).
     Extracts inner paths, rewrites fill/stroke colours to currentColor,
@@ -249,10 +264,7 @@ def normalize_url(raw: str) -> str:
     - inline fill/stroke colours are normalized without discarding other styles.
     - Inkscape layer translate() transforms are stripped (canvas offset artefact).
     """
-    vb_match = re.search(
-        r'\bviewBox\s*=\s*(["\'])(.*?)\1', raw, flags=re.IGNORECASE
-    )
-    viewbox = vb_match.group(2).strip() if vb_match else "0 0 128 128"
+    viewbox = _validated_viewbox(raw)
     inner = re.search(r"<svg\b[^>]*>(.*?)</svg>", raw, flags=re.DOTALL | re.IGNORECASE)
     if not inner:
         raise ValueError("no <svg> in payload")
@@ -322,10 +334,7 @@ def normalize_url(raw: str) -> str:
 def normalize_devicon(raw: str) -> str:
     """Devicon SVGs have colored fills and a 128x128 or 32x32 viewBox.
     Strip fills/classes and rewrite to 24x24 currentColor."""
-    viewbox_match = re.search(
-        r'\bviewBox\s*=\s*(["\'])(.*?)\1', raw, flags=re.IGNORECASE
-    )
-    viewbox = viewbox_match.group(2).strip() if viewbox_match else "0 0 128 128"
+    viewbox = _validated_viewbox(raw)
     inner = re.search(r"<svg\b[^>]*>(.*?)</svg>", raw, flags=re.DOTALL | re.IGNORECASE)
     if not inner:
         raise ValueError("no <svg> in Devicon payload")
@@ -366,26 +375,33 @@ PASSIVE_TAGS = {
     "svg", "g", "defs", "title", "metadata", "path", "rect", "circle",
     "ellipse", "line", "polyline", "polygon",
 }
+# Exact inert Inkscape/RDF metadata tags present in vendored SVGs.
+PASSIVE_PREFIXED_TAGS = {
+    "cc:work", "dc:format", "dc:title", "dc:type", "rdf:rdf", "sodipodi:namedview",
+}
 
 
 def refuse_active_svg(snippet: str) -> str:
     """Return the snippet unless it holds anything beyond passive geometry.
 
-    Snippets are written inline into the published gallery, so a script, event
-    handler or outside reference in one upstream icon would run or load there.
+    Snippets are written inline into the published gallery and primitive-icons.md,
+    so scripts, event handlers, unapproved prefixed elements, or outside
+    references in an upstream icon are rejected.
     """
     for tag in PASSIVE_TAG_RE.finditer(snippet):
         name = tag.group("name").lower()
-        # Prefixed metadata (rdf:, sodipodi:) is an inert unknown element in HTML.
-        if name not in PASSIVE_TAGS and ":" not in name:
+        if name not in PASSIVE_TAGS and name not in PASSIVE_PREFIXED_TAGS:
             raise ValueError(f"<{name}> is not allowed in an icon")
         for attr, value in re.findall(r"([\w:-]+)\s*=\s*(\"[^\"]*\"|'[^']*')", tag.group("attrs")):
+            attr_lower = attr.lower()
             # HTML references and CSS escapes can spell url( without containing it, so
             # refuse the characters they need. Only transforms use parentheses.
-            unsafe = "&\\" if attr.lower() == "transform" else "&\\("
+            unsafe = "&\\" if attr_lower == "transform" else "&\\("
             if (
-                attr.lower().startswith("on")
-                or attr.lower().split(":")[-1] == "href"
+                attr_lower.startswith("on")
+                or attr_lower == "xmlns"
+                or attr_lower.startswith("xmlns:")
+                or attr_lower.split(":")[-1] == "href"
                 or any(char in value for char in unsafe)
             ):
                 raise ValueError(f"{attr} on <{name}> is not allowed in an icon")
@@ -442,6 +458,7 @@ def build() -> tuple[list[str], list[str]]:
             else:
                 raise ValueError(f"unknown source: {source}")
 
+            fetched = False
             if vpath.exists():
                 print(f"  local   {source}/{source_id} -> {slot}", file=sys.stderr)
                 raw = vpath.read_text(encoding="utf-8")
@@ -458,9 +475,7 @@ def build() -> tuple[list[str], list[str]]:
                     raw = fetch_devicon(source_id, variant)
                 elif source == "url":
                     raw = fetch_url(source_id)
-                if raw is not None:
-                    vpath.parent.mkdir(parents=True, exist_ok=True)
-                    vpath.write_text(raw, encoding="utf-8")
+                fetched = raw is not None
 
             if raw is None:
                 misses.append(f"{slot} <- {source}/{source_id}")
@@ -478,6 +493,10 @@ def build() -> tuple[list[str], list[str]]:
             except ValueError as e:
                 misses.append(f"{slot} <- {source}/{source_id} (parse: {e})")
                 continue
+
+            if fetched:
+                vpath.parent.mkdir(parents=True, exist_ok=True)
+                vpath.write_text(raw, encoding="utf-8")
 
             md_chunks.append(
                 f"### {slot}\n{blurb}\n\n"

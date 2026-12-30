@@ -145,6 +145,7 @@ RULE_RE = re.compile(rf"({CSS_RULE_ATOM}+)(?:\{{({CSS_RULE_ATOM}*)\}})?", re.DOT
 RGBA_ATTR_RE = re.compile(
     r'(fill|stroke)="rgba\(\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*\)"'
 )
+MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_UNCLOSED = 100
 UNCLOSED_PAIRS = (
     ("<!--", "-->"), ("<![cdata[", "]]>"), ("/*", "*/"), ("url(", ")"),
@@ -687,8 +688,10 @@ def escape_css_for_xml(css: str) -> str:
     return css.replace("&", "&amp;").replace("<", "&lt;")
 
 
-def retarget_root_selector(selector: str, original_id: str, root_id: str) -> str:
-    """Retarget whole decoded ID tokens, preserving unrelated escapes and literals."""
+def retarget_id_selectors(selector: str, replacements: dict[str, str]) -> str:
+    """Retarget whole decoded ID tokens in one pass, preserving unrelated escapes and literals."""
+    if not replacements or "#" not in selector:
+        return selector
     out: list[str] = []
     quote = ""
     pos = 0
@@ -711,7 +714,8 @@ def retarget_root_selector(selector: str, original_id: str, root_id: str) -> str
             token = css_id_token(selector, pos + 1)
             if token:
                 value, end = token
-                out.append(f"#{root_id}" if value == original_id else selector[pos:end])
+                new = replacements.get(value)
+                out.append(f"#{new}" if new is not None else selector[pos:end])
                 pos = end
                 continue
             out.append(char)
@@ -719,6 +723,11 @@ def retarget_root_selector(selector: str, original_id: str, root_id: str) -> str
             out.append(char)
         pos += 1
     return "".join(out)
+
+
+def retarget_root_selector(selector: str, original_id: str, root_id: str) -> str:
+    """Retarget whole decoded ID tokens, preserving unrelated escapes and literals."""
+    return retarget_id_selectors(selector, {original_id: root_id})
 
 
 def _css_blocks(css: str) -> Iterator[tuple[str, str]]:
@@ -1474,15 +1483,15 @@ def namespace_defs_ids(svg: str, prefix: str) -> str:
         tag = START_TAG_RE.fullmatch(token)
         return rewrite_tag(tag, commented=True) if tag is not None else rewrite_url(url_ref.fullmatch(token), commented=True)
 
-    escaped_ids = [
-        (old, "".join(
+    escaped_id_map = {
+        old: "".join(
             char if char.isalnum() or char in "_-" or ord(char) >= 128
             else f"\\{ord(char):x} " if ord(char) < 32 or ord(char) == 127
             else "\\" + char
             for char in f"{prefix}-{old}"
-        ))
-        for old in sorted(live_reference_ids, key=len, reverse=True)
-    ]
+        )
+        for old in live_reference_ids
+    }
 
     def retarget_style_selectors(region: str) -> str:
         # IDs are already decoded once, so CSS selectors compare against the
@@ -1496,11 +1505,7 @@ def namespace_defs_ids(svg: str, prefix: str) -> str:
                 selector, body = rule.groups()
                 if body is None:
                     return rule.group(0)
-                for old, new in escaped_ids:
-                    # An escaped selector can spell an ID without containing it.
-                    if old in selector or "\\" in selector:
-                        selector = retarget_root_selector(selector, old, new)
-                return selector + "{" + body + "}"
+                return retarget_id_selectors(selector, escaped_id_map) + "{" + body + "}"
 
             return rewrite_css_urls(RULE_RE.sub(retarget_rule, css))
 
@@ -1712,8 +1717,34 @@ def assert_export_gate(svg: str) -> None:
         )
 
 
+ACTIVE_SVG_ELEMENTS = frozenset({"script", "handler", "iframe", "object", "embed", "base"})
+SVG_URL_ATTRS = frozenset({"href", "src", "action", "formaction", "poster", "srcset"})
+
+
+def refuse_active_svg_elements(root: ET.Element) -> None:
+    """Reject active elements and executable attributes in standalone XML SVG output."""
+    for element in root.iter():
+        tag_local = element.tag.rsplit("}", 1)[-1].casefold()
+        if tag_local in ACTIVE_SVG_ELEMENTS:
+            raise ValueError(f"<{tag_local}> is not allowed in standalone SVG export")
+        for attr_name, attr_value in element.attrib.items():
+            attr_local = attr_name.rsplit("}", 1)[-1].casefold()
+            if attr_local.startswith("on") or attr_local == "srcdoc":
+                raise ValueError(
+                    f"executable attribute {attr_local} on <{tag_local}> is not allowed in standalone SVG export"
+                )
+            if attr_local in SVG_URL_ATTRS:
+                compact = "".join(ch for ch in attr_value if ord(ch) > 32).casefold()
+                if compact.startswith(("javascript:", "data:text/html")):
+                    raise ValueError(
+                        f"executable URL on <{tag_local}> is not allowed in standalone SVG export"
+                    )
+
+
 def export_svg_document(html: str, source_path: Path, system_fonts: bool = False) -> str:
     """Transform source HTML into a standalone SVG document string."""
+    if len(html.encode("utf-8")) > MAX_SOURCE_BYTES:
+        raise ValueError(f"source exceeds the {MAX_SOURCE_BYTES // (1024 * 1024)} MiB limit")
     refuse_unclosed_markup(html)
     slug = slug_for(source_path)
     root_id = f"{slug}-root"
@@ -1743,11 +1774,12 @@ def export_svg_document(html: str, source_path: Path, system_fonts: bool = False
     svg = normalize_rgba_presentation_attrs(svg)
     assert_export_gate(svg)
     document = '<?xml version="1.0" encoding="UTF-8"?>\n' + svg + "\n"
-    # Catch any remaining XML-breaking characters in carried content.
+    # Catch any remaining XML-breaking characters or active elements in standalone XML.
     try:
-        ET.fromstring(document)
+        root = ET.fromstring(document)
     except ET.ParseError as exc:
         raise ValueError(f"exported SVG is not well-formed XML: {exc}") from exc
+    refuse_active_svg_elements(root)
     return document
 
 
@@ -1782,12 +1814,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     output = args.output if args.output is not None else source.with_suffix(".svg")
+    if output.is_symlink():
+        print(f"error: refuse to write through symlink {output}; pass a regular file path", file=sys.stderr)
+        return 2
     # samefile also catches links and case-insensitive names.
     if output.exists() and output.samefile(source):
         print(f"error: refuse to overwrite the source {source}; pass a different output path", file=sys.stderr)
         return 2
 
     try:
+        if source.stat().st_size > MAX_SOURCE_BYTES:
+            print(f"error: source exceeds the {MAX_SOURCE_BYTES // (1024 * 1024)} MiB limit", file=sys.stderr)
+            return 2
         html = source.read_text(encoding="utf-8")
         document = export_svg_document(html, source, system_fonts=args.system_fonts)
     except RecursionError:

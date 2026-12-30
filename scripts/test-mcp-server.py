@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -11,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "skills/diagram-design/scripts/mcp_server.py"
@@ -210,6 +214,40 @@ def main() -> int:
             for label, reply in (("render", render), ("png export", png), ("pdf export", pdf)):
                 expect(f"{label} without Playwright says how to install it",
                        reply["result"]["isError"] is True and "pip install playwright" in text_of(reply), reply)
+
+        # Exporter warnings printed to stderr (such as Chromium sandbox fallback)
+        # must reach the MCP tool result text rather than being swallowed.
+        spec = importlib.util.spec_from_file_location("diagram_mcp_server_unit", SERVER)
+        assert spec is not None and spec.loader is not None
+        mcp_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mcp_mod)
+        sample_warning = "warning: Chromium's sandbox could not start on this host; running without Chromium's sandbox."
+        warn_copy = Path(scratch) / "warn-copy.html"
+        shutil.copy(EXAMPLE, warn_copy)
+
+        def fake_rasterize(src, out, scale):
+            print(sample_warning, file=sys.stderr)
+            Path(out).write_bytes(b"\x89PNG\r\n\x1a\nfake")
+
+        def fake_export_pdf(src, out):
+            print(sample_warning, file=sys.stderr)
+            Path(out).write_bytes(b"%PDF-1.4\nfake")
+
+        def fake_playwright_module(name):
+            if name == "export_png":
+                return SimpleNamespace(rasterize=fake_rasterize)
+            if name == "export_pdf":
+                return SimpleNamespace(export_pdf=fake_export_pdf)
+            raise AssertionError(f"unexpected module {name}")
+
+        with mock.patch.object(mcp_mod, "playwright_module", fake_playwright_module), contextlib.redirect_stderr(io.StringIO()):
+            render_res = mcp_mod.call_tool({"name": "render", "arguments": {"path": str(warn_copy)}})
+            png_res = mcp_mod.call_tool({"name": "export", "arguments": {"path": str(warn_copy), "format": "png"}})
+            pdf_res = mcp_mod.call_tool({"name": "export", "arguments": {"path": str(warn_copy), "format": "pdf"}})
+        for label, res in (("render", render_res), ("png export", png_res), ("pdf export", pdf_res)):
+            text = "\n".join(item["text"] for item in res["content"] if item["type"] == "text")
+            expect(f"{label} surfaces exporter stderr warnings in tool output",
+                   res["isError"] is False and sample_warning in text, res)
 
     if failures:
         print("\nFAILURES:")

@@ -368,8 +368,83 @@ def main() -> int:
     )
     check_fail(
         "arbitrary script",
-        static.replace("</body>", "<script>alert(1)</script></body>", 1),
+        static.replace("</body>", "<script></script></body>", 1),
         "canonical data-diagram-controls attribute",
+    )
+    # Namespace-prefixed active elements and attributes are treated like their
+    # unprefixed forms, while harmless namespaced editor metadata stays allowed.
+    for label, markup, needle in (
+        (
+            "prefixed script element",
+            '<g xmlns:x="http://www.w3.org/2000/svg"><x:script></x:script></g>',
+            "not allowed",
+        ),
+        (
+            "self-closing prefixed script element",
+            '<g xmlns:svg="http://www.w3.org/2000/svg"><svg:script/></g>',
+            "not allowed",
+        ),
+        (
+            "prefixed iframe element",
+            '<g xmlns:h="http://www.w3.org/1999/xhtml"><h:iframe></h:iframe></g>',
+            "not allowed",
+        ),
+        (
+            "prefixed object element",
+            '<g xmlns:h="http://www.w3.org/1999/xhtml"><h:object></h:object></g>',
+            "not allowed",
+        ),
+        (
+            "prefixed embed element",
+            '<g xmlns:h="http://www.w3.org/1999/xhtml"><h:embed/></g>',
+            "not allowed",
+        ),
+        (
+            "prefixed base element",
+            '<g xmlns:h="http://www.w3.org/1999/xhtml"><h:base href="/"/></g>',
+            "not allowed",
+        ),
+        (
+            "prefixed handler element",
+            '<g xmlns:svg="http://www.w3.org/2000/svg"><svg:handler></svg:handler></g>',
+            "not allowed",
+        ),
+        (
+            "prefixed style with CSS @import",
+            '<g xmlns:svg="http://www.w3.org/2000/svg"><svg:style>@import "https://example.invalid/a.css";</svg:style></g>',
+            "CSS @import",
+        ),
+        (
+            "prefixed executable attribute",
+            '<g xmlns:ev="http://www.w3.org/2001/xml-events"><rect ev:onload="" width="1" height="1"/></g>',
+            "executable attribute",
+        ),
+        (
+            "prefixed executable href",
+            '<g xmlns:x="http://www.w3.org/1999/xlink"><a x:href="javascript:void(0)"></a></g>',
+            "executable URL",
+        ),
+        (
+            "prefixed remote href",
+            '<g xmlns:x="http://www.w3.org/1999/xlink"><image x:href="https://example.invalid/a.png" width="1" height="1"/></g>',
+            "remote reference",
+        ),
+    ):
+        check_fail(label, static.replace("</svg>", markup + "</svg>", 1), needle)
+
+    editor_metadata = (
+        '<metadata><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+        'xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<cc:Work rdf:about=""><dc:format>image/svg+xml</dc:format>'
+        '<dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>'
+        '<dc:title/></cc:Work></rdf:RDF></metadata>'
+        '<sodipodi:namedview xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" '
+        'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" inkscape:zoom="1" inkscape:cx="12"/>'
+        '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#ok"/>'
+    )
+    check_source_pass(
+        "harmless namespaced editor metadata",
+        static.replace("</svg>", editor_metadata + "</svg>", 1),
     )
     check_fail(
         "missing svg role",

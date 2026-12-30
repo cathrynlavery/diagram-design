@@ -1205,7 +1205,18 @@ def check_long_dash_runs_stay_fast(tmp: Path) -> None:
         fail("a long dash run before labeled links stalled the import")
     if len(edges) != 420:
         fail(f"long dash run changed the edge count: {len(edges)}")
-    ok("long dash runs before labeled links import without rescanning")
+    lt_source = tmp / "lt-run.mmd"
+    lt_source.write_text(
+        "flowchart LR\n" + ('A["<b>ok</b>' + "<" * 4000 + '"]\n') * 200,
+        encoding="utf-8",
+    )
+    lt_started = time.monotonic()
+    lt_nodes = json.loads(run_extract([str(lt_source), "--json"]))["diagrams"][0]["nodes"]
+    if time.monotonic() - lt_started > 1.0:
+        fail("unterminated '<' runs in labels stalled Mermaid import")
+    if lt_nodes[0]["label"] != "ok" + "<" * 4000:
+        fail("unterminated '<' run altered the cleaned Mermaid label")
+    ok("long dash runs and unterminated angle brackets import without rescanning")
 
 
 def check_sequence_highlight_nesting_regression(tmp: Path) -> None:

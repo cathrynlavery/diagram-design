@@ -387,7 +387,10 @@ def clean_label(value: str) -> str:
     if text.startswith("`") and text.endswith("`"):
         text = text[1:-1]
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", "", text)
+    # No tag can end after the last ">", so avoid rescanning unterminated "<" runs.
+    end = text.rfind(">") + 1
+    if end:
+        text = re.sub(r"<[^>]+>", "", text[:end]) + text[end:]
     text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
     text = re.sub(r"__(.*?)__", r"\1", text)
     text = re.sub(r"(?<!\w)[*_](.*?)[*_](?!\w)", r"\1", text)
