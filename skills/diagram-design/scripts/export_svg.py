@@ -30,7 +30,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable, Iterator
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 GOOGLE_FONTS_HOST = "fonts.googleapis.com"
 GOOGLE_FONTS_IMPORT = (
@@ -44,6 +44,13 @@ GOOGLE_FONTS_IMPORT = (
     "&amp;family=Noto+Serif+TC:wght@400"
     "&amp;display=swap');"
 )
+GOOGLE_FONTS_SC_IMPORT = (
+    "@import url('https://fonts.googleapis.com/css2?"
+    "family=Noto+Sans+SC:wght@400;500;600"
+    "&amp;family=Noto+Serif+SC:wght@400"
+    "&amp;display=swap');"
+)
+SC_FONT_FAMILIES = frozenset({"noto sans sc", "noto serif sc"})
 
 # Page chrome that must not follow a diagram fragment out of its host document.
 # The bare `svg { width; min-width }` rule is page layout too (see
@@ -1160,8 +1167,8 @@ def _is_google_fonts_url(href: str) -> bool:
     )
 
 
-def active_font_links(html: str) -> bool:
-    """True when a browser would load a Google Fonts stylesheet `<link>`.
+def _active_font_urls(html: str) -> list[str]:
+    """Decoded hrefs for every live Google Fonts stylesheet `<link>`.
 
     That takes an HTML element (not SVG or MathML, not inside `<template>`)
     whose `type` is CSS and which is not disabled or an alternate sheet.
@@ -1172,6 +1179,7 @@ def active_font_links(html: str) -> bool:
     `urlparse()` checks the URL hostname rather than substring-matching a local
     filename like `./fonts.googleapis.com.css`.
     """
+    urls: list[str] = []
     inert_depth = 0
     for token, in_svg, _, _ in html_tokens(html):
         raw = token.group(0)
@@ -1200,9 +1208,30 @@ def active_font_links(html: str) -> bool:
         rel_tokens = {tok.casefold() for tok in _decode_attr_value(attr_map["rel"]).split()}
         if "stylesheet" not in rel_tokens or "alternate" in rel_tokens:
             continue
-        if _is_google_fonts_url(_decode_attr_value(attr_map["href"])):
-            return True
-    return False
+        href = _decode_attr_value(attr_map["href"])
+        if _is_google_fonts_url(href):
+            urls.append(href)
+    return urls
+
+
+def active_font_links(html: str) -> bool:
+    """True when a browser would load a Google Fonts stylesheet `<link>`."""
+    return bool(_active_font_urls(html))
+
+
+def requested_font_families(html: str) -> set[str]:
+    """Lowercased Google Fonts family names requested by active `<link>` elements."""
+    families: set[str] = set()
+    for href in _active_font_urls(html):
+        try:
+            parsed = urlparse(href.strip())
+        except ValueError:
+            continue
+        for raw in parse_qs(parsed.query).get("family", []):
+            family = raw.split(":", 1)[0].strip().casefold()
+            if family:
+                families.add(family)
+    return families
 
 
 def wants_webfonts(html: str, system_fonts: bool) -> bool:
@@ -1217,14 +1246,27 @@ def wants_webfonts(html: str, system_fonts: bool) -> bool:
     return active_font_links(html)
 
 
-def merge_style_into_defs(svg: str, style_css: str, webfonts: bool = False) -> str:
+def wants_sc_webfonts(html: str, system_fonts: bool) -> bool:
+    """True when the source opts into Simplified Chinese Noto web fonts."""
+    if system_fonts:
+        return False
+    return bool(requested_font_families(html) & SC_FONT_FAMILIES)
+
+
+def merge_style_into_defs(
+    svg: str,
+    style_css: str,
+    webfonts: bool = False,
+    extra_imports: tuple[str, ...] = (),
+) -> str:
     """Ensure one <defs> and place a <style> with fonts + diagram CSS first.
 
-    With webfonts the Google Fonts @import leads the stylesheet; without it the
+    With webfonts the Google Fonts @import leads the stylesheet (followed by
+    any opt-in font-family @import such as Simplified Chinese); without it the
     SVG makes no network request and its font stacks fall through to installed
     faces.
     """
-    parts = [GOOGLE_FONTS_IMPORT] if webfonts else []
+    parts = [GOOGLE_FONTS_IMPORT, *extra_imports] if webfonts else []
     if style_css.strip():
         parts.append(style_css.strip())
     if not parts:
@@ -1691,7 +1733,11 @@ def export_svg_document(html: str, source_path: Path, system_fonts: bool = False
     names = _keyframe_names(rules, root_id)
     diagram_css = _diagram_css_rules(rules, root_id, names, original_root_id, system_fonts)
     svg = namespace_inline_animations(svg, names)
-    svg = merge_style_into_defs(svg, diagram_css, wants_webfonts(html, system_fonts))
+    webfonts = wants_webfonts(html, system_fonts)
+    extra_imports = (
+        (GOOGLE_FONTS_SC_IMPORT,) if wants_sc_webfonts(html, system_fonts) else ()
+    )
+    svg = merge_style_into_defs(svg, diagram_css, webfonts, extra_imports)
     svg = namespace_defs_ids(svg, slug)
     svg = xml_safe_comments(svg)
     svg = normalize_rgba_presentation_attrs(svg)

@@ -325,6 +325,27 @@ def main() -> int:
             + inter_svg,
             directory,
         )
+        sc_serif_svg = VALID_SVG.replace("fixture-title", "sc-serif-offline-stack-title").replace(
+            "fixture-desc", "sc-serif-offline-stack-desc"
+        )
+        require_pass(
+            "sc-serif-offline-stack",
+            '<style>h1 { font-family: "Instrument Serif", "Noto Serif", "Noto Serif SC", serif; }</style>\n'
+            + sc_serif_svg,
+            directory,
+        )
+        sc_opt_in_svg = VALID_SVG.replace("fixture-title", "sc-opt-in-link-title").replace(
+            "fixture-desc", "sc-opt-in-link-desc"
+        )
+        require_pass(
+            "sc-opt-in-link",
+            '<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">\n'
+            '<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600&family=Noto+Serif+SC:wght@400&display=swap" rel="stylesheet">\n'
+            '<style>h1 { font-family: "Instrument Serif", "Noto Serif", "Noto Serif SC", serif; }\n'
+            'text { font-family: "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; }</style>\n'
+            + sc_opt_in_svg,
+            directory,
+        )
         lookalike_svg = VALID_SVG.replace(
             "fixture-title", "google-fonts-lookalike-title"
         ).replace("fixture-desc", "google-fonts-lookalike-desc")
