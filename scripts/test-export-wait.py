@@ -355,6 +355,42 @@ def require_other_errors_propagate(exporter, tmp: Path) -> None:
 
 
 
+def require_outside_content_blocked(exporter, tmp: Path) -> None:
+    """A local image and a local frame must not reach the exported picture."""
+    (tmp / "secret.svg").write_text(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='400' height='240'><rect width='400' height='240' fill='#f00'/></svg>",
+        encoding="utf-8",
+    )
+    (tmp / "font.css").write_text("svg rect { fill: #00f }", encoding="utf-8")
+    pixel = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/%3E"
+    source = tmp / "outside.html"
+    body = (
+        '<!doctype html><link rel="stylesheet" href="font.css">'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 240"><rect width="400" height="240"/>%s</svg>'
+    )
+    inline = f'<image href="{pixel}" width="9" height="9"/>'
+    source.write_text(body % inline, encoding="utf-8")
+    clean = tmp / "outside-clean.png"
+    if run_export(exporter, source, clean):
+        raise AssertionError("a stylesheet or data: image was blocked")
+    for content in (
+        '<image href="secret.svg" width="400" height="240"/>',
+        '<foreignObject width="400" height="240"><iframe src="secret.svg" width="400" height="240"></iframe></foreignObject>',
+    ):
+        # A file that exists must look exactly like one that does not.
+        outputs = []
+        for name in ("secret.svg", "absent.svg"):
+            source.write_text(body % (inline + content.replace("secret.svg", name)), encoding="utf-8")
+            output = tmp / f"outside-{name}.png"
+            stderr = run_export(exporter, source, output)
+            if "warning: blocked" not in stderr or name not in stderr:
+                raise AssertionError(f"outside content was not reported: {stderr!r}")
+            outputs.append(output.read_bytes())
+        if outputs[0] != outputs[1]:
+            raise AssertionError(f"outside content was drawn into the PNG: {content}")
+    print("OK: local images and frames are blocked; stylesheets and data: images load")
+
+
 def require_static_motion_frame(exporter, tmp: Path) -> None:
     # Exercise the exact shipped controller, avoiding external font requests.
     source = (ROOT / "skills/diagram-design/assets/example-policy-trace-animated.html").read_text(encoding="utf-8")
@@ -426,6 +462,7 @@ def main() -> int:
         require_fractional_scales(exporter, tmp)
         require_other_errors_propagate(exporter, tmp)
         require_static_motion_frame(exporter, tmp)
+        require_outside_content_blocked(exporter, tmp)
     print("All export-wait cases passed.")
     return 0
 

@@ -45,6 +45,7 @@ rules:
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -52,6 +53,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 POLICY = ROOT / ".maintainer-policy.json"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+DEPENDABOT = ROOT / ".github/dependabot.yml"
 SCRIPTS = ROOT / "scripts"
 
 # These predate the verify-X/test-verify-X pairing: the import verifier carries
@@ -150,13 +152,13 @@ RUN_KEY = re.compile(r"^(?P<prefix>\s*(?:-\s+)?)run:\s*(?P<value>.*?)\s*$")
 PYTHON_SCRIPT = re.compile(
     r"(?<![\w./-])python3?\s+(?P<script>[\w./-]+\.py)(?P<args>(?:[ \t]+[^\s;&|()<>]+)*)"
 )
-UV_RUN = re.compile(r"\buv run --locked --project \.github/ci/python\s+")
+UV_RUN = re.compile(r"\buv run --locked --project ci/python\s+")
 
 
 def normalize(command: str) -> str:
     """Canonical form of a policy entry: CI spelling, version gate collapsed."""
     command = " ".join(command.split())
-    command = re.sub(r"^npm ci --prefix \.github/ci/node && ", "", command)
+    command = re.sub(r"^npm ci --prefix ci/node && ", "", command)
     command = re.sub(r"^python(?=\s)", "python3", command)
     return VERSION_GATE if command == LOCAL_VERSION_GATE else command
 
@@ -276,7 +278,7 @@ def ci_gates(workflow: str) -> tuple[set[str], list[str]]:
                 else:
                     commands.append(line)
                 continue
-            if line.startswith(("npx ", ".github/ci/node/node_modules/.bin/claude ")):
+            if line.startswith(("npx ", "ci/node/node_modules/.bin/claude ")):
                 commands.append(line)
                 continue
             commands.extend(match.group(0) for match in PYTHON_SCRIPT.finditer(line))
@@ -285,6 +287,157 @@ def ci_gates(workflow: str) -> tuple[set[str], list[str]]:
                 unmapped.append(line)
         gates.update(gate for gate in map(ci_gate, commands) if gate is not None)
     return gates, unmapped
+
+
+def dependabot_failures(config: str, root: Path | None = None) -> list[str]:
+    """Fail when non-Actions Dependabot ecosystems target /.github or missing dirs.
+
+    GitHub Dependabot rejects PR creation for npm/uv/etc. updates that touch
+    files under `.github/` with HTTP 400 `dependency_file_not_supported`.
+    """
+    entries: list[tuple[str | None, list[str]]] = []
+    unparsed: list[str] = []
+    in_updates = False
+    updates_indent = -1
+    item_indent: int | None = None
+    ecosystem: str | None = None
+    dirs: list[str] = []
+    dirs_indent: int | None = None
+    flow_dirs_buf: list[str] | None = None
+    in_entry = False
+
+    def parse_flow_items(content: str) -> None:
+        for item in content.split(","):
+            raw_item = item.strip()
+            if not raw_item:
+                continue
+            dirs.append(raw_item.strip("'\""))
+
+    def flush() -> None:
+        nonlocal ecosystem, dirs, dirs_indent, flow_dirs_buf, in_entry
+        if flow_dirs_buf is not None:
+            unparsed.append(
+                f"dependabot.yml {ecosystem or '<unknown>'} ecosystem has an unclosed directories flow list"
+            )
+        if in_entry:
+            entries.append((ecosystem, list(dirs)))
+        ecosystem = None
+        dirs = []
+        dirs_indent = None
+        flow_dirs_buf = None
+        in_entry = False
+
+    def parse_kv(text: str, indent: int) -> None:
+        nonlocal ecosystem, dirs_indent, flow_dirs_buf
+        eco_match = re.match(r"^package-ecosystem:\s*(.+?)\s*$", text)
+        if eco_match:
+            ecosystem = eco_match.group(1).strip().strip("'\"")
+            return
+        dir_match = re.match(r"^directory:\s*(.*?)\s*$", text)
+        if dir_match:
+            dirs.append(dir_match.group(1).strip().strip("'\""))
+            return
+        inline_dirs = re.match(r"^directories:\s*\[(.*)\]\s*$", text)
+        if inline_dirs:
+            parse_flow_items(inline_dirs.group(1))
+            return
+        multiline_flow = re.match(r"^directories:\s*\[(.*)$", text)
+        if multiline_flow:
+            flow_dirs_buf = [multiline_flow.group(1)]
+            return
+        if re.match(r"^directories:\s*$", text):
+            dirs_indent = indent
+            return
+        other_dirs = re.match(r"^directories:\s*(.+)$", text)
+        if other_dirs:
+            unparsed.append(
+                f"dependabot.yml {ecosystem or '<unknown>'} ecosystem has unsupported directories syntax: {text}"
+            )
+
+    for raw in config.splitlines():
+        line = re.sub(r"\s+#.*$", "", raw).rstrip()
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(stripped)
+
+        if flow_dirs_buf is not None:
+            if "]" in stripped:
+                before, after = stripped.split("]", 1)
+                flow_dirs_buf.append(before)
+                parse_flow_items(",".join(flow_dirs_buf))
+                flow_dirs_buf = None
+                if after.strip():
+                    unparsed.append(
+                        f"dependabot.yml {ecosystem or '<unknown>'} ecosystem has unexpected trailing tokens after directories list: {after.strip()}"
+                    )
+            else:
+                flow_dirs_buf.append(stripped)
+            continue
+
+        if not in_updates:
+            if re.match(r"^updates:\s*$", stripped):
+                in_updates = True
+                updates_indent = indent
+                item_indent = None
+            continue
+
+        if indent <= updates_indent and not stripped.startswith("-"):
+            flush()
+            in_updates = False
+            continue
+
+        if stripped.startswith("-") and (
+            item_indent is None or indent == item_indent
+        ):
+            flush()
+            item_indent = indent
+            in_entry = True
+            rest = stripped[1:].lstrip()
+            if rest:
+                parse_kv(rest, indent + 2)
+            continue
+
+        if not in_entry:
+            continue
+
+        if dirs_indent is not None:
+            if indent >= dirs_indent and stripped.startswith("-"):
+                dirs.append(stripped[1:].strip().strip("'\""))
+                continue
+            dirs_indent = None
+
+        parse_kv(stripped, indent)
+
+    flush()
+
+    failures: list[str] = list(unparsed)
+    for eco, eco_dirs in entries:
+        label = eco or "<unknown>"
+        for directory in eco_dirs:
+            if not directory:
+                failures.append(f"dependabot.yml {label} ecosystem has an empty directory")
+                continue
+            if directory.startswith("!"):
+                continue
+            cleaned = directory.replace("\\", "/")
+            norm = posixpath.normpath("/" + cleaned.lstrip("/"))
+            rel = norm.lstrip("/")
+            rel_lower = rel.lower()
+            if eco != "github-actions" and (
+                rel_lower == ".github" or rel_lower.startswith(".github/")
+            ):
+                failures.append(
+                    f"dependabot.yml {label} ecosystem targets {directory!r} under .github/ "
+                    "(GitHub Dependabot rejects non-Actions updates under .github/)"
+                )
+            if root is not None and not any(ch in rel for ch in "*?[{"):
+                target = root / rel if rel else root
+                if not target.is_dir():
+                    failures.append(
+                        f"dependabot.yml {label} ecosystem directory {directory!r} does not exist"
+                    )
+    return failures
 
 
 def policy_failures(policy: dict, workflow: str) -> list[str]:
@@ -550,13 +703,13 @@ CASE_GUARDED_STEP = """
 UV_PREFIXED_STEP = """
       - name: Verify browser-backed export
         run: |
-          uv run --locked --project .github/ci/python playwright install --with-deps chromium
-          uv run --locked --project .github/ci/python python scripts/test-export-svg-standalone.py
+          uv run --locked --project ci/python playwright install --with-deps chromium
+          uv run --locked --project ci/python python scripts/test-export-svg-standalone.py
 """
 
 LOCKED_CLAUDE_STEP = """
       - name: Validate Claude marketplace package with locked executable
-        run: .github/ci/node/node_modules/.bin/claude plugin validate . --strict
+        run: ci/node/node_modules/.bin/claude plugin validate . --strict
 """
 
 UNMAPPED_STEP = """
@@ -698,8 +851,8 @@ def self_test() -> list[str]:
             synthetic_ci(LOCKED_CLAUDE_STEP),
             SYNTHETIC_POLICY_COMMANDS
             + [
-                "npm ci --prefix .github/ci/node && "
-                ".github/ci/node/node_modules/.bin/claude plugin validate . --strict"
+                "npm ci --prefix ci/node && "
+                "ci/node/node_modules/.bin/claude plugin validate . --strict"
             ],
             None,
         ),
@@ -759,6 +912,113 @@ def self_test() -> list[str]:
             problems.append(f"self-test '{name}': expected no failures, got {failures}")
         elif expected is not None and not any(expected in failure for failure in failures):
             problems.append(f"self-test '{name}': expected {expected!r}, got {failures}")
+    dependabot_cases = (
+        (
+            "dependabot allows github-actions at / and uv/npm under /ci",
+            "updates:\n"
+            "  - package-ecosystem: github-actions\n"
+            "    directory: /\n"
+            "  - package-ecosystem: uv\n"
+            "    directory: /ci/python\n"
+            "  - package-ecosystem: npm\n"
+            "    directory: /ci/node\n",
+            None,
+            None,
+        ),
+        (
+            "dependabot rejects uv under /.github/ci/python",
+            "updates:\n"
+            "  - package-ecosystem: uv\n"
+            "    directory: /.github/ci/python\n",
+            None,
+            "dependabot.yml uv ecosystem targets '/.github/ci/python' under .github/",
+        ),
+        (
+            "dependabot rejects npm under /.github/ci/node in directories list",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            "    directories:\n"
+            "      - /.github/ci/node\n",
+            None,
+            "dependabot.yml npm ecosystem targets '/.github/ci/node' under .github/",
+        ),
+        (
+            "dependabot rejects inline directories list targeting /.github",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            '    directories: ["/.github/ci/node"]\n',
+            None,
+            "dependabot.yml npm ecosystem targets '/.github/ci/node' under .github/",
+        ),
+        (
+            "dependabot rejects reversed key order (directory before package-ecosystem)",
+            "updates:\n"
+            "  - package-ecosystem: github-actions\n"
+            "    directory: /\n"
+            "  - directory: /.github/ci/python\n"
+            "    package-ecosystem: uv\n",
+            None,
+            "dependabot.yml uv ecosystem targets '/.github/ci/python' under .github/",
+        ),
+        (
+            "dependabot rejects backslash and mixed-case /.GitHub path",
+            "updates:\n"
+            "  - package-ecosystem: uv\n"
+            "    directory: \\.GitHub\\ci\\python\n",
+            None,
+            "dependabot.yml uv ecosystem targets '\\\\.GitHub\\\\ci\\\\python' under .github/",
+        ),
+        (
+            "dependabot rejects empty quoted directory",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            '    directory: ""\n',
+            ROOT,
+            "dependabot.yml npm ecosystem has an empty directory",
+        ),
+        (
+            "dependabot rejects missing directory when root is checked",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            "    directory: /ci/nonexistent-dir\n",
+            ROOT,
+            "dependabot.yml npm ecosystem directory '/ci/nonexistent-dir' does not exist",
+        ),
+        (
+            "dependabot skips existence check for glob and negated patterns",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            "    directories:\n"
+            "      - /ci/?ode\n"
+            "      - '!/.github/ci/node'\n",
+            ROOT,
+            None,
+        ),
+        (
+            "dependabot rejects multiline flow directories list targeting /.github",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            "    directories: [\n"
+            "      '/.github/ci/node'\n"
+            "    ]\n",
+            None,
+            "dependabot.yml npm ecosystem targets '/.github/ci/node' under .github/",
+        ),
+        (
+            "dependabot fails closed on unsupported directories syntax",
+            "updates:\n"
+            "  - package-ecosystem: npm\n"
+            "    directories: *alias\n",
+            None,
+            "dependabot.yml npm ecosystem has unsupported directories syntax",
+        ),
+    )
+    for name, config, check_root, expected in dependabot_cases:
+        failures = dependabot_failures(config, check_root)
+        if expected is None and failures:
+            problems.append(f"self-test '{name}': expected no failures, got {failures}")
+        elif expected is not None and not any(expected in failure for failure in failures):
+            problems.append(f"self-test '{name}': expected {expected!r}, got {failures}")
     return problems
 
 
@@ -777,6 +1037,9 @@ def main() -> int:
     failures.extend(verifier_coverage_failures(
         set(policy["gates"]["local_commands"]), {path.name for path in SCRIPTS.glob("*.py")}
     ))
+    failures.extend(
+        dependabot_failures(DEPENDABOT.read_text(encoding="utf-8"), ROOT)
+    )
     if failures:
         print("FAIL maintainer policy")
         for failure in failures:

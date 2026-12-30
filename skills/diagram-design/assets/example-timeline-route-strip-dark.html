@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>North corridor · 2,989 m</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #2d3142;   /* deep warm charcoal */
+      --color-ink:     #f5f5f5;   /* warm off-white */
+      --color-muted:   #bfc0c0;
+      --color-accent:  #f08a59;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    /* The SVG holds its readable width (min-width == the viewBox width, so the
+       type ramp is never silently scaled down). This wrapper lets a narrow
+       screen scroll the diagram instead of the whole page. */
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    /* Paper has no scrollbar, so the local scroller would clip instead of
+       scroll. Let the diagram scale down to the sheet: smaller but whole
+       beats sharp but cut off. Must come after the svg rule above - a media
+       query adds no specificity, so a later plain rule would win. */
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Timeline · Diagram Design</p>
+    <h1>North corridor · 2,989 m</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 352" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="timeline-route-strip-dark-title timeline-route-strip-dark-desc"
+           data-grammar="route-strip" data-route-strip="north" data-total-m="2989" data-scale-px-per-m="0.5" data-unit="m" data-grid-tolerance="4">
+        <title id="timeline-route-strip-dark-title">North corridor · 2,989 m</title>
+        <desc id="timeline-route-strip-dark-desc">Six buried spans connect A through G. The drawing omits 1,587 metres between 797 and 2,384 on span D–E. Drops at 160 and 2,643 metres are measured. The drop at 440 metres is estimated.</desc>
+        <text x="84" y="172" text-anchor="end" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">SPAN</text>
+        <text x="84" y="240" text-anchor="end" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">DISTANCE</text>
+        <line x1="120" y1="212" x2="820" y2="212" stroke="#bfc0c0" stroke-width="1"/>
+        <rect data-a="route-A" data-z="route-B" data-length-m="80" data-install="buried" data-basis="surveyed" x="120" y="128" width="40" height="16" fill="#bfc0c0" opacity="0.24"/>
+        <text data-span="route-A route-B" x="140" y="172" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">80</text>
+        <rect data-a="route-B" data-z="route-C" data-length-m="240" data-install="buried" data-basis="surveyed" x="160" y="128" width="120" height="16" fill="#bfc0c0" opacity="0.42"/>
+        <text data-span="route-B route-C" x="220" y="172" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">240</text>
+        <rect data-a="route-C" data-z="route-D" data-length-m="360" data-install="buried" data-basis="surveyed" x="280" y="128" width="180" height="16" fill="#bfc0c0" opacity="0.24"/>
+        <text data-span="route-C route-D" x="368" y="172" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">360</text>
+        <rect data-a="route-D" data-z="route-E" data-length-m="1820" data-install="buried" data-basis="surveyed" x="460" y="128" width="116" height="16" fill="#bfc0c0" opacity="0.42"/>
+        <text data-span="route-D route-E" x="516" y="172" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">1820</text>
+        <rect data-a="route-E" data-z="route-F" data-length-m="280" data-install="buried" data-basis="surveyed" x="576" y="128" width="140" height="16" fill="#bfc0c0" opacity="0.24"/>
+        <text data-span="route-E route-F" x="644" y="172" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">280</text>
+        <rect data-a="route-F" data-z="route-G" data-length-m="209" data-install="buried" data-basis="surveyed" x="716" y="128" width="104" height="16" fill="#bfc0c0" opacity="0.42"/>
+        <text data-span="route-F route-G" x="768" y="172" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">209</text>
+        <rect x="112" y="128" width="16" height="16" id="route-A" data-pos-m="0" data-cx="120" data-kind="terminal" data-basis="surveyed" fill="#f5f5f5"/>
+        <text x="120" y="112" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">A</text>
+        <line data-pos-m="0" data-cx="120" x1="120" y1="204" x2="120" y2="220" stroke="#bfc0c0" stroke-width="1"/>
+        <text x="120" y="240" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">0</text>
+        <circle cx="160" cy="136" r="8" id="route-B" data-pos-m="80" data-cx="160" data-kind="station" data-basis="surveyed" fill="#f5f5f5"/>
+        <text x="160" y="112" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">B</text>
+        <line data-pos-m="80" data-cx="160" x1="160" y1="204" x2="160" y2="220" stroke="#bfc0c0" stroke-width="1"/>
+        <text x="160" y="240" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">80</text>
+        <polygon points="280,128 288,136 280,144 272,136" id="route-C" data-pos-m="320" data-cx="280" data-kind="junction" data-basis="surveyed" fill="#f5f5f5"/>
+        <text x="280" y="112" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">C</text>
+        <line data-pos-m="320" data-cx="280" x1="280" y1="204" x2="280" y2="220" stroke="#bfc0c0" stroke-width="1"/>
+        <text x="280" y="240" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">320</text>
+        <circle cx="460" cy="136" r="8" id="route-D" data-pos-m="680" data-cx="460" data-kind="station" data-basis="surveyed" fill="#f5f5f5"/>
+        <text x="460" y="112" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">D</text>
+        <line data-pos-m="680" data-cx="460" x1="460" y1="204" x2="460" y2="220" stroke="#bfc0c0" stroke-width="1"/>
+        <text x="460" y="240" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">680</text>
+        <polygon points="576,128 584,136 576,144 568,136" id="route-E" data-pos-m="2500" data-cx="576" data-kind="junction" data-basis="surveyed" fill="#f5f5f5"/>
+        <text x="576" y="112" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">E</text>
+        <line data-pos-m="2500" data-cx="576" x1="576" y1="204" x2="576" y2="220" stroke="#bfc0c0" stroke-width="1"/>
+        <text x="576" y="240" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">2500</text>
+        <circle cx="716" cy="136" r="8" id="route-F" data-pos-m="2780" data-cx="716" data-kind="station" data-basis="surveyed" fill="#f5f5f5"/>
+        <text x="716" y="112" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">F</text>
+        <line data-pos-m="2780" data-cx="716" x1="716" y1="204" x2="716" y2="220" stroke="#bfc0c0" stroke-width="1"/>
+        <text x="716" y="240" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">2780</text>
+        <rect x="812" y="128" width="16" height="16" id="route-G" data-pos-m="2989" data-cx="820" data-kind="terminal" data-basis="surveyed" fill="#f5f5f5"/>
+        <text x="820" y="112" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f5f5f5">G</text>
+        <line data-pos-m="2989" data-cx="820" x1="820" y1="204" x2="820" y2="220" stroke="#bfc0c0" stroke-width="1"/>
+        <text x="820" y="240" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">2989</text>
+        <text x="848" y="240" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="#bfc0c0">m</text>
+        <line x1="200" y1="76" x2="200" y2="136" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-pos-m="160" data-cx="200" data-kind="drop" data-basis="measured" cx="200" cy="72" r="4" stroke="#f5f5f5" fill="#f5f5f5"/>
+        <text x="200" y="56" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">Drop · 160</text>
+        <line x1="340" y1="76" x2="340" y2="136" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-pos-m="440" data-cx="340" data-kind="drop" data-basis="estimated" cx="340" cy="72" r="4" stroke="#f5f5f5" fill="#2d3142"/>
+        <text x="340" y="56" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">Drop · 440</text>
+        <line x1="648" y1="76" x2="648" y2="136" stroke="#bfc0c0" stroke-width="1"/>
+        <circle data-pos-m="2643" data-cx="648" data-kind="drop" data-basis="measured" cx="648" cy="72" r="4" stroke="#f5f5f5" fill="#f5f5f5"/>
+        <text x="648" y="56" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">Drop · 2643</text>
+        <g data-axis-break="1587" data-from-m="797" data-to-m="2384" data-cx="520">
+          <text x="520" y="56" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">OMITTED</text>
+          <text x="520" y="76" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#f08a59">1587</text>
+          <rect x="516" y="124" width="8" height="24" fill="#2d3142"/>
+          <line x1="512" y1="148" x2="520" y2="124" stroke="#bfc0c0" stroke-width="1"/>
+          <line x1="520" y1="148" x2="528" y2="124" stroke="#bfc0c0" stroke-width="1"/>
+          <rect x="516" y="200" width="8" height="24" fill="#2d3142"/>
+          <line x1="512" y1="224" x2="520" y2="200" stroke="#bfc0c0" stroke-width="1"/>
+          <line x1="520" y1="224" x2="528" y2="200" stroke="#bfc0c0" stroke-width="1"/>
+        </g>
+        <line x1="120" y1="268" x2="820" y2="268" stroke="#bfc0c0" stroke-width="1"/>
+        <rect x="120" y="292" width="16" height="16" fill="#f5f5f5" stroke="#f5f5f5"/>
+        <text x="148" y="304" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">Terminal</text>
+        <circle cx="272" cy="300" r="8" fill="#f5f5f5" stroke="#f5f5f5"/>
+        <text x="292" y="304" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">Station</text>
+        <polygon points="416,292 424,300 416,308 408,300" fill="#f5f5f5" stroke="#f5f5f5"/>
+        <text x="436" y="304" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">Junction</text>
+        <circle cx="560" cy="300" r="4" fill="#f5f5f5" stroke="#f5f5f5"/>
+        <text x="580" y="304" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">Measured drop</text>
+        <circle cx="720" cy="300" r="4" fill="#2d3142" stroke="#f5f5f5"/>
+        <text x="740" y="304" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#bfc0c0">Estimated drop</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

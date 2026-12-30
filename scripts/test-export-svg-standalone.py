@@ -10,11 +10,12 @@ from __future__ import annotations
 import contextlib
 import io
 import importlib.util
-import contextlib
-import io
+import os
 import re
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -67,6 +68,35 @@ class ExportSvgStandaloneTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.mod = load_helper()
+
+    def test_non_latin_filenames_keep_distinct_svg_namespaces(self) -> None:
+        html = (ASSETS / "example-loop.html").read_text(encoding="utf-8")
+        roots = set()
+        for name in ("流程.html", "架構.html"):
+            svg = self.mod.export_svg_document(html, Path(name), system_fonts=True)
+            root_id = ET.fromstring(svg).attrib["id"]
+            prefix = root_id.removesuffix("-root")
+            self.assertIn(f"#{root_id} .ring", embedded_css(svg))
+            self.assertIn(f'id="{prefix}-arrow"', svg)
+            self.assertIn(f'marker-end="url(#{prefix}-arrow)"', svg)
+            roots.add(root_id)
+        self.assertEqual(len(roots), 2)
+
+    def test_problem_investigation_export_keeps_normalized_scope(self) -> None:
+        html = (ASSETS / "example-problem-investigation.html").read_text(encoding="utf-8")
+        root = ET.fromstring(self.mod.export_svg_document(html, Path("problem-investigation.html")))
+        visible = " ".join(
+            "".join(node.itertext())
+            for node in root.iter()
+            if node.tag in {
+                "{http://www.w3.org/2000/svg}text",
+                "{http://www.w3.org/2000/svg}tspan",
+            }
+        )
+        self.assertIn(
+            "support cases are reopening within seven days after agents mark them resolved.",
+            " ".join(visible.split()),
+        )
 
     def test_nested_rule_groups_preserve_paint_and_animation_bindings(self) -> None:
         for group in ("@layer base", "@container (min-width: 1px)", "@future-group paint"):
@@ -370,6 +400,51 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             self.assertIn("error:", stderr.getvalue())
             self.assertNotIn("Traceback", stderr.getvalue())
 
+    def test_cli_prints_non_ascii_paths_under_legacy_console_encoding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.html"
+            source.write_text('<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', encoding="utf-8")
+            output = Path(directory) / "图-导出.svg"
+            legacy_console = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+            result = subprocess.run(
+                [sys.executable, str(HELPER), str(source), str(output), "--system-fonts"],
+                capture_output=True,
+                env=legacy_console,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+            self.assertTrue(output.is_file())
+            self.assertEqual(result.stdout.decode("utf-8").strip(), str(output))
+            self.assertNotIn(b"Traceback", result.stderr)
+            missing = Path(directory) / "缺-失.html"
+            failed = subprocess.run(
+                [sys.executable, str(HELPER), str(missing)],
+                capture_output=True,
+                env=legacy_console,
+                check=False,
+            )
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn(str(missing), failed.stderr.decode("utf-8"))
+            self.assertNotIn(b"Traceback", failed.stderr)
+
+    def test_imported_main_leaves_caller_owned_stdio_alone(self) -> None:
+        class Stream(io.StringIO):
+            def __init__(self) -> None:
+                super().__init__()
+                self.reconfigured = False
+
+            def reconfigure(self, **_kwargs: object) -> None:
+                self.reconfigured = True
+
+        stdout, stderr = Stream(), Stream()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.html"
+            source.write_text('<svg viewBox="0 0 10 10"></svg>', encoding="utf-8")
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                result = self.mod.main([str(source), str(Path(directory) / "out.svg")])
+        self.assertEqual(result, 0)
+        self.assertFalse(stdout.reconfigured or stderr.reconfigured)
+
     def test_nested_namespace_does_not_replace_root_namespace(self) -> None:
         markup = '<svg viewBox="0 0 10 10"><g xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></g></svg>'
         result = self.mod.ensure_xmlns(markup)
@@ -383,6 +458,26 @@ class ExportSvgStandaloneTests(unittest.TestCase):
                 self.mod.ensure_viewbox(f'<svg viewBox="{value}"/>')
         for value in ("-10,+10,100.5,50", "0 0 1e2 1e-2", "&#48; &#48; 10 10"):
             self.mod.ensure_viewbox(f'<svg viewBox="{value}"/>')
+
+    def test_viewbox_supplies_missing_standalone_dimensions(self) -> None:
+        html = (
+            '<svg viewBox="-10,20,880.5,904" data-width="1">'
+            '<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg></svg>'
+        )
+        root = ET.fromstring(self.mod.export_svg_document(html, Path("viewport.html")))
+        self.assertEqual(root.get("viewBox"), "-10,20,880.5,904")
+        self.assertEqual((root.get("width"), root.get("height")), ("880.5", "904"))
+        nested = root.find("{*}svg")
+        self.assertIsNotNone(nested)
+        self.assertEqual(nested.attrib, {"viewBox": "0 0 8 8"})
+
+    def test_authored_root_dimensions_are_preserved(self) -> None:
+        for width, height in (("50%", None), (None, "2em"), ("320px", "180px")):
+            with self.subTest(width=width, height=height):
+                attrs = (f' width="{width}"' if width else "") + (f' height="{height}"' if height else "")
+                html = f'<svg viewBox="0 0 640 360"{attrs}></svg>'
+                root = ET.fromstring(self.mod.export_svg_document(html, Path("viewport.html")))
+                self.assertEqual((root.get("width"), root.get("height")), (width, height))
 
     def test_viewbox_reads_exact_root_attribute(self) -> None:
         html = '<svg data-viewBox="preview" data-note=\'viewBox="preview"\' viewBox="0 0 100 100"></svg>'
@@ -1214,12 +1309,86 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             root = ET.fromstring(self.mod.export_svg_document(source.read_text(encoding="utf-8"), source))
             self.assertEqual(root[0].tag, "{http://www.w3.org/2000/svg}title")
             self.assertEqual(root[1].tag, "{http://www.w3.org/2000/svg}desc")
-        html = '<svg viewBox="0 0 40 40"><!-- before title --><title><![CDATA[Literal </title> text]]></title>'
-        html += '<desc>Keep description</desc><rect width="40" height="40"/></svg>'
+        # A stylesheet supplies the reason to create <defs>; without one the export
+        # carries no <style> at all (see test_no_stylesheet_creates_no_defs).
+        html = '<style>.paint {fill: #ff0000;}</style>'
+        html += '<svg viewBox="0 0 40 40"><!-- before title --><title><![CDATA[Literal </title> text]]></title>'
+        html += '<desc>Keep description</desc><rect class="paint" width="40" height="40"/></svg>'
         root = ET.fromstring(self.mod.export_svg_document(html, Path("title.html")))
         self.assertEqual(root[0].text, "Literal </title> text")
         self.assertEqual(root[1].text, "Keep description")
         self.assertEqual(root[2].tag, "{http://www.w3.org/2000/svg}defs")
+
+    def test_no_stylesheet_creates_no_defs(self) -> None:
+        # Nothing to carry: no CSS rules and no Google Fonts link in the source, so
+        # the export adds no empty <defs> and no webfont request.
+        html = '<svg viewBox="0 0 40 40"><title>T</title><desc>D</desc>'
+        html += '<rect width="40" height="40" fill="#eee"/></svg>'
+        result = self.mod.export_svg_document(html, Path("bare.html"))
+        self.assertNotIn("<defs", result)
+        self.assertNotIn("<style", result)
+        self.assertNotIn("fonts.googleapis.com", result)
+
+    def test_only_a_live_stylesheet_link_turns_webfonts_on(self) -> None:
+        # The host name alone is not evidence of a request: a commented-out link or
+        # prose about the docs must not add one, and a `rel` other than stylesheet
+        # (a preconnect) loads no CSS.
+        cases = (
+            ("<!-- fonts.googleapis.com not linked -->", False),
+            ("<p>see https://fonts.googleapis.com/css2 for docs</p>", False),
+            ('<![CDATA[ fonts.googleapis.com ]]>', False),
+            ('<link rel="preconnect" href="https://fonts.googleapis.com">', False),
+            ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist">', True),
+            ('<link href="https://fonts.googleapis.com/css2?f=x" rel="stylesheet">', True),
+            ("<link rel='stylesheet' href='https://fonts.googleapis.com/css2?f=x'>", True),
+            ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">'
+             '<link rel="preconnect" href="https://fonts.gstatic.com">', True),
+            ('<link rel="alternate stylesheet" title="x" href="https://fonts.googleapis.com/css2?f=x">', False),
+            # Present in the markup, but a browser never loads it.
+            ('<link rel="stylesheet" type="text/plain" href="https://fonts.googleapis.com/css2?f=x">', False),
+            ('<link rel="stylesheet" type="TEXT/CSS" href="https://fonts.googleapis.com/css2?f=x">', True),
+            ('<link rel="stylesheet" type="" href="https://fonts.googleapis.com/css2?f=x">', True),
+            ('<svg><metadata><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></metadata></svg>', False),
+            ('<svg><foreignObject><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></foreignObject></svg>', True),
+            ('<svg></svg><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">', True),
+            ('<math><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></math>', False),
+            ('<math/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">', True),
+            ('<link rel="stylesheet" href="ftp://fonts.googleapis.com/css2?f=x">', False),
+            # data-* attributes must not shadow real rel/href attributes, nor count as them.
+            ('<link data-href="cached.css" href="https://fonts.googleapis.com/css2?family=Geist" rel="stylesheet">', True),
+            ('<link data-rel="preconnect" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist">', True),
+            ('<link data-href="https://fonts.googleapis.com/css2?family=Geist" href="local.css" rel="stylesheet">', False),
+            ('<link data-rel="stylesheet" rel="preconnect" href="https://fonts.googleapis.com/css2?family=Geist">', False),
+            # Character references inside href decode before host matching.
+            ('<link rel="stylesheet" href="https://&#102;onts.googleapis.com/css2?family=Geist">', True),
+            # Example markup inside opaque text elements is not live.
+            ('<textarea><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist"></textarea>', False),
+            ('<script>const s = \'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist">\';</script>', False),
+            # Hostname must match exactly, not a local filename or path segment.
+            ('<link rel="stylesheet" href="./fonts.googleapis.com.css">', False),
+            ('<link rel="stylesheet" href="https://example.com/fonts.googleapis.com/css2">', False),
+            ('<link rel="stylesheet" href="//fonts.googleapis.com/css2?family=Geist">', True),
+            ('<link rel="stylesheet" disabled href="https://fonts.googleapis.com/css2?family=Geist">', False),
+            ('<link rel="stylesheet" disabled="disabled" href="https://fonts.googleapis.com/css2?f=x">', False),
+            ('<template><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></template>', False),
+            ('<template><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x"></template>'
+             '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=y">', True),
+            ('<template><div></template><link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">', True),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self.mod.active_font_links(source), expected)
+                self.assertEqual(self.mod.wants_webfonts(source, False), expected)
+        # --system-fonts wins either way.
+        self.assertFalse(self.mod.wants_webfonts(
+            '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?f=x">', True))
+
+    def test_commented_out_font_link_exports_without_a_request(self) -> None:
+        html = ('<!-- offline: fonts.googleapis.com deliberately not linked -->'
+                '<svg viewBox="0 0 40 40"><title>T</title><desc>D</desc>'
+                '<rect width="40" height="40" fill="#eee"/></svg>')
+        result = self.mod.export_svg_document(html, Path("offline.html"))
+        self.assertNotIn("fonts.googleapis.com", result)
 
     def test_cli_carries_cdata_styles_after_root_rename(self) -> None:
         styles = (
@@ -1511,7 +1680,9 @@ class ExportSvgStandaloneTests(unittest.TestCase):
         self.assertIn('@media (min-width: 10px) {', css)
         self.assertIn('#media-root .paint { fill: #0000ff; }', css)
         self.assertNotIn('padding', css)
-        blocks = list(self.mod._css_blocks(css[css.index("');") + 3:]))
+        # The source links no webfont, so the carried CSS starts at its first rule.
+        self.assertNotIn("@import", css)
+        blocks = list(self.mod._css_blocks(css))
         self.assertEqual(blocks[0][0], '#media-root .paint')
         self.assertEqual(blocks[1][0], '@media print')
         self.assertIn('#media-root .paint', blocks[1][1])
@@ -1905,6 +2076,50 @@ class ExportSvgStandaloneTests(unittest.TestCase):
         nested = self.mod.diagram_css_from_html('<style>@media screen {@layer second, first; @layer first {.paint{fill:red}}}</style>', 'layers-root')
         self.assertIn('@media screen {\n@layer second, first;', nested)
         ET.fromstring(exported)
+
+    def test_output_never_overwrites_the_source(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "same.svg"
+            markup = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'
+            source.write_text(markup, encoding="utf-8")
+            for arguments in ([str(source)], [str(source), str(source)]):
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.mod.main(arguments), 2)
+                self.assertIn("refuse to overwrite the source", errors.getvalue())
+                self.assertEqual(source.read_text(encoding="utf-8"), markup)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.main([str(source), str(Path(folder) / "copy.svg")]), 0)
+
+    def test_crafted_sources_export_or_fail_without_stalling(self) -> None:
+        svg = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg">'
+        marker = '<defs><marker id="m"/></defs>'
+        sources = {
+            "style text without a rule": (svg + marker + "<style>" + "a" * 100_000 + "</style></svg>", None),
+            "unfinished color": (svg + '<rect fill="rgba(1,2,3,' + "1" * 100_000 + 'x)"/></svg>', None),
+            "blank run in a reference": (svg + marker + '<rect fill="url(#a' + " " * 20_000 + 'x"/></svg>', None),
+            "many ids and rules": (
+                svg + "<defs>" + "".join(f'<marker id="m{i}"/>' for i in range(2_000)) + "</defs><style>"
+                + "".join(f"#m{i}{{fill:red}}" for i in range(2_000)) + "</style></svg>", None),
+            "open tags": (svg + "</svg>" + "<svg " * 40_000, "unclosed tags"),
+            "open tags before a stray quote": (svg + "</svg>" + "<a " * 40_000 + "'>", "unclosed tags"),
+            "open styles": (svg + "<style/>" * 40_000 + "</svg>", "unclosed '<style'"),
+            "open references": (svg + marker + '<rect fill="' + "url(#a " * 40_000 + '"/></svg>', "unclosed 'url('"),
+        }
+        for name, (source, message) in sources.items():
+            with self.subTest(name=name):
+                started = time.monotonic()
+                if message is None:
+                    self.mod.export_svg_document(source, Path("d.html"))
+                else:
+                    with self.assertRaisesRegex(ValueError, re.escape(message)):
+                        self.mod.export_svg_document(source, Path("d.html"))
+                self.assertLess(time.monotonic() - started, 5.0)
+
+    def test_a_few_unclosed_tags_still_export(self) -> None:
+        html = "<p title=\"a>b\">x < y <b" + '<svg viewBox="0 0 10 10"><rect width="1" height="1"/></svg><i'
+        self.mod.refuse_unclosed_markup(html)
+        self.assertIn("<rect", self.mod.export_svg_document(html.replace("<b<", "<"), Path("d.html")))
 
 
 if __name__ == "__main__":

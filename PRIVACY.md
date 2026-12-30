@@ -2,7 +2,7 @@
 
 Diagram Design is published by LittleMight (Cathryn Lavery). This policy covers the Diagram Design plugin and skill in every host it is installed in, including ChatGPT, Codex, and Claude Code.
 
-Effective 2026-10-01.
+Effective 2026-12-21.
 
 Diagram Design is a set of instructions, HTML templates, and small local scripts that run inside the AI agent you install it in. It has no server, no accounts, no analytics, and no telemetry. LittleMight does not receive any data from your use of it.
 
@@ -17,6 +17,8 @@ When you use it, the plugin works with what you give your agent: a description o
 The content you provide is used only to produce the diagram you asked for: to choose a diagram type, lay it out, apply your brand colors and fonts, and write the HTML, SVG, or PNG file. It is not used for advertising, profiling, or training, and it is not combined with other data.
 
 ## Who receives data
+
+Issue drafts stay local. `--check-duplicates` sends keywords from the scrubbed title to GitHub. `--submit` publishes the approved report on GitHub. Review the draft for private details before sharing it.
 
 - **Your AI agent's provider.** Your prompts and files are processed by the agent you use (for example OpenAI for ChatGPT and Codex) under that provider's own privacy policy. Diagram Design does not change how your agent handles data.
 - **Google Fonts.** Generated diagrams and the templates load their fonts from Google Fonts (`fonts.googleapis.com` and `fonts.gstatic.com`) when a browser opens them. PNG export renders the diagram in a headless browser wherever your agent runs, which makes the same request, and standalone SVG export keeps the same font import. Google receives the viewer's IP address and browser details, and may receive the address of the page that loads the fonts, under [Google's privacy policy](https://policies.google.com/privacy). The request names the fonts; it does not contain your diagram's content.

@@ -17,7 +17,7 @@ updates:
       default-days: 7
 
   - package-ecosystem: uv
-    directory: /.github/ci/python
+    directory: /ci/python
     schedule:
       interval: monthly
       time: "09:00"
@@ -32,7 +32,7 @@ updates:
       default-days: 7
 
   - package-ecosystem: npm
-    directory: /.github/ci/node
+    directory: /ci/node
     schedule:
       interval: monthly
       time: "09:00"

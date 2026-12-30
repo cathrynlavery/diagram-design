@@ -6,8 +6,9 @@ from __future__ import annotations
 import argparse
 import pathlib
 import sys
+from urllib.parse import unquote
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+from playwright.sync_api import Request, Route, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 NETWORK_IDLE_TIMEOUT_MS = 15_000
 FALLBACK_SETTLE_MS = 4_000
@@ -23,9 +24,82 @@ PAGE_SIZES: dict[str, tuple[str, str]] = {
 }
 
 
+_ISOLATE_SVG_JS = """
+const isolateSvg = (svg) => {
+    const helperStyle = document.createElement('style');
+    helperStyle.textContent =
+        '[data-dd-pdf-ancestor]::before, [data-dd-pdf-ancestor]::after ' +
+        '{ content: none !important; display: none !important; }';
+    (document.head || document.documentElement).appendChild(helperStyle);
+    document.body.setAttribute('data-dd-pdf-ancestor', '');
+    const keepSibling = (node) => {
+        if (node.nodeType !== 1) return false;
+        const tag = node.tagName.toLowerCase();
+        if (tag === 'style') return true;
+        if (tag === 'link' && /\\bstylesheet\\b/i.test(node.getAttribute('rel') || '')) return true;
+        if (tag === 'svg' && node.querySelector('defs')) {
+            for (const [prop, val] of [
+                ['position', 'absolute'], ['width', '0'], ['height', '0'],
+                ['overflow', 'hidden'], ['pointer-events', 'none'],
+                ['margin', '0'], ['padding', '0'], ['border', '0'],
+            ]) {
+                node.style.setProperty(prop, val, 'important');
+            }
+            return true;
+        }
+        return false;
+    };
+    let child = svg;
+    while (child && child !== document.body && child.parentElement) {
+        const parent = child.parentElement;
+        for (const node of Array.from(parent.childNodes)) {
+            if (node !== child && !keepSibling(node)) node.remove();
+        }
+        if (parent !== document.body) {
+            const wasHidden = getComputedStyle(parent).display === 'none';
+            parent.setAttribute('data-dd-pdf-ancestor', '');
+            for (const [prop, val] of [
+                ['margin', '0'], ['padding', '0'], ['border', '0'],
+                ['background', 'transparent'], ['box-shadow', 'none'],
+                ['border-radius', '0'], ['width', 'auto'],
+                ['max-width', 'none'], ['min-width', '0'],
+                ['height', 'auto'], ['max-height', 'none'],
+                ['min-height', '0'], ['aspect-ratio', 'auto'],
+                ['overflow', 'visible'], ['position', 'static'],
+                ['float', 'none'], ['columns', 'auto'],
+                ['transform', 'none'], ['scale', 'none'],
+                ['rotate', 'none'], ['translate', 'none'],
+                ['zoom', '1'], ['filter', 'none'],
+                ['clip-path', 'none'], ['mask', 'none'],
+            ]) {
+                parent.style.setProperty(prop, val, 'important');
+            }
+            if (!wasHidden) {
+                parent.style.setProperty('display', 'block', 'important');
+            }
+        }
+        child = parent;
+    }
+};
+"""
+
+
 def _fail(message: str) -> None:
     print(f"error: {message}", file=sys.stderr)
     raise SystemExit(2)
+
+
+def block_outside_content(route: Route, request: Request, document_url: str) -> None:
+    """Let the page load itself, stylesheets and fonts, and nothing else.
+
+    A diagram is self-contained, so any other request (an image, a frame, a
+    script, a fetch) would draw a local file or an internal page into the export.
+    """
+    if unquote(request.url) == unquote(document_url) or request.resource_type in {"stylesheet", "font"}:
+        route.continue_()
+        return
+    print(f"warning: blocked {request.url}; embed it as a data: URI to export it", file=sys.stderr)
+    route.abort()
 
 
 def export_pdf(
@@ -50,8 +124,10 @@ def export_pdf(
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page()
+            url = resolved.as_uri() + "?motion=static"
+            page.route("**/*", lambda route, request: block_outside_content(route, request, url))
             page.goto(
-                resolved.as_uri() + "?motion=static",
+                url,
                 wait_until="domcontentloaded",
             )
             try:
@@ -93,12 +169,13 @@ def export_pdf(
                 if not full_page:
                     sheet_w, sheet_h = PAGE_SIZES[page_size]
                     page.evaluate(
-                        """({sheetW, sheetH, marginMm}) => {
+                        f"""({{sheetW, sheetH, marginMm}}) => {{
                             const svg = document.querySelector('svg');
                             if (!svg) return;
                             const bg = getComputedStyle(document.body).backgroundColor || '#ffffff';
                             document.documentElement.style.background = bg;
-                            document.body.innerHTML = '';
+                            {_ISOLATE_SVG_JS}
+                            isolateSvg(svg);
                             document.body.style.margin = '0';
                             document.body.style.padding = '0';
                             document.body.style.minHeight = '0';
@@ -116,14 +193,13 @@ def export_pdf(
                             const scale = Math.min(availW / vb.width, availH / vb.height);
                             const w = Math.floor(vb.width * scale);
                             const h = Math.floor(vb.height * scale);
-                            document.body.style.height = `${Math.floor(availH)}px`;
-                            svg.style.setProperty('width', `${w}px`, 'important');
-                            svg.style.setProperty('height', `${h}px`, 'important');
+                            document.body.style.height = `${{Math.floor(availH)}}px`;
+                            svg.style.setProperty('width', `${{w}}px`, 'important');
+                            svg.style.setProperty('height', `${{h}}px`, 'important');
                             svg.style.setProperty('min-width', '0', 'important');
                             svg.style.setProperty('max-width', 'none', 'important');
                             svg.style.setProperty('display', 'block', 'important');
-                            document.body.appendChild(svg);
-                        }""",
+                        }}""",
                         {"sheetW": sheet_w, "sheetH": sheet_h, "marginMm": PAGE_MARGIN_MM},
                     )
                 else:
@@ -192,32 +268,32 @@ def export_pdf(
                 # and size the page to exactly 1 CSS px per viewBox unit.
                 page.emulate_media(media="screen")
                 page.evaluate(
-                    """({width, height}) => {
+                    f"""({{width, height}}) => {{
                         const svg = document.querySelector('svg');
                         if (!svg) return;
                         const bg = getComputedStyle(document.body).backgroundColor || '#ffffff';
                         const style = document.createElement('style');
-                        style.textContent = `@page { size: ${width}px ${height}px; margin: 0; }`;
+                        style.textContent = `@page {{ size: ${{width}}px ${{height}}px; margin: 0; }}`;
                         document.head.appendChild(style);
                         document.documentElement.style.margin = '0';
                         document.documentElement.style.padding = '0';
                         document.documentElement.style.background = bg;
-                        document.body.innerHTML = '';
+                        {_ISOLATE_SVG_JS}
+                        isolateSvg(svg);
                         document.body.style.margin = '0';
                         document.body.style.padding = '0';
                         document.body.style.minHeight = '0';
-                        document.body.style.width = `${width}px`;
-                        document.body.style.height = `${height}px`;
+                        document.body.style.width = `${{width}}px`;
+                        document.body.style.height = `${{height}}px`;
                         document.body.style.overflow = 'hidden';
                         document.body.style.background = bg;
-                        for (const [axis, size] of [['width', width], ['height', height]]) {
-                            for (const prefix of ['', 'min-', 'max-']) {
-                                svg.style.setProperty(prefix + axis, `${size}px`, 'important');
-                            }
-                        }
+                        for (const [axis, size] of [['width', width], ['height', height]]) {{
+                            for (const prefix of ['', 'min-', 'max-']) {{
+                                svg.style.setProperty(prefix + axis, `${{size}}px`, 'important');
+                            }}
+                        }}
                         svg.style.setProperty('display', 'block', 'important');
-                        document.body.appendChild(svg);
-                    }""",
+                    }}""",
                     dims,
                 )
                 page.pdf(
