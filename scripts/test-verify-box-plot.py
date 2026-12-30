@@ -478,6 +478,89 @@ for source in (
         ),
     )
 
+    # Non-finite hues must be rejected without crashing math.cos/sin.
+    h.check("_angle rejects non-finite 1e400", verify._angle("1e400") is None)
+    h.check("_angle rejects non-finite scaled 1e308turn", verify._angle("1e308turn") is None)
+    for non_finite in (
+        "oklch(0.5544 0.1643 1e400)",
+        "lch(46.9 67.97 1e400)",
+        "oklch(0.5544 0.1643 1e308turn)",
+        "hwb(1e400 12.5% 25.1%)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, non_finite)
+                   .replace(ACCENT_STROKE, non_finite))
+        h.expect_clean(
+            "non-finite hue %s does not crash or count as accent" % non_finite,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
+    # Double-% percentage tokens are malformed CSS and must be rejected.
+    h.check("_percent rejects 50%%", verify._percent("50%%", 100) is None)
+    for bad_pct in (
+        "oklch(55.44%% 0.1643 36.7)",
+        "hwb(14 12.5%% 25.1%)",
+        "lab(46.9 38.888%% 38.008%)",
+        "oklab(0.5544 32.925%% 24.55%)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, bad_pct)
+                   .replace(ACCENT_STROKE, bad_pct))
+        h.expect_clean(
+            "malformed double-percent token %s is rejected and not counted as accent" % bad_pct,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
+    # Negative chroma in polar CSS Color 4 notations clamps to 0 (gray), not
+    # the opposite hue.
+    for neg_chroma in (
+        "oklch(0.5544 -0.1643 216.7)",
+        "lch(46.9 -67.97 224.3)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, neg_chroma)
+                   .replace(ACCENT_STROKE, neg_chroma))
+        h.expect_clean(
+            "negative chroma %s clamps to gray and is not counted as accent" % neg_chroma,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
+    # Extreme finite components must not raise OverflowError when cubed.
+    for huge in (
+        "lab(1e308 0 0)",
+        "lab(50 1e200 0)",
+        "oklab(1e308 0 0)",
+        "oklab(0.5 1e200 0)",
+        "oklch(0.5 1e200 36)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, huge)
+                   .replace(ACCENT_STROKE, huge))
+        h.expect_clean(
+            "extreme finite color %s does not crash the checker" % huge,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
     h.expect_findings(
         "q2 greater than q3 is one finding",
         document(
