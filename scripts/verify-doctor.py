@@ -78,29 +78,30 @@ PLAYWRIGHT_PROVISION_HINT = (
 )
 
 SUPPORTED_BROWSER_CHANNELS = ("msedge", "chrome")
+BROWSER_LAUNCH_TIMEOUT_MS = 5000
+BROWSER_PROBE_TIMEOUT_SECONDS = 10
 
 BROWSER_PROBE_SCRIPT = (
     "import json, sys\n"
     "from playwright.sync_api import sync_playwright\n"
-    "candidates = json.loads(sys.argv[1])\n"
-    "errors = []\n"
-    "with sync_playwright() as p:\n"
-    "    for candidate in candidates:\n"
+    "spec = json.loads(sys.argv[1])\n"
+    "candidate = spec['channel']\n"
+    "timeout_ms = spec['timeout_ms']\n"
+    "try:\n"
+    "    with sync_playwright() as p:\n"
+    "        if candidate is None:\n"
+    "            browser = p.chromium.launch(timeout=timeout_ms)\n"
+    "        else:\n"
+    "            browser = p.chromium.launch(channel=candidate, timeout=timeout_ms)\n"
     "        try:\n"
-    "            if candidate is None:\n"
-    "                browser = p.chromium.launch(timeout=5000)\n"
-    "            else:\n"
-    "                browser = p.chromium.launch(channel=candidate, timeout=5000)\n"
-    "            try:\n"
-    "                version = browser.version\n"
-    "            finally:\n"
-    "                browser.close()\n"
-    "            print(json.dumps({'channel': candidate, 'version': version, 'errors': errors}))\n"
-    "            raise SystemExit(0)\n"
-    "        except Exception as exc:\n"
-    "            errors.append({'channel': candidate, 'error': str(exc).strip() or type(exc).__name__})\n"
-    "print(json.dumps({'channel': None, 'version': None, 'errors': errors}), file=sys.stderr)\n"
-    "raise SystemExit(1)\n"
+    "            version = browser.version\n"
+    "        finally:\n"
+    "            browser.close()\n"
+    "    print(json.dumps({'channel': candidate, 'version': version}))\n"
+    "    raise SystemExit(0)\n"
+    "except Exception as exc:\n"
+    "    print(str(exc).strip() or type(exc).__name__, file=sys.stderr)\n"
+    "    raise SystemExit(1)\n"
 )
 
 HOST_PLAYWRIGHT_HINTS = {
@@ -356,6 +357,9 @@ def check_playwright(
     host: str | None = None,
     channel: str | None = None,
     browser_channel: str | None = None,
+    *,
+    launch_timeout_ms: int = BROWSER_LAUNCH_TIMEOUT_MS,
+    probe_timeout: float = BROWSER_PROBE_TIMEOUT_SECONDS,
 ) -> CheckResult:
     if python_cmd is None:
         return CheckResult(
@@ -384,81 +388,79 @@ def check_playwright(
         if browser_channel is not None
         else [None, *SUPPORTED_BROWSER_CHANNELS]
     )
-    chromium_probe = run_command(
-        [python_cmd, "-c", BROWSER_PROBE_SCRIPT, json.dumps(candidates)],
-        timeout=10,
-    )
-    if chromium_probe.returncode == 0:
-        try:
-            payload = json.loads(chromium_probe.stdout.strip())
-        except json.JSONDecodeError:
-            version = chromium_probe.stdout.strip()
-            return CheckResult(
-                name="Playwright PNG export readiness",
-                status=PASS,
-                message=f"Playwright is installed and Chromium {version} launches for PNG export.",
-            )
-        selected = payload.get("channel")
-        version = str(payload.get("version") or "").strip()
-        prior_errors = payload.get("errors") or []
-        if selected is None:
-            return CheckResult(
-                name="Playwright PNG export readiness",
-                status=PASS,
-                message=f"Playwright is installed and Chromium {version} launches for PNG export.",
-            )
-        default_err = next(
-            (entry.get("error") for entry in prior_errors if entry.get("channel") is None),
-            None,
+    prior_errors: list[tuple[str | None, str]] = []
+    for candidate in candidates:
+        spec = json.dumps({"channel": candidate, "timeout_ms": launch_timeout_ms})
+        chromium_probe = run_command(
+            [python_cmd, "-c", BROWSER_PROBE_SCRIPT, spec],
+            timeout=probe_timeout,
         )
-        if default_err:
-            message = (
-                f"Playwright is installed and installed browser channel {selected!r} ({version}) "
-                f"launches for PNG export (use --channel {selected} with export_png.py; "
-                f"default bundled Chromium failed: {default_err})."
+        if chromium_probe.returncode == 0:
+            raw_stdout = chromium_probe.stdout.strip()
+            try:
+                payload = json.loads(raw_stdout)
+            except json.JSONDecodeError:
+                selected = candidate
+                version = raw_stdout
+            else:
+                selected = payload.get("channel", candidate)
+                version = str(payload.get("version") or "").strip()
+            if selected is None:
+                return CheckResult(
+                    name="Playwright PNG export readiness",
+                    status=PASS,
+                    message=f"Playwright is installed and Chromium {version} launches for PNG export.",
+                )
+            if prior_errors:
+                prior_summary = "; ".join(
+                    f"{'default bundled Chromium' if ch is None else repr(ch)} failed: {err}"
+                    for ch, err in prior_errors
+                )
+                message = (
+                    f"Playwright is installed and installed browser channel {selected!r} ({version}) "
+                    f"launches for PNG export (use --channel {selected} with export_png.py; "
+                    f"{prior_summary})."
+                )
+            else:
+                message = (
+                    f"Playwright is installed and browser channel {selected!r} ({version}) "
+                    f"launches for PNG export (use --channel {selected} with export_png.py)."
+                )
+            return CheckResult(
+                name="Playwright PNG export readiness",
+                status=PASS,
+                message=message,
             )
-        else:
-            message = (
-                f"Playwright is installed and browser channel {selected!r} ({version}) "
-                f"launches for PNG export (use --channel {selected} with export_png.py)."
-            )
+
+        err_detail = chromium_probe.stderr.strip() or (
+            f"browser channel {candidate!r} could not be launched"
+            if candidate is not None
+            else "Chromium could not be launched"
+        )
+        prior_errors.append((candidate, err_detail))
+
+    if browser_channel is not None:
+        detail = prior_errors[0][1] if prior_errors else "browser could not be launched"
         return CheckResult(
             name="Playwright PNG export readiness",
-            status=PASS,
-            message=message,
+            status=WARN,
+            message=(
+                f"Playwright is installed but browser channel {browser_channel!r} "
+                f"is not ready: {detail}"
+            ),
+            fix=playwright_fix(
+                host,
+                channel,
+                "Verify the requested browser channel is installed or provision an "
+                "approved browser for the existing Playwright installation, then "
+                "re-run this check.",
+            ),
         )
 
-    raw_stderr = chromium_probe.stderr.strip()
-    detail = raw_stderr or "Chromium could not be launched"
-    try:
-        err_payload = json.loads(raw_stderr)
-    except json.JSONDecodeError:
-        err_payload = None
-    if isinstance(err_payload, dict) and isinstance(err_payload.get("errors"), list):
-        entries = err_payload["errors"]
-        if browser_channel is not None and entries:
-            detail = str(entries[0].get("error") or detail)
-            return CheckResult(
-                name="Playwright PNG export readiness",
-                status=WARN,
-                message=(
-                    f"Playwright is installed but browser channel {browser_channel!r} "
-                    f"is not ready: {detail}"
-                ),
-                fix=playwright_fix(
-                    host,
-                    channel,
-                    "Verify the requested browser channel is installed or provision an "
-                    "approved browser for the existing Playwright installation, then "
-                    "re-run this check.",
-                ),
-            )
-        parts = []
-        for entry in entries:
-            label = entry.get("channel") or "default bundled Chromium"
-            parts.append(f"{label}: {entry.get('error')}")
-        if parts:
-            detail = "; ".join(parts)
+    detail = "; ".join(
+        f"{'default bundled Chromium' if ch is None else ch}: {err}"
+        for ch, err in prior_errors
+    ) or "Chromium could not be launched"
 
     return CheckResult(
         name="Playwright PNG export readiness",

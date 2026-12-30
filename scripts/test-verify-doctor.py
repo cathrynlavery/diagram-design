@@ -701,7 +701,7 @@ def main() -> int:
             )
             check = verify.check_playwright(sys.executable)
             expect_status(check, verify.PASS, "chrome")
-            for needle in ("chrome-131", "--channel chrome", "default unavailable"):
+            for needle in ("chrome-131", "--channel chrome", "default unavailable", "msedge unavailable"):
                 if needle not in check.message:
                     raise AssertionError(f"chrome fallback message missing {needle!r}: {check.message}")
             if closed_path.read_text() != "closed:chrome-131":
@@ -750,6 +750,70 @@ def main() -> int:
             if channel_log.read_text().splitlines() != ["chrome"] or closed_path.exists():
                 raise AssertionError(f"explicit failing channel must not fall back: {channel_log.read_text()!r}")
             print("OK: explicit --channel probes only the requested channel and never silently falls back")
+
+            # Slow failing probes for default bundled Chromium and msedge must each
+            # get their own bounded subprocess budget so a working chrome channel
+            # still launches and both earlier failure errors remain visible.
+            channel_log.unlink()
+            touch(
+                fake_package / "sync_api.py",
+                "import time\n" + channel_api.replace(
+                    "__BODY__",
+                    "if channel is None:\n"
+                    "            time.sleep(0.9)\n"
+                    "            raise RuntimeError('default launch timed out')\n"
+                    "        if channel == 'msedge':\n"
+                    "            time.sleep(0.9)\n"
+                    "            raise RuntimeError('msedge launch timed out')\n"
+                    "        if channel == 'chrome':\n"
+                    "            return Browser('chrome-132')\n"
+                    "        raise RuntimeError(f'{channel} unavailable')",
+                ),
+            )
+            check = verify.check_playwright(sys.executable, probe_timeout=1.5)
+            expect_status(check, verify.PASS, "chrome-132")
+            for needle in (
+                "--channel chrome",
+                "default launch timed out",
+                "msedge launch timed out",
+            ):
+                if needle not in check.message:
+                    raise AssertionError(
+                        f"slow-fallback message missing {needle!r}: {check.message}"
+                    )
+            if closed_path.read_text() != "closed:chrome-132":
+                raise AssertionError("chrome browser was not closed after slow fallback")
+            print("OK: slow failed bundled and msedge launches still reach working chrome and keep earlier errors")
+
+            # Hard-hung earlier probes that hit the subprocess timeout are killed
+            # independently so a later working channel still succeeds with timeout diagnostics kept.
+            channel_log.unlink()
+            closed_path.unlink()
+            touch(
+                fake_package / "sync_api.py",
+                "import time\n" + channel_api.replace(
+                    "__BODY__",
+                    "if channel in (None, 'msedge'):\n"
+                    "            time.sleep(10)\n"
+                    "        if channel == 'chrome':\n"
+                    "            return Browser('chrome-133')\n"
+                    "        raise RuntimeError(f'{channel} unavailable')",
+                ),
+            )
+            check = verify.check_playwright(sys.executable, probe_timeout=1.0)
+            expect_status(check, verify.PASS, "chrome-133")
+            for needle in (
+                "--channel chrome",
+                "default bundled Chromium failed: Command timed out",
+                "'msedge' failed: Command timed out",
+            ):
+                if needle not in check.message:
+                    raise AssertionError(
+                        f"hung-fallback message missing {needle!r}: {check.message}"
+                    )
+            if closed_path.read_text() != "closed:chrome-133":
+                raise AssertionError("chrome browser was not closed after hung-probe fallback")
+            print("OK: timed-out bundled and msedge probes still fall back to working chrome with diagnostics kept")
 
             touch(fake_package / "__init__.py", "raise ModuleNotFoundError('playwright unavailable')\n")
             expect_status(verify.check_playwright(sys.executable), verify.WARN,
