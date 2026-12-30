@@ -66,7 +66,7 @@ def main() -> int:
                 raise AssertionError(f"missing semantic router was accepted: {errors}")
             print("OK: missing semantic-pattern router link is rejected")
 
-            # Dropping one of the nine named patterns must be rejected.
+            # Dropping one of the ten named patterns must be rejected.
             missing_pattern = scratch / "missing-pattern.md"
             missing_pattern.write_text(
                 original_skill.read_text(encoding="utf-8").replace(
@@ -101,25 +101,76 @@ def main() -> int:
                 raise AssertionError(f"missing lifecycle route was accepted: {errors}")
             print("OK: missing lifecycle phase-map route is rejected")
 
-            # The byte cap is inclusive and measures LF-normalized bytes, so a
+            # The problem-investigation route must remain discoverable.
+            missing_problem = scratch / "missing-problem-investigation.md"
+            missing_problem.write_text(
+                original_skill.read_text(encoding="utf-8").replace(
+                    "**Problem-investigation decomposition** → Dependency graph",
+                    "**Problem decomposition** → Dependency graph",
+                ),
+                encoding="utf-8",
+            )
+            module.SKILL = missing_problem
+            errors = module.verify_markdown()
+            if not any(
+                "does not route semantic pattern: Problem-investigation decomposition"
+                in error
+                for error in errors
+            ):
+                raise AssertionError(
+                    f"missing problem-investigation route was accepted: {errors}"
+                )
+            print("OK: missing problem-investigation route is rejected")
+
+            missing_route = scratch / "missing-route-strip.md"
+            missing_route.write_text(
+                original_skill.read_text(encoding="utf-8").replace(
+                    "**Route strip** → Timeline", "Timeline"
+                ), encoding="utf-8",
+            )
+            module.SKILL = missing_route
+            errors = module.verify_markdown()
+            if not any("does not route semantic pattern: Route strip" in e for e in errors):
+                raise AssertionError(f"missing Route strip route was accepted: {errors}")
+
+            # The context-map route must remain discoverable from SKILL.md.
+            missing_context_map = scratch / "missing-context-map.md"
+            missing_context_map.write_text(
+                original_skill.read_text(encoding="utf-8").replace(
+                    "**Context map** → Architecture",
+                    "**Domain map** → Architecture",
+                ),
+                encoding="utf-8",
+            )
+            module.SKILL = missing_context_map
+            errors = module.verify_markdown()
+            if not any(
+                "does not route semantic pattern: Context map" in error
+                for error in errors
+            ):
+                raise AssertionError(f"missing context-map route was accepted: {errors}")
+            print("OK: missing context-map route is rejected")
+
+            # The body cap (frontmatter excluded) is inclusive and LF-normalized, so a
             # checkout with core.autocrlf=true measures the same as the
             # committed file (#246). Pad the real SKILL.md after its final
             # newline so every other check still reads the shipped content,
             # and run each boundary with LF and CRLF line endings.
             skill_bytes = original_skill.read_bytes().replace(b"\r\n", b"\n")
-            if len(skill_bytes) > 40_000:
+            body_size = len(skill_bytes.split(b"\n---\n", 1)[1])
+            if body_size > 24_000:
                 raise AssertionError(
-                    f"shipped SKILL.md is already {len(skill_bytes)} bytes; "
-                    "the boundary cases need it at or under 40000"
+                    f"shipped SKILL.md body is already {body_size} bytes; "
+                    "the boundary cases need it at or under 24000"
                 )
             if skill_bytes.count(b"\n") < 100:
                 raise AssertionError("shipped SKILL.md has too few lines to test CRLF")
             for size, expected in (
                 (None, []),
-                (40_000, []),
-                (40_001, ["SKILL.md exceeds 40000 bytes: 40001 bytes"]),
+                (24_000, []),
+                (24_001, ["SKILL.md body exceeds 24000 bytes: 24001 bytes"]),
             ):
-                lf = skill_bytes if size is None else skill_bytes + b" " * (size - len(skill_bytes))
+                lf = skill_bytes if size is None else skill_bytes + b" " * (size - body_size)
                 for label, content in (("LF", lf), ("CRLF", lf.replace(b"\n", b"\r\n"))):
                     padded = scratch / f"skill-{size}-{label}.md"
                     padded.write_bytes(content)
@@ -127,20 +178,20 @@ def main() -> int:
                     errors = module.verify_markdown()
                     if errors != expected:
                         raise AssertionError(
-                            f"SKILL.md byte cap, {label}, "
-                            f"{size or 'shipped'} normalized bytes: expected {expected}, got {errors}"
+                            f"SKILL.md body cap, {label}, "
+                            f"{size or 'shipped'} normalized body bytes: expected {expected}, got {errors}"
                         )
             # Mixed endings normalize the same way and still fail past the cap.
-            over = skill_bytes + b" " * (40_001 - len(skill_bytes))
+            over = skill_bytes + b" " * (24_001 - body_size)
             head, tail = over[: len(over) // 2], over[len(over) // 2 :]
             mixed = scratch / "skill-mixed.md"
             mixed.write_bytes(head.replace(b"\n", b"\r\n") + tail)
             module.SKILL = mixed
-            if module.verify_markdown() != ["SKILL.md exceeds 40000 bytes: 40001 bytes"]:
+            if module.verify_markdown() != ["SKILL.md body exceeds 24000 bytes: 24001 bytes"]:
                 raise AssertionError(f"mixed line endings loosened the cap: {module.verify_markdown()}")
             print(
-                "OK: SKILL.md passes at 40000 LF-normalized bytes and is rejected at "
-                "40001, with LF, CRLF, and mixed line endings alike"
+                "OK: SKILL.md body passes at 24000 LF-normalized bytes and is rejected at "
+                "24001, with LF, CRLF, and mixed line endings alike"
             )
 
             # The repository pins SKILL.md to LF, so the committed file is what

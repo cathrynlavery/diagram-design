@@ -111,6 +111,7 @@ class Scene:
     name: str
     nodes: list[Node] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
+    edge_boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
     discarded: dict[str, int] = field(
         default_factory=lambda: {
             "freedraw_strokes": 0,
@@ -149,6 +150,18 @@ def text_label(element: dict[str, Any]) -> str:
     return clean_label(original if isinstance(original, str) and original else element.get("text"))
 
 
+def _finite(value: Any, key: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    try:
+        parsed = float(value)
+    except OverflowError:
+        _fail(f"invalid geometry: {key} is out of range")
+    if not math.isfinite(parsed):
+        _fail(f"invalid geometry: {key} must be finite")
+    return parsed
+
+
 def _num(element: dict[str, Any], key: str) -> float:
     """A geometry field as a finite float; absent or non-numeric reads as 0.
 
@@ -157,16 +170,72 @@ def _num(element: dict[str, Any], key: str) -> float:
     digest's integer formatting, as an uncaught OverflowError or ValueError
     rather than the promised exit-2 diagnostic. Reject them here instead.
     """
-    value = element.get(key, 0)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0.0
-    try:
-        value = float(value)
-    except OverflowError:
-        _fail(f"invalid geometry: {key} is out of range")
-    if not math.isfinite(value):
-        _fail(f"invalid geometry: {key} must be finite")
-    return value
+    return _finite(element.get(key, 0), key)
+
+
+def _edge_bounds(element: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    """Return scene-space bounding box (x0, y0, x1, y1) for a line/arrow element."""
+    x = _num(element, "x")
+    y = _num(element, "y")
+    angle = _num(element, "angle")
+    raw_points = element.get("points")
+    coords: list[tuple[float, float]] = []
+    if isinstance(raw_points, list):
+        for point in raw_points:
+            if (
+                isinstance(point, (list, tuple))
+                and len(point) >= 2
+                and not isinstance(point[0], bool)
+                and not isinstance(point[1], bool)
+                and isinstance(point[0], (int, float))
+                and isinstance(point[1], (int, float))
+            ):
+                px = x + _finite(point[0], "point.x")
+                py = y + _finite(point[1], "point.y")
+                if not (math.isfinite(px) and math.isfinite(py)):
+                    _fail("invalid geometry: bounding box overflow")
+                coords.append((px, py))
+    if len(coords) < 2:
+        # Match Excalidraw's two-endpoint restoration fallback when fewer than two
+        # valid points are present, preserving signed width and height.
+        w = _num(element, "width")
+        h = _num(element, "height")
+        if not (w or h):
+            return None
+        end_x = x + w
+        end_y = y + h
+        if not (math.isfinite(end_x) and math.isfinite(end_y)):
+            _fail("invalid geometry: bounding box overflow")
+        coords = [(x, y), (end_x, end_y)]
+    min_x = min(p[0] for p in coords)
+    max_x = max(p[0] for p in coords)
+    min_y = min(p[1] for p in coords)
+    max_y = max(p[1] for p in coords)
+    if angle:
+        cx = min_x + (max_x - min_x) / 2.0
+        cy = min_y + (max_y - min_y) / 2.0
+        cos_a = math.cos(angle)
+        sin_a = math.sin(angle)
+        if abs(cos_a) < 1e-12:
+            cos_a = 0.0
+        if abs(sin_a) < 1e-12:
+            sin_a = 0.0
+        rotated = [
+            (
+                cx + (px - cx) * cos_a - (py - cy) * sin_a,
+                cy + (px - cx) * sin_a + (py - cy) * cos_a,
+            )
+            for px, py in coords
+        ]
+        min_x = min(p[0] for p in rotated)
+        max_x = max(p[0] for p in rotated)
+        min_y = min(p[1] for p in rotated)
+        max_y = max(p[1] for p in rotated)
+    if not all(math.isfinite(v) for v in (min_x, min_y, max_x, max_y)):
+        _fail("invalid geometry: bounding box overflow")
+    if max_x == min_x and max_y == min_y:
+        return None
+    return (min_x, min_y, max_x, max_y)
 
 
 def load_scene_data(path: Path) -> dict[str, Any]:
@@ -358,6 +427,9 @@ def parse_scene(path: Path, document: dict[str, Any]) -> Scene:
         )
         points = element.get("points")
         waypoints = max(len(points) - 2, 0) if isinstance(points, list) else 0
+        edge_box = _edge_bounds(element)
+        if edge_box is not None:
+            scene.edge_boxes.append(edge_box)
         scene.edges.append(
             Edge(
                 id=element["id"],
@@ -557,6 +629,7 @@ def _escape_table(text: str) -> str:
 
 def scene_bounds(scene: Scene) -> tuple[float, float, float, float]:
     boxes = [(n.x, n.y, n.x + n.w, n.y + n.h) for n in scene.nodes if n.w and n.h]
+    boxes.extend(scene.edge_boxes)
     if any(not math.isfinite(value) for box in boxes for value in box):
         _fail("invalid geometry: bounding box overflow")
     if not boxes:
@@ -587,12 +660,16 @@ def digest(path: Path, scene: Scene, max_rows: int) -> str:
     out.append("")
     out.append(f"## Scene — {_escape_inline(scene.name)}")
     out.append("")
-    out.append(
-        f"- source canvas: {int(x1 - x0)}×{int(y1 - y0)} px "
-        f"(aspect {((x1 - x0) / (y1 - y0)):.2f})"
-        if y1 > y0
-        else "- source canvas: empty"
-    )
+    if y1 > y0:
+        canvas_line = (
+            f"- source canvas: {int(x1 - x0)}×{int(y1 - y0)} px "
+            f"(aspect {((x1 - x0) / (y1 - y0)):.2f})"
+        )
+    elif x1 > x0:
+        canvas_line = f"- source canvas: {int(x1 - x0)}×0 px"
+    else:
+        canvas_line = "- source canvas: empty"
+    out.append(canvas_line)
     out.append(
         f"- nodes: {info['nodes_total']} total / {info['nodes_drawable']} drawable "
         f"/ {info['containers']} containers, depth {info['max_depth']}"
