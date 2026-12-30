@@ -291,8 +291,16 @@ def main() -> int:
         scaled = re.sub(r'data-unit-max="24"', 'data-unit-max="24000000"',
                         re.sub(r'data-unit-(?:legend-)?value="([1-9]\d*)"',
                                lambda m: f'{m.group(0).split("=")[0]}="{int(m.group(1)) * 1000000}"', source))
+        ink = re.search(r"--ink:(#[0-9a-f]{6})", source).group(1)
+        one_col = re.sub(r'\s*<circle[^>]*data-unit-col="[1-7]"[^>]*/>', "", source).replace('data-unit-columns="8"', 'data-unit-columns="1"', 1)
+        one_row = re.sub(r'\s*<circle[^>]*data-unit-row="[1-6]"[^>]*/>', "", source).replace('data-unit-rows="7"', 'data-unit-rows="1"', 1)
         cases.extend([
             (f"{path.name} valid", source, None),
+            (f"{path.name} one column does not crash", one_col, "columns (1) must be 2..16"),
+            (f"{path.name} one row does not crash", one_row, "rows (1) must be 2..10"),
+            (f"{path.name} stroked filled cell", source.replace('data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65"', f'data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65" stroke="{ink}" stroke-width="2"', 1), "stroke"),
+            (f"{path.name} inherited stroke on filled cell", source.replace(f'<circle data-unit-cell="filled" data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65" fill="{ink}"/>', f'<g stroke="{ink}" stroke-width="2"><circle data-unit-cell="filled" data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65" fill="{ink}"/></g>', 1), "stroke"),
+            (f"{path.name} stroked legend circle", source.replace('data-unit-legend-value="4" cx="48" cy="388" r="5.31"', f'data-unit-legend-value="4" cx="48" cy="388" r="5.31" stroke="{ink}" stroke-width="2"', 1), "stroke"),
             (f"{path.name} broken area scale", source.replace('data-unit-value="14" cx="624" cy="146" r="9.93"', 'data-unit-value="14" cx="624" cy="146" r="14.00"', 1), "area-proportional"),
             (f"{path.name} large-value broken area scale", scaled.replace('data-unit-value="1000000" cx="488" cy="110" r="2.65"', 'data-unit-value="1000000" cx="488" cy="110" r="7.95"', 1), "area-proportional"),
             (f"{path.name} uneven pitch", source.replace('cx="896"', 'cx="910"'), "uniform pitch"),

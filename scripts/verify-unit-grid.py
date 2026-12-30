@@ -389,7 +389,7 @@ class Presentation(TokenizerComments, HTMLParser):
                 self.axis_label(axis_attr, tag, tag_attrs, target)
                 self.active_axis.append((tag, axis_attr, tag_attrs[axis_attr], []))
         if tag == "circle" and "data-unit-legend-value" in tag_attrs and self.open:
-            self.legend_circles.append(tag_attrs)
+            self.legend_circle(tag_attrs)
 
     def label(self, name: str, tag: str, attributes: dict[str, str]) -> None:
         """A printed value counts only as visible text inside the chart, held to the cells' rules."""
@@ -430,11 +430,30 @@ class Presentation(TokenizerComments, HTMLParser):
             fill = fill if fill is not None else element.get("fill")
         target.append((attributes[name], fill, attributes))
 
+    def legend_circle(self, attributes: dict[str, str]) -> None:
+        chain = self.open + [("circle", attributes)]
+        stroke = stroke_width = stroke_opacity = None
+        for _, element in reversed(chain):
+            element_style = declarations(element.get("style"))
+            own = {name: element_style.get(name) or element.get(name)
+                   for name in ("stroke", "stroke-width", "stroke-opacity")}
+            own = {name: value for name, value in own.items()
+                   if value is not None and value.strip().lower() != "inherit"}
+            stroke = stroke if stroke is not None else own.get("stroke")
+            stroke_width = stroke_width if stroke_width is not None else own.get("stroke-width")
+            stroke_opacity = stroke_opacity if stroke_opacity is not None else own.get("stroke-opacity")
+        self.legend_circles.append({
+            **attributes,
+            "_stroke": stroke or "",
+            "_stroke_width": stroke_width or "",
+            "_stroke_opacity": stroke_opacity or "",
+        })
+
     def cell(self, cell_tag: str, attributes: dict[str, str], style: dict[str, str]) -> None:
         index = attributes.get("data-unit-index") or f"{attributes.get('data-unit-row')},{attributes.get('data-unit-col')}"
         chain = self.open + [(cell_tag, attributes)]
         hides: list[str] = []
-        fill = stroke = stroke_width = None
+        fill = stroke = stroke_width = stroke_opacity = None
         for depth, (tag, element) in enumerate(reversed(chain)):
             element_style = declarations(element.get("style"))
             hides += hidden_by(element, element_style)
@@ -451,11 +470,13 @@ class Presentation(TokenizerComments, HTMLParser):
                 if name in element:
                     self.errors.append(f"{name} on <{tag}> can change how unit cell {index} is painted")
             # The nearest declared fill, stroke and stroke-width win; inline style beats the attribute.
-            own = {name: element_style.get(name) or element.get(name) for name in ("fill", "stroke", "stroke-width")}
+            own = {name: element_style.get(name) or element.get(name)
+                   for name in ("fill", "stroke", "stroke-width", "stroke-opacity")}
             own = {name: value for name, value in own.items() if value is not None and value.strip().lower() != "inherit"}
             fill = fill if fill is not None else own.get("fill")
             stroke = stroke if stroke is not None else own.get("stroke")
             stroke_width = stroke_width if stroke_width is not None else own.get("stroke-width")
+            stroke_opacity = stroke_opacity if stroke_opacity is not None else own.get("stroke-opacity")
         if (stroke or "none").strip().lower() != "none":
             width = number(stroke_width, 1.0)
             if width is None or width > MAX_CELL_STROKE:
@@ -468,7 +489,13 @@ class Presentation(TokenizerComments, HTMLParser):
                     self.errors.append(f"unit cell {index} {name} {attributes.get(name)} rounds away its area; keep corner radii at or under a quarter of the cell")
         if "class" in attributes:
             self.errors.append(f"unit cell {index} class can attach stylesheet rules; use presentation attributes")
-        self.cells.append({**attributes, "_tag": cell_tag})
+        self.cells.append({
+            **attributes,
+            "_tag": cell_tag,
+            "_stroke": stroke or "",
+            "_stroke_width": stroke_width or "",
+            "_stroke_opacity": stroke_opacity or "",
+        })
         # SVG paints an element with no fill anywhere in its ancestry black.
         self.paints.append((index, attributes.get("data-unit-cell"), fill or "#000000", hides))
 
@@ -615,6 +642,20 @@ def check_later_drawables(path: Path, presentation: Presentation,
     return findings
 
 
+def has_visible_stroke(stroke: str | None, stroke_width: str | None, stroke_opacity: str | None) -> bool:
+    if (stroke or "none").strip().lower() in {"", "none", "transparent"}:
+        return False
+    width = number(stroke_width, 1.0) if (stroke_width or "").strip() else 1.0
+    if width is not None and width <= 0:
+        return False
+    raw_opacity = (stroke_opacity or "").strip()
+    if raw_opacity:
+        opacity = number(raw_opacity[:-1] if raw_opacity.endswith("%") else raw_opacity, 1.0)
+        if opacity is not None and opacity <= 0:
+            return False
+    return True
+
+
 def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]) -> list[str]:
     findings: list[str] = []
     try:
@@ -625,6 +666,7 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
         return [f"{path.name}: punch card must declare integer rows and columns and numeric data-unit-max"]
     if not (2 <= rows <= 10 and 2 <= columns <= 16):
         findings.append(f"{path.name}: punch card rows ({rows}) must be 2..10 and columns ({columns}) must be 2..16")
+        return findings
     if not math.isfinite(max_val) or max_val <= 0:
         findings.append(f"{path.name}: punch card data-unit-max must be finite and positive")
 
@@ -676,6 +718,8 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
         ys_by_row.setdefault(r_idx, set()).add(cy)
         bounds.append((cx - r, cy - r, cx + r, cy + r))
         if val > 0:
+            if has_visible_stroke(mark.get("_stroke"), mark.get("_stroke_width"), mark.get("_stroke_opacity")):
+                findings.append(f"{path.name}: filled punch card cell ({r_idx},{c_idx}) must not carry a stroke; strokes distort the encoded circle area")
             filled_radii.append((val, r))
             max_r = max(max_r, r)
         elif r > 2.5:
@@ -699,7 +743,7 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             elif (any(not math.isclose(dx, dxs[0], abs_tol=1e-4) for dx in dxs)
                   or any(not math.isclose(dy, dys[0], abs_tol=1e-4) for dy in dys)):
                 findings.append(f"{path.name}: punch card rows and columns must use uniform pitch")
-            elif max_r > min(dxs[0], dys[0]) * 0.45:
+            elif dxs and dys and max_r > min(dxs[0], dys[0]) * 0.45:
                 findings.append(f"{path.name}: maximum circle radius {max_r:g} is too large for grid pitch ({dxs[0]:g}x{dys[0]:g}); adjacent circles must not crowd")
 
     k_ref: float | None = None
@@ -718,6 +762,9 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             lr = number(lcircle.get("r"))
             if lval is None or lval <= 0 or lr is None or lr <= 0:
                 findings.append(f"{path.name}: size legend circle must have positive numeric value and radius")
+                break
+            if has_visible_stroke(lcircle.get("_stroke"), lcircle.get("_stroke_width"), lcircle.get("_stroke_opacity")):
+                findings.append(f"{path.name}: size legend circle must not carry a stroke; strokes distort the encoded circle area")
                 break
             if not math.isclose(lr, k_ref * math.sqrt(lval), rel_tol=0.03, abs_tol=0.05):
                 findings.append(f"{path.name}: size legend circle value {lval:g} radius {lr:g} does not match grid scale K={k_ref:g}")
