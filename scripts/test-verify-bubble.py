@@ -371,6 +371,19 @@ def run_cases(h: Harness) -> int:
         document(dark_accent, TICKS),
         r"one accent bubble max",
     )
+    for stroke in ("rgb(191, 69, 32)", "RGB(240,138,89)", "rgba(191,69,32,0.8)",
+                   "rgba(191,69,32.0,0.8)", "rgb(240.0, 138.00, 89.0)"):
+        h.expect_only_one(
+            "%s counts as a second accent" % stroke,
+            document(honest_block(), bubble("Rogue", 250, 2.5, 16, stroke=stroke), TICKS),
+            r"bubble 'Rogue' also carries the accent stroke",
+        )
+    for stroke in ("rgb(191,69,33)", "rgb(240,138,89.5)", "rgba(191,69,32.5,0.8)",
+                   "rgb(240,69,32)"):
+        h.expect_clean(
+            "%s is not an accent" % stroke,
+            document(honest_block(), bubble("Rogue", 250, 2.5, 16, stroke=stroke), TICKS),
+        )
 
     # ── Label lies ────────────────────────────────────────────────────────
     h.expect_clean(

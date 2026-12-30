@@ -26,16 +26,21 @@ Exit: 0 all pass, 1 a case failed.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "scripts/verify-sankey.py"
+checker_main = runpy.run_path(str(CHECKER))["main"]
 ASSETS = ROOT / "skills/diagram-design/assets"
 GOOD = ASSETS / "example-sankey.html"
 REFERENCE = ROOT / "skills/diagram-design/references/type-sankey.md"
@@ -70,8 +75,13 @@ def invoke(argv: list[str]) -> tuple[int, str]:
     return result.returncode, (result.stdout or "") + (result.stderr or "")
 
 
-def run(*paths: Path) -> tuple[int, str]:
-    return invoke([sys.executable, str(CHECKER), *(str(p) for p in paths)])
+def run(path: Path) -> tuple[int, str]:
+    """Reuse the checker for mutations. The pristine and --all cases exercise the CLI."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with patch.object(sys, "argv", [str(CHECKER), str(path)]):
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = checker_main()
+    return code, stdout.getvalue() + stderr.getvalue()
 
 
 def write(directory: Path, name: str, source: str) -> Path:
@@ -122,7 +132,7 @@ def main() -> int:
         directory = Path(raw)
 
         # 1. The shipped example must pass untouched.
-        code, output = run(GOOD)
+        code, output = invoke([sys.executable, str(CHECKER), str(GOOD)])
         if code != 0:
             failures.append(f"clean example was rejected: {output.strip()}")
         else:

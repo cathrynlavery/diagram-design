@@ -1,0 +1,14 @@
+%% Feature merges to main, then release/1.2 is cut from the next main commit.
+gitGraph LR:
+    commit id: "init" tag: "v0.1.0"
+    branch feature
+    commit id: "feat" msg: "Add billing"
+    checkout main
+    merge feature id: "m-feat"
+    commit id: "base" msg: "Open release window"
+    branch release/1.2
+    commit id: "rel" msg: "Cut release branch"
+    cherry-pick id: "feat" tag: "hotfix"
+    commit id: "ship" tag: "v1.2.0" type: HIGHLIGHT msg: "Tagged release"
+    checkout main
+    merge release/1.2 id: "m-rel" type: HIGHLIGHT

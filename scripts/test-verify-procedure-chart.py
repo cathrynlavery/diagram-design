@@ -9,7 +9,9 @@ that names it. Existing diagrams must stay untouched by the new vocabulary.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 from dataclasses import replace
 import json
 import re
@@ -17,9 +19,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
+VERIFIER = SCRIPTS / "verify-procedure-chart.py"
 ASSETS = ROOT / "skills/diagram-design/assets"
 EXAMPLE = ASSETS / "example-procedure-chart.html"
 FULL = ASSETS / "example-procedure-chart-full.html"
@@ -35,9 +39,35 @@ def load(name: str, path: Path):
     return module
 
 
-verify = load("verify_procedure_chart", SCRIPTS / "verify-procedure-chart.py")
+verify = load("verify_procedure_chart", VERIFIER)
 build = load("build_procedure_chart_examples", SCRIPTS / "build-procedure-chart-examples.py")
 failures: list[str] = []
+
+
+def invoke_cli(
+    flag: list[str], fixture: Path, *, use_subprocess: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Reuse verify.main() for individual mutations; keep subprocess CLI checks where requested."""
+    argv = [str(VERIFIER), *flag, str(fixture)]
+    if use_subprocess:
+        return subprocess.run(
+            [sys.executable, *argv],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with patch.object(sys, "argv", argv):
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                code = verify.main()
+            except SystemExit as exc:
+                if exc.code is None:
+                    code = 0
+                elif isinstance(exc.code, int):
+                    code = int(exc.code)
+                else:
+                    print(exc.code, file=stderr)
+                    code = 1
+    return subprocess.CompletedProcess([sys.executable, *argv], code, stdout.getvalue(), stderr.getvalue())
 
 
 def run(source: str) -> list[str]:
@@ -319,7 +349,7 @@ def fictional_packet_regressions() -> None:
     match = verify.SVG_RE.search(source)
     assert match is not None
 
-    def case(name, change=None, needle=None, rewrite=lambda s: s):
+    def case(name, change=None, needle=None, rewrite=lambda s: s, *, use_subprocess: bool = False):
         svg = verify.ET.fromstring(match.group())
         blocks = {e.get("data-block-id"): e for e in svg.iter() if e.get("data-block-id")}
         marker = next(e for e in svg.iter() if verify.local(e.tag) == "marker")
@@ -332,10 +362,7 @@ def fictional_packet_regressions() -> None:
             fixture = Path(tmp) / path.name
             fixture.write_text(markup, encoding="utf-8")
             for flag in ([], ["--registry"]):
-                result = subprocess.run(
-                    [sys.executable, str(SCRIPTS / "verify-procedure-chart.py"), *flag, str(fixture)],
-                    capture_output=True, text=True, encoding="utf-8",
-                )
+                result = invoke_cli(flag, fixture, use_subprocess=use_subprocess)
                 if needle is not None:
                     if result.returncode != 1 or needle not in result.stderr or result.stdout:
                         failures.append(f"{name} {flag}: expected {needle!r}; got {result}")
@@ -372,7 +399,7 @@ def fictional_packet_regressions() -> None:
         group = verify.ET.SubElement(marker, ns + "g", {"stroke": "#26323c", "fill": "none"})
         verify.ET.SubElement(group, ns + "path", {"d": "M 0,0 L 8,3 L 0,6"})
 
-    case("fictional packet valid with filled arrowhead")
+    case("fictional packet valid with filled arrowhead", use_subprocess=True)
     case("rotated diamond start", lambda b, m, f: reorder(b["pkt-inspected"], (1, 2, 3, 0)))
     case("reversed diamond winding", lambda b, m, f: reorder(b["pkt-inspected"], (3, 2, 1, 0)))
     case("crossing diamond edges", lambda b, m, f: reorder(b["pkt-inspected"], (0, 2, 1, 3)),
@@ -411,11 +438,67 @@ def fictional_packet_regressions() -> None:
     case("optional flow artifact omitted", lambda b, m, f: f.attrib.pop("data-proc-artifact"))
 
 
+def stylesheet_regressions() -> None:
+    source = EXAMPLE.read_text(encoding="utf-8")
+    for label, rule, needle in (
+        ("stylesheet display none hides symbol", "[data-proc-symbol] { display: none; }", "display:"),
+        ("stylesheet display var hides symbol", "[data-proc-symbol] { display: var(--hide); }", "display:"),
+        ("stylesheet transform moves symbol", "[data-proc-symbol] { transform: translate(60px, 0); }", "transform"),
+        ("stylesheet opacity zero hides symbol", "[data-proc-symbol] { opacity: 0; }", "opacity"),
+        ("escaped stylesheet opacity hides symbol", r"[data-proc-symbol] { op\61city: 0; }", "escaped CSS property"),
+        ("quoted comment markers cannot hide opacity rule",
+         '.a::before { content: "/*" } [data-proc-symbol] { opacity: 0 } .b::after { content: "*/" }', "opacity"),
+        ("nested CSS parent declaration before child rule",
+         "[data-proc-symbol] { opacity: 0; & rect { color: red; } }", "opacity"),
+        ("nested CSS parent declaration after child rule",
+         "[data-proc-symbol] { & rect { color: red; } opacity: 0; }", "opacity"),
+        ("escaped quote in selector cannot swallow opacity rule",
+         r'.a\" {} [data-proc-symbol] { opacity: 0 } .b" {}', "opacity"),
+        ("escaped brace in custom property cannot swallow opacity rule",
+         r'.a { --x:\{ } [data-proc-symbol] { opacity: 0 } .b {} }', "opacity"),
+        ("unclosed rule at EOF hides symbol",
+         "[data-proc-symbol] { opacity: 0", "opacity"),
+        ("broken string terminated by newline cannot hide opacity rule",
+         '.a { --note: "bad\n; } [data-proc-symbol] { opacity: 0 }', "opacity"),
+        ("unquoted URL with brace cannot swallow opacity rule",
+         "[data-proc-symbol] { --a: url(foo{bar); opacity: 0; }", "opacity"),
+    ):
+        mutated = once(source, "</style>", f"\n{rule}\n</style>")
+        expect(label, mutated, needle)
+    svg_entity = once(
+        source,
+        "</svg>",
+        "<style>[data-proc-symbol] { display: n&#111;ne; }</style></svg>",
+    )
+    expect("SVG style decodes HTML character references", svg_entity, "display:")
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "svg-entity.html"
+        p.write_text(svg_entity, encoding="utf-8")
+        try:
+            verify.registry(p)
+        except ValueError as exc:
+            if "display:" not in str(exc):
+                failures.append(f"registry() missed SVG style entity: {exc}")
+        else:
+            failures.append("registry() accepted hidden symbol via SVG style entity")
+    expect(
+        "unused custom property block with opacity stays opaque",
+        once(source, "</style>", "\n:root { --unused: { color: red; opacity: 0; }; }\n</style>"),
+        None,
+    )
+    expect(
+        "custom property with quoted semicolon before brace block stays opaque",
+        once(source, "</style>", '\n.x { --note: ";" { opacity: 0 }; }\n</style>'),
+        None,
+    )
+
+
 def main() -> int:
     symbols()
     mutations()
     review_regressions()
     fictional_packet_regressions()
+    stylesheet_regressions()
     for failure in failures:
         print(f"FAIL {failure}")
     if failures:

@@ -101,12 +101,25 @@ def main(argv: list[str]) -> int:
     print(f"Summary: {len(files)} file(s) checked, {failed} with problems, {len(empty)} pattern(s) matched nothing.")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with open(summary, "a", encoding="utf-8") as out:
+        with open(summary, "a", encoding="utf-8", errors="backslashreplace") as out:
             out.write("### Diagram checks\n\n| File | Problems |\n|---|---|\n")
             out.writelines(f"| `{cell(path.as_posix())}` | {count} |\n" for path, count in rows)
             out.writelines(f"| `{cell(pattern)}` | matched no files |\n" for pattern in empty)
     return 1 if failed or empty else 0
 
 
+def _configure_stdio_utf8() -> None:
+    """Emit UTF-8 on CLI stdout/stderr even when Windows selects a legacy codepage.
+
+    Uses ``backslashreplace`` so surrogateescape filenames under Linux ``LC_ALL=C``
+    still print cleanly instead of raising ``UnicodeEncodeError``.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 if __name__ == "__main__":
+    _configure_stdio_utf8()
     sys.exit(main(sys.argv[1:]))

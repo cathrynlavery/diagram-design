@@ -17,6 +17,9 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 | How defenses reduce risk and what risk remains | **Compensating security layers** | Layer stack |
 | Which sub-elements a system decomposes into, each independently citable and traced to its implementation | **Traceable block decomposition** | Tree |
 | How one subject progresses through phases, waits, retries, cancellation, and terminal outcomes | **Lifecycle phase map** | State Machine |
+| An agreed problem needs investigation questions, shared information dependencies and one integration decision | **Problem-investigation decomposition** | Dependency graph |
+| Where things sit along a linear asset, and how long each stretch is | **Route strip** | Timeline |
+| Which bounded contexts are upstream or downstream of each other, and how each side copes with that relationship | **Context map** | Architecture |
 
 ## 1. Fan-in queue / bottleneck
 
@@ -145,6 +148,57 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 **Static fallback:** Show the complete primary rail, every supporting state, both terminal outcomes, and all labeled transitions in one frame. Position and band labels must distinguish progress, interruption/recovery, and termination without relying on color.
 
 **Nearest visual type:** **State Machine**. Use **Sequence** when actor messages or request timing carry the story; use ordinary **State Machine** without this pattern when dense transition logic and guards matter more than one subject's progress.
+
+## 10. Problem-investigation decomposition
+
+**Selection triggers:** A problem statement has been agreed at a high level but is not yet researchable. The reader needs several investigation questions, at least one shared or converging information dependency, and one integration question that decides what evidence or test comes next. Use this when the dominant relationship is investigation dependency, not structure. If every question has exactly one informational parent and no findings converge, use [Tree](type-tree.md) directly.
+
+**Required primitives:** One visible normalized problem statement inside the SVG; 3-6 investigation questions with stable IDs; typed dependency arrows whose visible meaning is "findings needed by"; at least one question that consumes findings from more than one predecessor; one focal integration question; and visible known and unknown information in a `data-problem-annotations` strip, with separate `data-problem-information="known"` and `data-problem-information="unknown"` text bindings. Each connector must physically join its declared source and target boxes, with one arrowhead at the target. The shared dependency is what distinguishes this pattern from an issue tree. Keep proposed solutions outside the decomposition. Keeping the normalized problem inside the SVG preserves it in SVG, PNG and PDF exports.
+
+**Complexity budget:** At most 6 investigation questions plus one integration question, at most 9 dependency edges, at most 4 rank layers, no cycles, and one focal integration question. Apply Dependency graph's node, edge, connector and fan-in rules as well. Every investigation question must feed the integration question, directly or transitively. In this acyclic variant, the single focal integration node takes the accent role otherwise reserved for the cycle; all other nodes and edges remain neutral.
+
+**Anti-patterns:** A one-parent hierarchy with no shared or converging dependency; claiming MECE or exhaustive coverage without supplied evidence; solution options disguised as investigation questions; unlabelled links whose relationship is ambiguous; a cycle presented as investigation order; multiple integration questions competing for focus; inventing targets, baselines or findings to complete the frame.
+
+**Static fallback:** Show the normalized problem, every investigation question and dependency, the known and unknown annotations, and the integration question in one static frame. The arrow meaning remains visible without motion or colour alone.
+
+**Nearest visual type:** **Dependency graph**. It already owns ranked acyclic layers, directed edges and fan-in. This pattern specializes the semantics: findings travel from prerequisite questions to dependent questions, and investigation ends at one focal integration question. Use Tree directly for strict one-parent decomposition.
+
+The pattern can be produced by the calling agent from supplied problem material without an external APASES service. Bind each question and dependency with the `data-problem-*` contract checked by the installed `scripts/verify_problem_investigation.py`, and mark illustrative input explicitly.
+
+## 11. Route strip
+
+**Selection triggers:** A reader needs to locate sites and intermediate drops along one linear asset, compare span lengths or see exactly how much distance a break omits.
+
+**Required primitives:** Use one `data-grammar="route-strip"` root with a nonempty `data-route-strip` name, positive `data-total-m` and `data-scale-px-per-m`, a single `data-unit="m"` and `data-grid-tolerance="4"`.
+
+- Give each site an `id`. Draw each span as one 16px-high `<rect>` from the centre of `data-a` to the centre of `data-z` (site IDs). Record its full `data-length-m`, `data-install` and `data-basis`, even across a break. Print that length in a `<text data-span="A Z">` (the two site IDs) under the band. Installation is one of `buried`, `duct`, `aerial`, `surface`, `indoor`, `subsea`.
+- Record cumulative `data-pos-m` and snapped `data-cx` on sites, drops and ticks. Markers also carry `data-kind` and `data-basis`. Choose `measured`, `surveyed` or `estimated` for the basis. Draw estimated marks hollow.
+- Centre each end marker on `data-cx` in a 16×16 box. The six kinds are `terminal` (square), `station` (circle), `junction` (diamond), `enclosure` (vertical rectangle), `chamber` (hexagon) and `support` (triangle). The only additional kind is `drop`, a circle of `r=4` with a vertical hairline leader to the band. Ticks have no kind. Keep all bands and site markers on one row, and use only `g`, `rect`, `circle`, `polygon`, `line`, `text`, `title` and `desc` with plain coordinates and paint attributes (no `dx`, `transform`, `style` or `tspan`). Centre span labels and the omitted number with `text-anchor="middle"`. Draw the axis on the tick row, open only under a break. Every marker, drop and tick needs `data-pos-m`, and page CSS must not transform, resize or hide anything that could match content inside the strip.
+- Declare the omitted length in `data-axis-break`, its bounds in `data-from-m` and `data-to-m`, and its snapped centre in `data-cx`. Subtract omitted metres before scaling. Inside the break group, print the omitted length and draw an 8px paper mask with two slashes over both band and axis, after the bands in source order. Keep breaks strictly inside the route and apart from each other. Leave at least 16px to a site, 8px to a drop and 4px to a tick.
+
+**Complexity budget:** Up to 9 sites, 8 spans, 6 drops, 2 breaks and 1 coral element. Include a legend above two marker kinds. Split excess detail into an overview and individual spans.
+
+**Anti-patterns:** Equal spacing for unequal distances, silent compression, events at or inside a break, or estimates drawn as measured sites.
+
+**Static fallback:** Keep site IDs, span lengths, omission amounts and the hollow estimate key visible in print. In a repository checkout, `scripts/verify-route-strip.py` checks the contract.
+
+**Nearest visual type:** [Timeline](type-timeline.md).
+
+## 12. Context map
+
+**Selection triggers:** A Domain-Driven Design context map: the bounded contexts of a system and the relationships between their models and teams. The reader must see who is upstream and who is downstream in each relationship, how each side copes with it (Open Host Service and Published Language upstream, Conformist or Anticorruption Layer downstream), and which relationships are symmetric (Partnership, Shared Kernel). Use it for relationships between models and teams, not for runtime calls between deployed components (ordinary **Architecture**) or code imports (**Dependency graph**).
+
+**Required primitives:** One `rx=6` box per bounded context, with its name, its owning team, and a printed subdomain tier: `CORE`, `SUPPORTING`, `GENERIC` or `BIG BALL OF MUD`. The core domain is the only accent; the tier is always printed, so color never carries it alone. Orthogonal relationship lines with no arrowheads, because the chips carry the direction. A directed relationship (upstream-downstream or customer-supplier) has a chip at each end that prints the side and its roles: `U · OHS · PL`, `D · ACL`, `U · SUPPLIER`, `D · CUSTOMER`. A Partnership or Shared Kernel has one centered chip and no U/D. Upstream contexts sit above or left of their downstreams. Separate Ways is stated in the caption, never drawn as a line. A legend explains every chip in use. The abbreviations follow Context Mapper (CML), because DDD Crew, Vernon and CML do not draw the notation identically, and the roles obey CML's semantic rules: OHS and PL only upstream, CF and ACL only downstream and never together, no roles and no U/D on a symmetric relationship, no CF and no OHS in a customer-supplier relationship, and an ACL inside customer-supplier is a warning.
+
+**Machine-readable contract:** The SVG carries `data-diagram-type="context-map"`. Each context carries `data-context-id` and `data-subdomain` (`core`, `supporting`, `generic` or `mud`). Each relationship carries `data-cm-id` and `data-cm-rel` (`upstream-downstream`, `customer-supplier`, `partnership` or `shared-kernel`); a directed one adds `data-upstream`, `data-downstream`, `data-upstream-roles` and `data-downstream-roles`, a symmetric one adds `data-cm-a` and `data-cm-b`. Each chip carries `data-cm-chip` (its relationship's `data-cm-id`) and `data-cm-end` (`upstream`, `downstream` or `both`), and its text prints exactly the declared side and roles. `data-cm-*` attributes outside a context map are an error.
+
+**Complexity budget:** ≤8 contexts, ≤10 relationships, and ≤3 roles per relationship end, with one accent context. DDD Crew recommends small maps that each answer one question: split a larger landscape into several maps rather than shrinking chips or text.
+
+**Anti-patterns:** Arrowheads that duplicate or contradict the U/D chips; an ACL drawn at the upstream end, which tells the reader the wrong team owns the translation; OHS or PL on a downstream end; Conformist and ACL on the same end; U/D or roles on a Partnership or Shared Kernel; a Separate Ways line; tier encoded by color alone; several accented contexts; runtime calls or deployment topology drawn as context relationships; one map of the whole enterprise.
+
+**Static fallback:** This pattern is always static. Every context with its tier and team, every relationship with its chips, the legend, and any Separate Ways caption must be legible in one rendered frame.
+
+**Nearest visual type:** **Architecture**, which supplies the boxes, orthogonal connectors and spacing; this pattern types the two ends of each connector. Use **Dependency graph** when code dependencies, fan-in and cycles are the story, and pair a **Wardley map** when the reader also needs each context's evolution stage. Team maps (CML `ORGANIZATIONAL`), a Shared Kernel drawn as overlapping boxes, and downstream rights are out of scope.
 
 ## Composition rules
 

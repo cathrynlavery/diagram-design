@@ -55,6 +55,8 @@ import html
 import sys
 from pathlib import Path
 
+from css_property_scan import escaped_property_findings
+
 ROOT = Path(__file__).resolve().parent.parent
 ASSET_DIR = ROOT / "skills/diagram-design/assets"
 
@@ -342,15 +344,18 @@ def parse_text_labels(source: str, errors: list[str] | None = None) -> list[dict
 def check_file(path: Path) -> list[str]:
     errors: list[str] = []
     try:
-        source = path.read_text(encoding="utf-8")
+        raw_source = path.read_text(encoding="utf-8")
     except OSError as exc:
         return [f"{path.name}: cannot read: {exc}"]
 
+    for finding in escaped_property_findings(raw_source):
+        errors.append(f"{path.name}: {finding}")
+
     # Consume archived HTML comments before styles, while keeping HTML legacy
     # comment markers inside a live style's raw text available to the CSS guard.
-    styles = [match.group("body") for match in COMMENT_OR_STYLE_RE.finditer(source)
+    styles = [match.group("body") for match in COMMENT_OR_STYLE_RE.finditer(raw_source)
               if match.group("body") is not None]
-    source = COMMENT_RE.sub("", source)
+    source = COMMENT_RE.sub("", raw_source)
 
     # CSS-moves-geometry check.
     for style_body in styles:
