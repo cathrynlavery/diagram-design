@@ -57,7 +57,7 @@ OUTPUT_NAME = "diagram-design-claude-skill.zip"
 # checked 2026-11-19 (Agent Skills overview, skills-guide, "How to create
 # custom skills") do not state this number.
 HOST_FILE_LIMIT = 200
-FILE_COUNT_MARGIN = 15
+FILE_COUNT_MARGIN = 10
 MAX_FILES = HOST_FILE_LIMIT - FILE_COUNT_MARGIN
 
 # The Skills guide requires an upload under 30 MB.

@@ -17,19 +17,27 @@ Requires Playwright (and Chromium); skips browser cases otherwise, matching
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import zlib
+from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPORT_PDF = ROOT / "skills/diagram-design/scripts/export_pdf.py"
+LINT_RENDER = ROOT / "scripts/lint-render.py"
 ASSETS = ROOT / "skills/diagram-design/assets"
 
 FAST_IDLE_TIMEOUT_MS = 1_500
@@ -346,21 +354,19 @@ def last_motion_step_labels(html: str) -> list[str]:
     return labels
 
 
-class _StallHandler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802
-        if self.path.startswith("/stall"):
-            time.sleep(STALL_HOLD_SECONDS)
-            self.send_error(500)
-            return
-        self.send_error(404)
+class _StallProxy(BaseHTTPRequestHandler):
+    def do_CONNECT(self) -> None:  # noqa: N802
+        self.server.targets.append(self.path)
+        time.sleep(STALL_HOLD_SECONDS)
 
     def log_message(self, *args: object) -> None:
         pass
 
 
-def start_stall_server() -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _StallHandler)
+def start_stall_proxy() -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _StallProxy)
     server.daemon_threads = True
+    server.targets = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -705,36 +711,469 @@ def require_diagram_exports(tmp: Path) -> None:
     print("OK: --page-size letter --full-page fits a full architecture layout on one sheet")
 
 
+def load_exporter():
+    spec = importlib.util.spec_from_file_location("diagram_export_pdf", EXPORT_PDF)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _StopBeforePage(Exception):
+    pass
+
+
+def run_with_fake_launch(exporter, src: Path, launch_errors: tuple[Exception, ...] = ()) -> dict:
+    seen: dict = {"launches": [], "routes": [], "stderr": "", "error": None}
+    errors = list(launch_errors)
+
+    class Context:
+        def route(self, pattern, handler):
+            seen["routes"].append((pattern, handler))
+
+        def new_page(self, **kwargs):
+            raise _StopBeforePage
+
+    class Browser:
+        def new_context(self, **kwargs):
+            seen["context"] = kwargs
+            return Context()
+
+        def new_page(self, **kwargs):
+            raise _StopBeforePage
+
+        def close(self):
+            pass
+
+    class Chromium:
+        def launch(self, **kwargs):
+            seen["launches"].append(kwargs)
+            if errors:
+                err = errors.pop(0)
+                if err is not None:
+                    raise err
+            return Browser()
+
+    @contextlib.contextmanager
+    def fake_playwright():
+        yield SimpleNamespace(chromium=Chromium())
+
+    stderr = io.StringIO()
+    with mock.patch.object(exporter, "sync_playwright", fake_playwright), contextlib.redirect_stderr(stderr):
+        try:
+            exporter.export_pdf(src, src.with_suffix(".pdf"))
+        except _StopBeforePage:
+            pass
+        except Exception as exc:
+            seen["error"] = exc
+    seen["stderr"] = stderr.getvalue()
+    return seen
+
+
+class FramelessRequest:
+    """A popup's first navigation: Playwright raises when its frame is read."""
+
+    def __init__(self, url: str, kind: str) -> None:
+        self.url, self.resource_type = url, kind
+
+    @property
+    def frame(self):
+        from playwright.sync_api import Error as PlaywrightError
+
+        raise PlaywrightError("Frame for this navigation request is not available")
+
+
+def route_decision(
+    handler, url: str, kind: str, *, subframe: bool = False, frameless: bool = False
+) -> str:
+    decisions: list[str] = []
+    frame = SimpleNamespace(parent_frame=SimpleNamespace() if subframe else None)
+    request = (
+        FramelessRequest(url, kind)
+        if frameless
+        else SimpleNamespace(url=url, resource_type=kind, frame=frame)
+    )
+    route = SimpleNamespace(
+        request=request,
+        continue_=lambda: decisions.append("continue"),
+        abort=lambda *args: decisions.append("abort"),
+    )
+    # Keep the decision independent of a proxy configured on the test host.
+    with mock.patch("urllib.request.getproxies", return_value={}), \
+            contextlib.redirect_stderr(io.StringIO()):
+        try:
+            handler(route, request)
+        except TypeError:
+            handler(route)
+    if len(decisions) != 1:
+        raise AssertionError(f"request-policy: {url} got {decisions}, expected one decision")
+    return decisions[0]
+
+
+def verify_context_and_routes(seen: dict, src: Path, tmp: Path, label: str) -> None:
+    expected_context = {
+        "accept_downloads": False,
+        "bypass_csp": False,
+        "ignore_https_errors": False,
+        "permissions": [],
+        "service_workers": "block",
+    }
+    context = seen.get("context", {})
+    wrong = {key: context.get(key, "<unset>") for key, value in expected_context.items() if context.get(key, "<unset>") != value}
+    if wrong:
+        raise AssertionError(f"launch-policy ({label}): browser context settings are not locked down: {wrong}")
+
+    if [pattern for pattern, _ in seen["routes"]] != ["**/*"]:
+        raise AssertionError(f"request-policy ({label}): expected one context '**/*' route, got {seen['routes']}")
+    handler = seen["routes"][0][1]
+    source_uri = src.resolve().as_uri()
+    for url, kind in (
+        (source_uri, "document"),
+        (source_uri + "?motion=static", "document"),
+        ("data:image/svg+xml,%3Csvg/%3E", "image"),
+        ("blob:null/1b2c", "image"),
+        ("https://fonts.googleapis.com/css2?family=Geist", "stylesheet"),
+        ("https://fonts.gstatic.com/s/geist/v5/gyByhwUxId8gMEwRGFWfOw.woff2", "font"),
+        ("https://fonts.gstatic.com/s/geist/v5/gyBhhwUxId8gMGYQMKR3pzfaWI_RQuQ4nQ.ttf", "font"),
+        ("https://fonts.gstatic.com/ea/notosanskr/v2/NotoSansKR-Regular.woff2", "font"),
+        (
+            "https://fonts.gstatic.com/l/font?kit=gyBUhwUxId8gMGYQMKR3pzfaWI_RnONalrErE8iusq2KkpeJNBi4zg"
+            "&skey=70a816dcd17c8a3c&v=v5",
+            "font",
+        ),
+    ):
+        if route_decision(handler, url, kind) != "continue":
+            raise AssertionError(f"request-policy ({label}): allowed {kind} {url} was aborted")
+    for url, kind in (
+        ((tmp / "sibling.css").resolve().as_uri(), "stylesheet"),
+        ((tmp / "sibling.svg").resolve().as_uri(), "image"),
+        ((tmp / "other.css").resolve().as_uri(), "stylesheet"),
+        (source_uri, "stylesheet"),
+        ("http://127.0.0.1:8080/style.css", "stylesheet"),
+        ("http://127.0.0.1:8080/font.woff2", "font"),
+        ("http://10.0.0.1/private.css", "stylesheet"),
+        ("https://example.invalid/other.css", "stylesheet"),
+        ("https://example.invalid/other.woff2", "font"),
+        ("http://fonts.googleapis.com/css2?family=Geist", "stylesheet"),
+        ("https://fonts.googleapis.com/css2", "script"),
+        ("http://fonts.gstatic.com/l/font?kit=abc", "font"),
+        ("https://fonts.gstatic.com.example/l/font?kit=abc", "font"),
+        ("https://fonts.gstatic.com:444/l/font?kit=abc", "font"),
+        ("https://user@fonts.gstatic.com/l/font?kit=abc", "font"),
+        ("https://fonts.gstatic.com/s/geist/v1/file.js", "font"),
+        ("https://fonts.gstatic.com/other/font.woff2", "font"),
+        ("https://fonts.gstatic.com/l/other?kit=abc", "font"),
+        ("https://fonts.gstatic.com/l/font/extra", "font"),
+        ("https://fonts.gstatic.com/s/../other/font.woff2", "font"),
+        ("https://fonts.gstatic.com/l/font?kit=abc", "fetch"),
+    ):
+        if route_decision(handler, url, kind) != "abort":
+            raise AssertionError(f"request-policy ({label}): prohibited {kind} {url} was allowed")
+    if route_decision(handler, source_uri, "document", subframe=True) != "abort":
+        raise AssertionError(f"request-policy ({label}): subframe self-navigation was allowed")
+    if route_decision(handler, source_uri, "document", frameless=True) != "abort":
+        raise AssertionError(f"request-policy ({label}): popup navigation was allowed")
+
+
+def require_proxy_fonts(exporter) -> None:
+    """Behind a proxy, allowed fonts are fetched here and Chromium never uses the proxy."""
+    css = "https://fonts.googleapis.com/css2?family=Geist"
+
+    class Response(io.BytesIO):
+        status = 200
+        headers = HTTPMessage()
+        headers["Content-Type"] = "text/css"
+        headers["Set-Cookie"] = "x=1"
+
+    def decide(
+        url: str, kind: str, urlopen, budget: float = 5.0, scheme: str = "https"
+    ) -> tuple[list, str]:
+        calls: list = []
+        request = SimpleNamespace(
+            url=url, resource_type=kind, headers={"user-agent": "UA", "accept-encoding": "br"}
+        )
+        route = SimpleNamespace(
+            request=request,
+            continue_=lambda: calls.append("continue"),
+            abort=lambda *args: calls.append("abort"),
+            fulfill=lambda **kwargs: calls.append(kwargs),
+        )
+        stderr = io.StringIO()
+        with mock.patch("urllib.request.getproxies", return_value={scheme: "http://proxy.invalid:1"}), \
+                mock.patch("urllib.request.proxy_bypass", return_value=False), \
+                mock.patch("urllib.request.OpenerDirector.open", urlopen), contextlib.redirect_stderr(stderr):
+            exporter.block_outside_content(
+                route, request, "file:///diagram.html", time.monotonic() + budget
+            )
+        return calls, stderr.getvalue()
+
+    opened = mock.Mock(return_value=Response(b"css"))
+    calls, _ = decide(css, "stylesheet", opened)
+    if calls != [{"status": 200, "headers": {"Content-Type": "text/css"}, "body": b"css"}]:
+        raise AssertionError(f"proxied stylesheet was not fulfilled: {calls}")
+    if opened.call_args.args[0].headers != {"User-agent": "UA"}:
+        raise AssertionError("proxied font request sent the wrong headers")
+    all_proxy = mock.Mock(return_value=Response(b"css"))
+    decide(css, "stylesheet", all_proxy, scheme="all")
+    if not all_proxy.called:
+        raise AssertionError("ALL_PROXY was ignored for a font request")
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        for url, failure in ((css, "net::ERR_PROXY_CONNECTION_FAILED"), (css, "net::ERR_ABORTED"),
+                             ("https://example.invalid/", "net::ERR_NAME_NOT_RESOLVED")):
+            exporter.warn_failed_font(SimpleNamespace(url=url, failure=failure))
+    if stderr.getvalue().count("warning:") != 1 or "HTTPS_PROXY" not in stderr.getvalue():
+        raise AssertionError(f"unreachable font warning is wrong: {stderr.getvalue()!r}")
+    calls, warning = decide(css, "stylesheet", mock.Mock(side_effect=OSError("down")))
+    if calls != ["abort"] or "fallback typography" not in warning:
+        raise AssertionError(f"failed proxy fetch was not reported: {calls} {warning}")
+    release = threading.Event()
+
+    def trickle(*args, **kwargs):
+        release.wait(30)
+        raise OSError("released")
+
+    started = time.monotonic()
+    calls, warning = decide(css, "stylesheet", trickle, budget=0.2)
+    release.set()
+    if calls != ["abort"] or "timed out" not in warning or time.monotonic() - started > 10:
+        raise AssertionError(f"slow proxy download was not cut off: {calls} {warning}")
+    closed = threading.Event()
+
+    class Trickle(Response):
+        def read1(self, size: int = -1) -> bytes:
+            time.sleep(0.05)
+            return b"x"
+
+        def close(self) -> None:
+            closed.set()
+            super().close()
+
+    decide(css, "stylesheet", mock.Mock(return_value=Trickle()), budget=0.2)
+    if not closed.wait(5):
+        raise AssertionError("a proxied download kept running after its deadline")
+    unused = mock.Mock()
+    if decide(css, "stylesheet", unused, budget=0)[0] != ["abort"] or unused.called:
+        raise AssertionError("a font download started after the deadline")
+    for url, kind in (("https://example.invalid/a.css", "stylesheet"), ("http://example.invalid/a.png", "image")):
+        if decide(url, kind, unused)[0] != ["abort"] or unused.called:
+            raise AssertionError(f"{url} was fetched through the proxy")
+    print("OK: allowed fonts load through a configured proxy; nothing else does")
+
+
+def require_launch_policy(tmp: Path) -> None:
+    """Unit level: verify sandbox-first launch, single fallback retry, and request policy without a browser."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    exporter = load_exporter()
+    src = tmp / "diagram #1.html"
+    src.write_text("<!doctype html><svg viewBox='0 0 10 10'/>", encoding="utf-8")
+
+    spec = importlib.util.spec_from_file_location("diagram_lint_render", LINT_RENDER)
+    lint_render = importlib.util.module_from_spec(spec)
+    assert spec is not None and spec.loader is not None
+    spec.loader.exec_module(lint_render)
+    resolver_arg = f"--host-resolver-rules={lint_render.resolver_rule(True)}"
+
+    # 1. Working sandbox: one launch with chromium_sandbox=True, no warning.
+    working = run_with_fake_launch(exporter, src)
+    if working["error"] is not None:
+        raise AssertionError(f"launch-policy: unexpected error on working sandbox: {working['error']}")
+    if [call.get("chromium_sandbox") for call in working["launches"]] != [True]:
+        raise AssertionError(f"launch-policy: expected one sandboxed launch, got {working['launches']}")
+    if resolver_arg not in working["launches"][0].get("args", []):
+        raise AssertionError(
+            f"launch-policy: launch args {working['launches'][0].get('args')} lack {resolver_arg!r}"
+        )
+    if working["stderr"]:
+        raise AssertionError(f"launch-policy: working sandbox emitted a warning: {working['stderr']!r}")
+    verify_context_and_routes(working, src, tmp, "sandboxed")
+
+    # 2. Real Linux sandbox launch failures: warn once, retry once without sandbox,
+    #    keeping the resolver rule, locked-down context, and request allowlist intact.
+    sandbox_errors = (
+        (
+            "ubuntu-24.04/pwuser",
+            "BrowserType.launch: Target page, context or browser has been closed\n"
+            "Browser logs:\n"
+            "Chromium sandboxing failed!\n"
+            "================================\n"
+            "Call log:\n"
+            "  - <launching> /ms-playwright/chromium_headless_shell-1208/chrome-linux/headless_shell --headless\n"
+            "  - [pid=77][err] [1230/195324.256892:FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:128] "
+            "No usable sandbox!\n",
+        ),
+        (
+            "root-container",
+            "BrowserType.launch: Target page, context or browser has been closed\n"
+            "Browser logs:\n"
+            "Chromium sandboxing failed!\n"
+            "================================\n"
+            "Call log:\n"
+            "  - <launching> /ms-playwright/chromium_headless_shell-1208/chrome-linux/headless_shell --headless\n"
+            "  - [pid=77][err] [1230/195323.405962:ERROR:content/browser/zygote_host/zygote_host_impl_linux.cc:101] "
+            "Running as root without --no-sandbox is not supported. See https://crbug.com/638180.\n",
+        ),
+        (
+            "bare-no-usable-sandbox",
+            "BrowserType.launch: FATAL:zygote_host_impl_linux.cc:128 No usable sandbox!",
+        ),
+        (
+            "suid-sandbox",
+            "BrowserType.launch: The SUID sandbox helper binary was found, but is not configured correctly. "
+            "See https://crbug.com/357670.",
+        ),
+    )
+    for label, error_text in sandbox_errors:
+        fallback = run_with_fake_launch(exporter, src, launch_errors=(PlaywrightError(error_text),))
+        if fallback["error"] is not None:
+            raise AssertionError(f"launch-policy ({label}): sandbox fallback did not recover: {fallback['error']}")
+        if [call.get("chromium_sandbox") for call in fallback["launches"]] != [True, False]:
+            raise AssertionError(
+                f"launch-policy ({label}): expected one sandboxed attempt then one unsandboxed retry, "
+                f"got {fallback['launches']}"
+            )
+        for idx, call in enumerate(fallback["launches"]):
+            if resolver_arg not in call.get("args", []):
+                raise AssertionError(
+                    f"launch-policy ({label}): attempt {idx + 1} args {call.get('args')} lack {resolver_arg!r}"
+                )
+        warning_lines = [line for line in fallback["stderr"].splitlines() if line.strip()]
+        if len(warning_lines) != 1:
+            raise AssertionError(
+                f"launch-policy ({label}): expected one warning line on stderr, got {warning_lines!r}"
+            )
+        warning_lower = warning_lines[0].lower()
+        if (
+            not warning_lower.startswith("warning:")
+            or "without chromium's sandbox" not in warning_lower
+            or "user namespace" not in warning_lower
+        ):
+            raise AssertionError(
+                f"launch-policy ({label}): warning did not clearly explain unsandboxed run and restoration: "
+                f"{warning_lines[0]!r}"
+            )
+        if WARNING_ANCHOR in warning_lower or "warning: blocked" in warning_lower:
+            raise AssertionError(f"launch-policy ({label}): warning collided with other warning anchors: {warning_lines[0]!r}")
+        verify_context_and_routes(fallback, src, tmp, f"fallback-{label}")
+
+    # 3. If the single unsandboxed retry also fails, propagate without further retries.
+    double_fail = run_with_fake_launch(
+        exporter,
+        src,
+        launch_errors=(
+            PlaywrightError("Chromium sandboxing failed!\nNo usable sandbox!"),
+            PlaywrightError("Chromium sandboxing failed!\nNo usable sandbox!"),
+        ),
+    )
+    if not isinstance(double_fail["error"], PlaywrightError):
+        raise AssertionError(f"launch-policy: double failure did not propagate: {double_fail}")
+    if [call.get("chromium_sandbox") for call in double_fail["launches"]] != [True, False]:
+        raise AssertionError(f"launch-policy: double failure retried more than once: {double_fail['launches']}")
+
+    # 4. Unrelated launch errors (including echoed --no-sandbox or paths containing
+    #    "sandbox") must propagate with zero retries and zero sandbox warnings.
+    unrelated_errors = (
+        (
+            "missing-executable",
+            "BrowserType.launch: Failed to launch chromium because executable doesn't exist at /ms-playwright/chrome",
+        ),
+        (
+            "sandbox-in-path",
+            "BrowserType.launch: Failed to launch chromium because executable doesn't exist at /tmp/sandbox/chrome",
+        ),
+        (
+            "echoed-no-sandbox-arg",
+            "BrowserType.launch: Target page, context or browser has been closed\n"
+            "Browser logs:\n\n"
+            "<launching> /bin/false --headless --no-sandbox --user-data-dir=/tmp/sandbox-profile\n"
+            "<launched> pid=18\n"
+            "Call log:\n"
+            "  - <launching> /bin/false --headless --no-sandbox --user-data-dir=/tmp/sandbox-profile\n"
+            "  - <launched> pid=18\n"
+            "  - [pid=18] <process did exit: exitCode=1, signal=null>\n",
+        ),
+        (
+            "no-sandbox-text-in-unrelated-error",
+            "BrowserType.launch: unexpected launch failure mentioning --no-sandbox",
+        ),
+    )
+    for label, error_text in unrelated_errors:
+        unrelated = run_with_fake_launch(exporter, src, launch_errors=(PlaywrightError(error_text),))
+        if not isinstance(unrelated["error"], PlaywrightError):
+            raise AssertionError(f"launch-policy ({label}): unrelated error was swallowed: {unrelated}")
+        if [call.get("chromium_sandbox") for call in unrelated["launches"]] != [True]:
+            raise AssertionError(
+                f"launch-policy ({label}): unrelated launch failure was retried: {unrelated['launches']}"
+            )
+        if unrelated["stderr"]:
+            raise AssertionError(
+                f"launch-policy ({label}): unrelated launch failure emitted stderr: {unrelated['stderr']!r}"
+            )
+
+    print("OK: PDF exporter Chromium launch, sandbox fallback, context, and request allowlist verified")
+
+
 def require_outside_content_blocked(tmp: Path) -> None:
-    """A local image must not reach the exported PDF."""
-    (tmp / "secret.svg").write_text(
-        "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><text y='20'>LOCALSECRET</text></svg>",
-        encoding="utf-8",
-    )
-    source = tmp / "outside.html"
-    source.write_text(
-        '<!doctype html><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><text y="60">DIAGRAM</text>'
-        '<image href="secret.svg" width="90" height="90"/></svg>',
-        encoding="utf-8",
-    )
-    output = tmp / "outside.pdf"
-    result = run_cli(str(source), str(output))
+    """Local images, local stylesheets and loopback requests must not reach the PDF."""
+    connections: list[object] = []
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(16)
+    port = listener.getsockname()[1]
+
+    def accept_loop() -> None:
+        while True:
+            try:
+                connection, address = listener.accept()
+            except OSError:
+                return
+            connections.append(address)
+            connection.close()
+
+    threading.Thread(target=accept_loop, daemon=True).start()
+    try:
+        (tmp / "secret.svg").write_text(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><text y='20'>LOCALSECRET</text></svg>",
+            encoding="utf-8",
+        )
+        (tmp / "secret.css").write_text("text { display: none !important; }", encoding="utf-8")
+        source = tmp / "outside.html"
+        source.write_text(
+            '<!doctype html><link rel="stylesheet" href="secret.css">'
+            f'<link rel="stylesheet" href="http://127.0.0.1:{port}/leak.css">'
+            f'<style>@font-face{{font-family:Leak;src:url(http://127.0.0.1:{port}/leak.woff2) format("woff2")}} text{{font-family:Leak,sans-serif}}</style>'
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><text y="60">DIAGRAM</text>'
+            '<image href="secret.svg" width="90" height="90"/></svg>'
+            f'<script>try{{fetch("http://127.0.0.1:{port}/fetch").catch(()=>{{}});new WebSocket("ws://127.0.0.1:{port}/ws");}}catch(e){{}}</script>',
+            encoding="utf-8",
+        )
+        output = tmp / "outside.pdf"
+        result = run_cli(str(source), str(output))
+        time.sleep(0.2)
+    finally:
+        listener.close()
     if result.returncode != 0 or "warning: blocked" not in result.stderr:
-        raise AssertionError(f"local image was not blocked: {result.returncode} {result.stderr!r}")
+        raise AssertionError(f"outside content was not blocked: {result.returncode} {result.stderr!r}")
+    for expected in ("secret.svg", "secret.css", "leak.css", "leak.woff2"):
+        if expected not in result.stderr:
+            raise AssertionError(f"expected {expected!r} in blocked warnings: {result.stderr!r}")
+    if connections:
+        raise AssertionError(f"PDF exporter connected {len(connections)} time(s) to local listener")
     text = pdf_text(output.read_bytes())
     if "DIAGRAM" not in text or "LOCALSECRET" in text:
         raise AssertionError(f"unexpected PDF text: {text!r}")
-    print("OK: a local image is blocked from the PDF")
+    print("OK: local images, local stylesheets, and loopback requests are blocked from the PDF")
 
 
 def require_stalled_fallback(tmp: Path) -> None:
-    server = start_stall_server()
+    server = start_stall_proxy()
     try:
-        port = server.server_address[1]
+        proxy = f"http://127.0.0.1:{server.server_address[1]}"
         src = tmp / "stall-pdf.html"
         src.write_text(
             "<!doctype html>\n<html>\n<head>\n<meta charset='utf-8'>\n"
-            f"<link rel='stylesheet' href='http://127.0.0.1:{port}/stall.css'>\n"
+            "<link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Stall+PDF'>\n"
             "</head>\n<body>\n"
             "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 240' "
             "width='400' height='240' role='img' aria-labelledby='s-title'>\n"
@@ -746,13 +1185,25 @@ def require_stalled_fallback(tmp: Path) -> None:
             encoding="utf-8",
         )
         out = tmp / "stall-pdf.pdf"
-        runner = (
-            "import importlib.util, pathlib, sys; "
-            "spec = importlib.util.spec_from_file_location('export_pdf', sys.argv[1]); "
-            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
-            "m.export_pdf(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), "
-            "network_idle_timeout_ms=int(sys.argv[4]), fallback_settle_ms=int(sys.argv[5]))"
-        )
+        runner = """
+import importlib.util, pathlib, sys
+from playwright.sync_api import BrowserType
+
+launch = BrowserType.launch
+def proxied(self, args=(), **kwargs):
+    args = [arg + ",EXCLUDE 127.0.0.1" if arg.startswith("--host-resolver-rules=") else arg for arg in args]
+    return launch(self, args=args, proxy={"server": sys.argv[6]}, **kwargs)
+BrowserType.launch = proxied
+
+spec = importlib.util.spec_from_file_location('export_pdf', sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.export_pdf(
+    pathlib.Path(sys.argv[2]),
+    pathlib.Path(sys.argv[3]),
+    network_idle_timeout_ms=int(sys.argv[4]),
+    fallback_settle_ms=int(sys.argv[5]),
+)
+"""
         started = time.monotonic()
         res = subprocess.run(
             [
@@ -764,6 +1215,7 @@ def require_stalled_fallback(tmp: Path) -> None:
                 str(out),
                 str(FAST_IDLE_TIMEOUT_MS),
                 str(FAST_SETTLE_MS),
+                proxy,
             ],
             capture_output=True,
             text=True,
@@ -771,17 +1223,27 @@ def require_stalled_fallback(tmp: Path) -> None:
             timeout=FALLBACK_BUDGET_SECONDS,
         )
         elapsed = time.monotonic() - started
+        if "fonts.googleapis.com:443" not in server.targets:
+            raise AssertionError(f"stalled-fallback never reached Google Fonts host: {server.targets}")
         if not out.is_file() or not out.read_bytes().startswith(b"%PDF-"):
             raise AssertionError("stalled-fallback did not produce a valid PDF")
         if WARNING_ANCHOR not in res.stderr:
             raise AssertionError(f"expected {WARNING_ANCHOR!r} warning on stderr, got {res.stderr!r}")
-        print(f"OK: stalled stylesheet fallback verified in {elapsed:.1f}s")
+        print(f"OK: stalled Google Fonts stylesheet fallback verified in {elapsed:.1f}s")
     finally:
         server.shutdown()
         server.server_close()
 
 
+def ignore_host_proxy() -> None:
+    """The stall fixtures supply their own proxy; the exporter must not see the host's."""
+    for name in [name for name in os.environ if name.lower().endswith("_proxy")]:
+        del os.environ[name]
+    os.environ["no_proxy"] = "*"  # also stops urllib reading system settings
+
+
 def main() -> int:
+    ignore_host_proxy()
     check_source_anchors()
     try:
         from playwright.sync_api import sync_playwright  # noqa: F401
@@ -791,6 +1253,8 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="diagram-export-pdf-") as raw_tmp:
         tmp = Path(raw_tmp)
+        require_launch_policy(tmp)
+        require_proxy_fonts(load_exporter())
         require_cli_errors(tmp)
         require_diagram_exports(tmp)
         require_outside_content_blocked(tmp)
