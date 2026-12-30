@@ -153,11 +153,11 @@
     {
       "thumb": "git-graph.webp",
       "source": "docs/screenshots/git-graph.png",
-      "source_sha256": "690d54349c623c873ae0f3248d3bed76637aba0071b5b3290b3d51274715aba8",
+      "source_sha256": "a174cfccc530998f8f3bbfd4285d466c8517d7c66763e2eccb089e554045fe1a",
       "width": 600,
       "height": 338,
       "quality": 82,
-      "thumb_sha256": "f800a0dc5c72215e1b590996d96f121555ad14c03ad26bfb0f6215f8080a3dd9"
+      "thumb_sha256": "79be21d6dda7349a177f7f6a59367d4cdabecae4a67365ae871b478e398985ea"
     },
     {
       "thumb": "heatmap.webp",

@@ -127,7 +127,7 @@ Do not assign a rainbow of lane colours. Branch identity is the name at the rail
 Use a bottom strip when the focal dots need a key. The canonical examples show:
 
 - muted dot — `Commit`
-- coral dot — `Hotfix / release`
+- coral dot — `Hotfix`
 - outlined chip — `Tag`
 
 If the title already names the tagged release and the coral dots are obvious, drop the legend.
