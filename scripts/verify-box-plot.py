@@ -828,17 +828,19 @@ def _colour_tokens(body: str) -> list:
     return components
 
 
+# CSS <number>. float() also takes spellings browsers reject, such as 0.13_17 and "12.".
+CSS_NUMBER = r"[-+]?(?:[0-9]*\.)?[0-9]+(?:[eE][-+]?[0-9]+)?"
+
+
 def _percent(token: str, full: float):
     """A CSS component where 100% means `full`; a bare number is already in the
     function's own range (Lab lightness 0-100, OKLab lightness 0-1). Returns None
     for malformed or non-finite tokens (including multiple `%` signs)."""
     is_pct = token.endswith("%")
     raw = token[:-1] if is_pct else token
-    if "%" in raw:
+    if not re.fullmatch(CSS_NUMBER, raw):
         return None
-    value = number(raw)
-    if value is None:
-        return None
+    value = float(raw)
     result = value / 100 * full if is_pct else value
     return result if math.isfinite(result) else None
 
@@ -847,14 +849,10 @@ def _angle(token: str):
     """A CSS angle in degrees, or None when the token is not a finite angle.
     Exponent notation counts (`3.67e1`); malformed or non-finite values return None."""
     match = re.fullmatch(
-        r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)(deg|grad|rad|turn)?",
-        token, re.IGNORECASE)
+        rf"({CSS_NUMBER})(deg|grad|rad|turn)?", token, re.IGNORECASE)
     if not match:
         return None
-    try:
-        value = float(match.group(1))
-    except ValueError:
-        return None
+    value = float(match.group(1))
     if not math.isfinite(value):
         return None
     degrees = value * HUE_DEGREES[(match.group(2) or "deg").lower()]

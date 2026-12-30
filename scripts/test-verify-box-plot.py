@@ -502,6 +502,14 @@ for source in (
 
     # Double-% percentage tokens are malformed CSS and must be rejected.
     h.check("_percent rejects 50%%", verify._percent("50%%", 100) is None)
+    for token in ("0.13_17", "1_0%", "12.", "12.%", "\u0661", "inf", "nan", " 5", ""):
+        h.check(f"_percent rejects {token!r}", verify._percent(token, 100) is None)
+    for token in ("1_0", "12.", "12.deg", "\u0661"):
+        h.check(f"_angle rejects {token!r}", verify._angle(token) is None)
+    for token, wanted in (("+.5", 0.5), ("-1.5e1", -15.0), ("50%", 50.0)):
+        h.check(f"_percent accepts {token!r}", verify._percent(token, 100) == wanted)
+    h.check("oklab() with an underscore number is not a colour",
+            not list(verify.notation_rgbs("oklab(0.5544 0.13_17 0.0982)")))
     for bad_pct in (
         "oklch(55.44%% 0.1643 36.7)",
         "hwb(14 12.5%% 25.1%)",
