@@ -346,6 +346,8 @@ class Presentation(TokenizerComments, HTMLParser):
     def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
         for _, label, _ in self.active_labels:
             self.errors.append(f"the {label} label contains <{tag}>; print the value as plain text")
+        for _, label, _, _ in self.active_axis:
+            self.errors.append(f"the {label} label contains <{tag}>; print it as plain text")
         names = [name for name, _ in attributes]
         for name in dict.fromkeys(name for name in names if names.count(name) > 1):
             self.errors.append(f"<{tag}> repeats attribute {name}; browsers keep only the first")
@@ -420,6 +422,7 @@ class Presentation(TokenizerComments, HTMLParser):
             self.errors.append(f"the {name} label must be a <text> inside the data-unit-grid svg")
             return
         fill = None
+        inherited: dict[str, str] = {}
         for depth, (element_tag, element) in enumerate(reversed(self.open)):
             problems = hidden_by(element, declarations(element.get("style")))
             problems += [attr for attr in ("style", "transform", *CONDITIONAL) if attr in element]
@@ -428,13 +431,25 @@ class Presentation(TokenizerComments, HTMLParser):
             for problem in dict.fromkeys(problems):
                 self.errors.append(f"the {name} label is hidden or moved by {problem}")
             fill = fill if fill is not None else element.get("fill")
-        target.append((attributes[name], fill, attributes))
+            for attr in TEXT_INHERITED:
+                if attr in element:
+                    inherited.setdefault(attr, element[attr])
+        target.append((attributes[name], fill, {**inherited, **attributes}))
 
     def legend_circle(self, attributes: dict[str, str]) -> None:
-        chain = self.open + [("circle", attributes)]
-        stroke = stroke_width = stroke_opacity = None
-        for _, element in reversed(chain):
+        """Record a size-key circle; it counts only when the reader can see it apart from the grid."""
+        if "data-unit-cell" in attributes:
+            self.errors.append("a size legend circle must be separate from the grid cells")
+        fill = stroke = stroke_width = stroke_opacity = None
+        for depth, (tag, element) in enumerate(reversed(self.open)):  # the circle is already open
             element_style = declarations(element.get("style"))
+            problems = hidden_by(element, element_style)
+            problems += [attr for attr in ("style", "transform", *CONDITIONAL) if attr in element]
+            if 0 < depth < len(self.open) - 1 and tag not in CELL_ANCESTORS:
+                problems.append(f"<{tag}> ancestor")
+            for problem in dict.fromkeys(problems):
+                self.errors.append(f"a size legend circle is hidden or moved by {problem}")
+            fill = fill if fill is not None else element.get("fill")
             own = {name: element_style.get(name) or element.get(name)
                    for name in ("stroke", "stroke-width", "stroke-opacity")}
             own = {name: value for name, value in own.items()
@@ -444,6 +459,7 @@ class Presentation(TokenizerComments, HTMLParser):
             stroke_opacity = stroke_opacity if stroke_opacity is not None else own.get("stroke-opacity")
         self.legend_circles.append({
             **attributes,
+            "_fill": fill or "#000000",
             "_stroke": stroke or "",
             "_stroke_width": stroke_width or "",
             "_stroke_opacity": stroke_opacity or "",
@@ -776,11 +792,25 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
     allowed_label_fills = {c for c in (tokens.get("--ink"), tokens.get("--muted")) if c is not None}
     view = [number(v) for v in svg.get("viewbox", "").replace(",", " ").split()]
 
-    row_label_ids = {lbl for lbl, _, _ in presentation.row_labels}
-    col_label_ids = {lbl for lbl, _, _ in presentation.col_labels}
-    if row_label_ids != {str(i) for i in range(rows)}:
+    legend_bounds: list[tuple[float, float, float, float]] = []
+    for lcircle in presentation.legend_circles:
+        if color(lcircle["_fill"]) not in allowed_label_fills:
+            findings.append(f"{path.name}: size legend circle is painted {lcircle['_fill']}; use --ink or --muted")
+        lbox = drawn_box("circle", lcircle, "", 0.0)
+        if lbox is None:
+            findings.append(f"{path.name}: size legend circle needs numeric cx, cy, and r")
+        else:
+            legend_bounds.append(lbox)
+    if len(view) != 4 or None in view or any(
+            box[0] < view[0] or box[1] < view[1] or box[2] > view[0] + view[2] or box[3] > view[1] + view[3]
+            for box in bounds + legend_bounds):
+        findings.append(f"{path.name}: every punch card circle must fit inside the chart viewBox")
+
+    row_label_ids = sorted(lbl for lbl, _, _ in presentation.row_labels)
+    col_label_ids = sorted(lbl for lbl, _, _ in presentation.col_labels)
+    if row_label_ids != sorted(str(i) for i in range(rows)):
         findings.append(f"{path.name}: punch card must have one data-unit-row-label for each row 0..{rows - 1}")
-    if col_label_ids != {str(j) for j in range(columns)}:
+    if col_label_ids != sorted(str(j) for j in range(columns)):
         findings.append(f"{path.name}: punch card must have one data-unit-col-label for each column 0..{columns - 1}")
 
     for axis_name, entries, expected_coords, coord_key in (
@@ -796,6 +826,8 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             size = number(attrs.get("font-size"), 16.0)
             if size is None or size < 8:
                 findings.append(f"{path.name}: {axis_name} {idx_str} font-size must be at least 8")
+            if coord_key == "x" and (attrs.get("text-anchor") or "start").strip() != "middle":
+                findings.append(f"{path.name}: {axis_name} {idx_str} must use text-anchor middle to sit on its column")
             box = text_box(attrs, text)
             if len(view) != 4 or None in view or box is None or not (
                     view[0] <= box[0] and view[1] <= box[1] and box[2] <= view[0] + view[2] and box[3] <= view[1] + view[3]):

@@ -318,6 +318,32 @@ def main() -> int:
             (f"{path.name} overlay rect", source.replace("</svg>", '<rect x="400" y="100" width="500" height="250" fill="#ececec"/></svg>', 1), "later <rect>"),
             (f"{path.name} moved cell", source.replace('<circle data-unit-cell=', '<circle transform="translate(20 0)" data-unit-cell=', 1), "transform"),
         ])
+        key = re.search(r'<circle data-unit-legend-value="4"[^>]*/>', source).group(0)
+        keys = re.findall(r'<circle data-unit-legend-value=[^>]*/>', source)
+        row0 = re.search(r'<text data-unit-row-label="0"[^>]*>Mon</text>', source).group(0)
+        col0 = re.search(r'<text data-unit-col-label="0"[^>]*>', source).group(0)
+        top = re.search(r'viewBox="0 0 1000 420"', source).group(0)
+        cells_as_key = source
+        for circle in keys:
+            cells_as_key = cells_as_key.replace(circle, "")
+        for value, row, col in (("1", 0, 1), ("14", 1, 3), ("18", 1, 4)):
+            mark = f'data-unit-row="{row}" data-unit-col="{col}" data-unit-value="{value}"'
+            assert mark in cells_as_key
+            cells_as_key = cells_as_key.replace(mark, f'{mark} data-unit-legend-value="{value}"', 1)
+        cases.extend([
+            (f"{path.name} hidden legend circle", source.replace(key, key.replace("<circle ", '<circle visibility="hidden" '), 1), "legend circle is hidden or moved by visibility"),
+            (f"{path.name} legend circle in defs", source.replace(key, f"<defs>{key}</defs>", 1), "legend circle is hidden or moved by <defs> ancestor"),
+            (f"{path.name} legend circle in hidden group", source.replace(key, f'<g display="none">{key}</g>', 1), "legend circle is hidden or moved by display"),
+            (f"{path.name} legend circle without fill", source.replace(key, re.sub('fill="[^"]*"', 'fill="none"', key), 1), "size legend circle is painted none"),
+            (f"{path.name} grid cells as legend", cells_as_key, "separate from the grid cells"),
+            (f"{path.name} off-canvas legend circle", source.replace(key, key.replace('cx="48"', 'cx="2"'), 1), "must fit inside the chart viewBox"),
+            (f"{path.name} clipped grid circles", source.replace(top, 'viewBox="0 0 890 420"', 1), "must fit inside the chart viewBox"),
+            (f"{path.name} hidden axis text", source.replace(row0, row0.replace("Mon", '<tspan display="none">Mon</tspan>'), 1), "contains <tspan>"),
+            (f"{path.name} duplicate row label", source.replace(row0, row0.replace("Mon", "") + row0, 1), "one data-unit-row-label"),
+            (f"{path.name} inherited tiny axis text", source.replace(row0, '<g font-size="2">' + row0.replace(' font-size="11"', "") + "</g>", 1), "font-size must be at least 8"),
+            (f"{path.name} start-anchored col label", source.replace(col0, col0.replace('text-anchor="middle"', 'text-anchor="start"'), 1), "text-anchor middle"),
+            (f"{path.name} inherited middle anchor", source.replace(col0 + "00–03</text>", '<g text-anchor="middle">' + col0.replace(' text-anchor="middle"', "") + "00–03</text></g>", 1), None),
+        ])
     failures: list[str] = []
     with tempfile.TemporaryDirectory() as directory:
         for name, source, expected in cases:
