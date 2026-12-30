@@ -19,6 +19,8 @@ import argparse
 import math
 import pathlib
 import sys
+import threading
+import time
 import urllib.request
 from http.client import HTTPException
 from urllib.parse import urlsplit
@@ -33,7 +35,7 @@ from playwright.sync_api import (
 
 NETWORK_IDLE_TIMEOUT_MS = 15_000
 FALLBACK_SETTLE_MS = 4_000
-PROXY_FONT_TIMEOUT_S = 10
+PROXY_SOCKET_TIMEOUT_S = 10
 FONT_HOSTS = ("fonts.googleapis.com", "fonts.gstatic.com")
 GOOGLE_FONT_EXTENSIONS = (".woff2", ".woff", ".ttf", ".otf")
 # Match scripts/lint-render.py --fonts.
@@ -131,35 +133,54 @@ def proxied(url: str) -> bool:
     return bool(urllib.request.getproxies().get("https")) and not urllib.request.proxy_bypass(host)
 
 
-def fulfill_through_proxy(route: Route, request: Request) -> None:
+def fetch_font(url: str, headers: dict[str, str], deadline: float):
+    """Return (status, headers, body), or the error, never later than the deadline."""
+    outcome: list = []
+
+    def download() -> None:
+        try:
+            with urllib.request.urlopen(
+                urllib.request.Request(url, headers=headers), timeout=PROXY_SOCKET_TIMEOUT_S
+            ) as response:
+                kept = {
+                    name: response.headers[name]
+                    for name in ("Content-Type", "Access-Control-Allow-Origin")
+                    if response.headers[name]
+                }
+                outcome.append((response.status, kept, response.read()))
+        except (OSError, HTTPException) as exc:
+            outcome.append(exc)
+
+    # A socket timeout bounds each wait, not a slow trickle, so bound the whole download.
+    worker = threading.Thread(target=download, daemon=True)
+    worker.start()
+    worker.join(max(0.0, deadline - time.monotonic()))
+    return outcome[0] if outcome else TimeoutError("timed out")
+
+
+def fulfill_through_proxy(route: Route, request: Request, deadline: float) -> None:
     """Fetch an allowed font file here; the resolver rule keeps Chromium off the proxy."""
     headers = {k: v for k, v in request.headers.items() if k.lower() != "accept-encoding"}
-    try:
-        with urllib.request.urlopen(
-            urllib.request.Request(request.url, headers=headers), timeout=PROXY_FONT_TIMEOUT_S
-        ) as response:
-            status, body = response.status, response.read()
-            kept = {
-                name: response.headers[name]
-                for name in ("Content-Type", "Access-Control-Allow-Origin")
-                if response.headers[name]
-            }
-    except (OSError, HTTPException) as exc:
+    result = fetch_font(request.url, headers, deadline)
+    if isinstance(result, Exception):
         print(
-            f"warning: could not load {request.url} through the proxy ({exc}); "
+            f"warning: could not load {request.url} through the proxy ({result}); "
             "captured with fallback typography",
             file=sys.stderr,
         )
         route.abort()
         return
+    status, kept, body = result
     route.fulfill(status=status, headers=kept, body=body)
 
 
-def block_outside_content(route: Route, request: Request, source_uri: str) -> None:
+def block_outside_content(
+    route: Route, request: Request, source_uri: str, font_deadline: float
+) -> None:
     """Enforce the request allowlist and report blocked resources on stderr."""
     if request_allowed(request, source_uri):
         if urlsplit(request.url).scheme == "https" and proxied(request.url):
-            fulfill_through_proxy(route, request)
+            fulfill_through_proxy(route, request, font_deadline)
         else:
             route.continue_()
         return
@@ -176,6 +197,8 @@ def rasterize(
     fallback_settle_ms: int = FALLBACK_SETTLE_MS,
 ) -> None:
     source_uri = src.resolve().as_uri()
+    # One budget for every proxied font, so slow downloads cannot outlast the font wait.
+    font_deadline = time.monotonic() + network_idle_timeout_ms / 1000
     with sync_playwright() as playwright:
         browser = launch_chromium(playwright)
         try:
@@ -190,7 +213,7 @@ def rasterize(
             context.route(
                 "**/*",
                 lambda route, request=None: block_outside_content(
-                    route, request or route.request, source_uri
+                    route, request or route.request, source_uri, font_deadline
                 ),
             )
             page = context.new_page()

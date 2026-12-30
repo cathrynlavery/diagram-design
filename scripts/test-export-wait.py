@@ -453,7 +453,7 @@ def require_proxy_fonts(exporter) -> None:
         headers["Content-Type"] = "text/css"
         headers["Set-Cookie"] = "x=1"
 
-    def decide(url: str, kind: str, urlopen) -> tuple[list, str]:
+    def decide(url: str, kind: str, urlopen, budget: float = 5.0) -> tuple[list, str]:
         calls: list = []
         request = SimpleNamespace(
             url=url, resource_type=kind, headers={"user-agent": "UA", "accept-encoding": "br"}
@@ -468,7 +468,9 @@ def require_proxy_fonts(exporter) -> None:
         with mock.patch("urllib.request.getproxies", return_value={"https": "http://proxy.invalid:1"}), \
                 mock.patch("urllib.request.proxy_bypass", return_value=False), \
                 mock.patch("urllib.request.urlopen", urlopen), contextlib.redirect_stderr(stderr):
-            exporter.block_outside_content(route, request, "file:///diagram.html")
+            exporter.block_outside_content(
+                route, request, "file:///diagram.html", time.monotonic() + budget
+            )
         return calls, stderr.getvalue()
 
     opened = mock.Mock(return_value=Response(b"css"))
@@ -480,6 +482,17 @@ def require_proxy_fonts(exporter) -> None:
     calls, warning = decide(css, "stylesheet", mock.Mock(side_effect=OSError("down")))
     if calls != ["abort"] or "fallback typography" not in warning:
         raise AssertionError(f"failed proxy fetch was not reported: {calls} {warning}")
+    release = threading.Event()
+
+    def trickle(*args, **kwargs):
+        release.wait(30)
+        raise OSError("released")
+
+    started = time.monotonic()
+    calls, warning = decide(css, "stylesheet", trickle, budget=0.2)
+    release.set()
+    if calls != ["abort"] or "timed out" not in warning or time.monotonic() - started > 10:
+        raise AssertionError(f"slow proxy download was not cut off: {calls} {warning}")
     unused = mock.Mock()
     for url, kind in (("https://example.invalid/a.css", "stylesheet"), ("http://example.invalid/a.png", "image")):
         if decide(url, kind, unused)[0] != ["abort"] or unused.called:
