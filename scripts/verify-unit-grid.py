@@ -339,9 +339,11 @@ class Presentation(TokenizerComments, HTMLParser):
         self.label_marks: list[tuple[str, str | None, dict[str, str]]] = []
         self.row_labels: list[tuple[str, str | None, dict[str, str]]] = []
         self.col_labels: list[tuple[str, str | None, dict[str, str]]] = []
-        self.axis_texts: dict[str, dict[str, str]] = {"data-unit-row-label": {}, "data-unit-col-label": {}}
+        self.axis_texts: dict[str, dict[str, str]] = {
+            "data-unit-row-label": {}, "data-unit-col-label": {}, "data-unit-legend-label": {}}
         self.active_axis: list[tuple[str, str, str, list[str]]] = []
         self.legend_circles: list[dict[str, str]] = []
+        self.legend_labels: list[tuple[str, str | None, dict[str, str]]] = []
 
     def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
         for _, label, _ in self.active_labels:
@@ -386,7 +388,8 @@ class Presentation(TokenizerComments, HTMLParser):
                 self.label(name, tag, tag_attrs)
                 self.active_labels.append((tag, name, []))
         for axis_attr, target in (("data-unit-row-label", self.row_labels),
-                                  ("data-unit-col-label", self.col_labels)):
+                                  ("data-unit-col-label", self.col_labels),
+                                  ("data-unit-legend-label", self.legend_labels)):
             if axis_attr in tag_attrs:
                 self.axis_label(axis_attr, tag, tag_attrs, target)
                 self.active_axis.append((tag, axis_attr, tag_attrs[axis_attr], []))
@@ -417,7 +420,7 @@ class Presentation(TokenizerComments, HTMLParser):
 
     def axis_label(self, name: str, tag: str, attributes: dict[str, str],
                    target: list[tuple[str, str | None, dict[str, str]]]) -> None:
-        """Record a row or column axis label, checking visibility and ancestors."""
+        """Record a row, column, or size legend label, checking visibility and ancestors."""
         if tag != "text" or not self.open or self.open[-1][1] is not attributes:
             self.errors.append(f"the {name} label must be a <text> inside the data-unit-grid svg")
             return
@@ -815,9 +818,23 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
     if col_label_ids != sorted(str(j) for j in range(columns)):
         findings.append(f"{path.name}: punch card must have one data-unit-col-label for each column 0..{columns - 1}")
 
+    legend = {circle["data-unit-legend-value"]: circle for circle in presentation.legend_circles}
+    if sorted(lbl for lbl, _, _ in presentation.legend_labels) != sorted(
+            circle["data-unit-legend-value"] for circle in presentation.legend_circles):
+        findings.append(f"{path.name}: every size legend circle must have one data-unit-legend-label with its value")
+    for value, _, attrs in presentation.legend_labels:
+        if presentation.axis_texts["data-unit-legend-label"].get(value) != value:
+            findings.append(f"{path.name}: data-unit-legend-label {value} must print {value}")
+        circle = legend.get(value, {})
+        x, cx, r = number(attrs.get("x")), number(circle.get("cx")), number(circle.get("r"))
+        if None in (x, cx, r) or not 0 <= x - cx - r <= 24 or (attrs.get("text-anchor") or "start").strip() != "start":
+            findings.append(f"{path.name}: data-unit-legend-label {value} must start just right of its circle")
+
     for axis_name, entries, expected_coords, coord_key in (
-        ("data-unit-row-label", presentation.row_labels, ys, "y"),
-        ("data-unit-col-label", presentation.col_labels, xs, "x"),
+        ("data-unit-row-label", presentation.row_labels, {str(i): y for i, y in enumerate(ys)}, "y"),
+        ("data-unit-col-label", presentation.col_labels, {str(i): x for i, x in enumerate(xs)}, "x"),
+        ("data-unit-legend-label", presentation.legend_labels,
+         {value: number(circle.get("cy")) for value, circle in legend.items()}, "y"),
     ):
         for idx_str, fill, attrs in entries:
             text = presentation.axis_texts[axis_name].get(idx_str, "")
@@ -834,11 +851,11 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             if len(view) != 4 or None in view or box is None or not (
                     view[0] <= box[0] and view[1] <= box[1] and box[2] <= view[0] + view[2] and box[3] <= view[1] + view[3]):
                 findings.append(f"{path.name}: {axis_name} {idx_str} must sit inside the chart viewBox")
-            idx_val = int(idx_str) if idx_str.isdigit() else -1
-            if 0 <= idx_val < len(expected_coords):
+            expected = expected_coords.get(idx_str)
+            if expected is not None:
                 pos = number(attrs.get(coord_key))
                 tol = 10.0 if coord_key == "y" else 4.0
-                if pos is None or abs(pos - expected_coords[idx_val]) > tol:
+                if pos is None or abs(pos - expected) > tol:
                     findings.append(f"{path.name}: {axis_name} {idx_str} must align with its grid {'row' if coord_key == 'y' else 'column'}")
 
     if bounds:
