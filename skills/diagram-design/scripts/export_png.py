@@ -69,15 +69,15 @@ def is_sandbox_launch_error(exc: BaseException) -> bool:
     return any(marker in diagnostic for marker in SANDBOX_FAILURE_MARKERS)
 
 
-def launch_chromium(playwright):
+def launch_chromium(playwright, channel: str | None = None):
     """Launch Chromium sandboxed first; retry once unsandboxed only if sandboxing fails."""
     args = [f"--host-resolver-rules={RESOLVER_RULE}"]
     try:
-        return playwright.chromium.launch(chromium_sandbox=True, args=args)
+        return playwright.chromium.launch(channel=channel, chromium_sandbox=True, args=args)
     except PlaywrightError as exc:
         if not is_sandbox_launch_error(exc):
             raise
-        browser = playwright.chromium.launch(chromium_sandbox=False, args=args)
+        browser = playwright.chromium.launch(channel=channel, chromium_sandbox=False, args=args)
         print(SANDBOX_FALLBACK_WARNING, file=sys.stderr)
         return browser
 
@@ -217,12 +217,13 @@ def rasterize(
     out: pathlib.Path,
     scale: float = 2,
     *,
+    channel: str | None = None,
     network_idle_timeout_ms: int = NETWORK_IDLE_TIMEOUT_MS,
     fallback_settle_ms: int = FALLBACK_SETTLE_MS,
 ) -> None:
     source_uri = src.resolve().as_uri()
     with sync_playwright() as playwright:
-        browser = launch_chromium(playwright)
+        browser = launch_chromium(playwright, channel)
         try:
             context = browser.new_context(
                 device_scale_factor=scale,
@@ -290,8 +291,13 @@ def main() -> int:
     parser.add_argument("src", type=pathlib.Path, help="diagram HTML input")
     parser.add_argument("out", type=pathlib.Path, help="PNG output")
     parser.add_argument("scale", nargs="?", type=exact_size_scale, default=2)
+    parser.add_argument(
+        "--channel",
+        help="Installed Chromium browser channel, e.g. msedge or chrome; "
+        "default: Playwright's bundled Chromium",
+    )
     args = parser.parse_args()
-    rasterize(args.src, args.out, args.scale)
+    rasterize(args.src, args.out, args.scale, channel=args.channel)
     return 0
 
 

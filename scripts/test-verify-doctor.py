@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import subprocess
 import sys
@@ -573,13 +574,13 @@ def main() -> int:
             )
         print("OK: missing skill after a marketplace install prints the one-shot reinstall recipe")
 
-        args = verify.parse_args(["--host", "pi", "--strict"])
-        if args.host != "pi" or not args.strict:
-            raise AssertionError(f"--host parsing failed: {args}")
+        args = verify.parse_args(["--host", "pi", "--strict", "--channel", "msedge"])
+        if args.host != "pi" or not args.strict or args.channel != "msedge":
+            raise AssertionError(f"--host/--channel parsing failed: {args}")
         args = verify.parse_args([])
-        if args.host != verify.AUTO_HOST:
-            raise AssertionError(f"default host must be auto; got {args.host}")
-        print("OK: --host flag parses and defaults to auto")
+        if args.host != verify.AUTO_HOST or args.channel is not None:
+            raise AssertionError(f"default host/channel mismatch; got {args}")
+        print("OK: --host and --channel flags parse with defaults")
 
         # Exercise the probe through a real subprocess against Playwright's
         # import contract: the package need not expose a __version__ attribute.
@@ -645,6 +646,206 @@ def main() -> int:
             if closed_path.read_text() != "closed":
                 raise AssertionError("readiness probe must close a browser even if inspection fails")
             print("OK: browser is closed when its version inspection fails")
+
+            # Channel-aware readiness: default fails, msedge succeeds and is closed,
+            # Doctor passes while surfacing the default failure.
+            channel_log = root / "import-probe" / "channel-calls.log"
+            channel_api = (
+                "from pathlib import Path\n"
+                "from types import SimpleNamespace\n"
+                f"LOG = Path({str(channel_log)!r})\n"
+                f"CLOSED = Path({str(closed_path)!r})\n"
+                "class Browser:\n"
+                "    def __init__(self, version):\n"
+                "        self.version = version\n"
+                "    def close(self):\n"
+                "        CLOSED.write_text('closed:' + self.version)\n"
+                "class Chromium:\n"
+                "    def launch(self, *, timeout, channel=None):\n"
+                "        assert timeout == 5000, timeout\n"
+                "        with LOG.open('a', encoding='utf-8') as f:\n"
+                "            f.write(f'{channel}\\n')\n"
+                "        __BODY__\n"
+                "class sync_playwright:\n"
+                "    def __enter__(self): return SimpleNamespace(chromium=Chromium())\n"
+                "    def __exit__(self, *args): pass\n"
+            )
+
+            closed_path.unlink()
+            touch(
+                fake_package / "sync_api.py",
+                channel_api.replace(
+                    "__BODY__",
+                    "if channel is None: raise RuntimeError('Chromium browser unavailable')\n"
+                    "        if channel == 'msedge': return Browser('msedge-130')\n"
+                    "        raise RuntimeError(f'{channel} unavailable')",
+                ),
+            )
+            check = verify.check_playwright(sys.executable)
+            expect_status(check, verify.PASS, "msedge")
+            for needle in ("msedge-130", "--channel msedge", "Chromium browser unavailable"):
+                if needle not in check.message:
+                    raise AssertionError(f"msedge fallback message missing {needle!r}: {check.message}")
+            if closed_path.read_text() != "closed:msedge-130":
+                raise AssertionError("msedge browser was not closed after readiness probe")
+            print("OK: default failure falls back to msedge, closes it, and keeps the default error visible")
+
+            closed_path.unlink()
+            channel_log.unlink()
+            touch(
+                fake_package / "sync_api.py",
+                channel_api.replace(
+                    "__BODY__",
+                    "if channel == 'chrome': return Browser('chrome-131')\n"
+                    "        raise RuntimeError(f'{channel or \"default\"} unavailable')",
+                ),
+            )
+            check = verify.check_playwright(sys.executable)
+            expect_status(check, verify.PASS, "chrome")
+            for needle in ("chrome-131", "--channel chrome", "default unavailable", "msedge unavailable"):
+                if needle not in check.message:
+                    raise AssertionError(f"chrome fallback message missing {needle!r}: {check.message}")
+            if closed_path.read_text() != "closed:chrome-131":
+                raise AssertionError("chrome browser was not closed after readiness probe")
+            print("OK: default and msedge failures fall back to chrome and close it")
+
+            closed_path.unlink()
+            channel_log.unlink()
+            touch(
+                fake_package / "sync_api.py",
+                channel_api.replace(
+                    "__BODY__",
+                    "raise RuntimeError(f'{channel or \"default\"} missing')",
+                ),
+            )
+            check = verify.check_playwright(sys.executable)
+            expect_status(check, verify.WARN, "default missing")
+            for needle in ("msedge", "chrome"):
+                if needle not in check.message:
+                    raise AssertionError(f"all-failed message missing {needle!r}: {check.message}")
+            if closed_path.exists() or not check.fix:
+                raise AssertionError(f"all-failed probe should keep fix and not claim close: {check}")
+            print("OK: all supported browsers failing stays WARN with actionable diagnostics")
+
+            # Explicit --channel probes only that channel without falling back.
+            channel_log.unlink()
+            touch(
+                fake_package / "sync_api.py",
+                channel_api.replace(
+                    "__BODY__",
+                    "if channel == 'msedge': return Browser('msedge-130')\n"
+                    "        if channel is None: return Browser('bundled-130')\n"
+                    "        raise RuntimeError('chrome missing')",
+                ),
+            )
+            check = verify.check_playwright(sys.executable, browser_channel="msedge")
+            expect_status(check, verify.PASS, "msedge-130")
+            if channel_log.read_text().splitlines() != ["msedge"]:
+                raise AssertionError(f"explicit msedge probed extra channels: {channel_log.read_text()!r}")
+            if closed_path.read_text() != "closed:msedge-130":
+                raise AssertionError("explicit msedge browser was not closed")
+            channel_log.unlink()
+            closed_path.unlink()
+            check = verify.check_playwright(sys.executable, browser_channel="chrome")
+            expect_status(check, verify.WARN, "chrome missing")
+            if channel_log.read_text().splitlines() != ["chrome"] or closed_path.exists():
+                raise AssertionError(f"explicit failing channel must not fall back: {channel_log.read_text()!r}")
+            print("OK: explicit --channel probes only the requested channel and never silently falls back")
+
+            # Slow failing probes for default bundled Chromium and msedge must each
+            # get their own bounded subprocess budget so a working chrome channel
+            # still launches and both earlier failure errors remain visible.
+            channel_log.unlink()
+            touch(
+                fake_package / "sync_api.py",
+                "import time\n" + channel_api.replace(
+                    "__BODY__",
+                    "if channel is None:\n"
+                    "            time.sleep(0.9)\n"
+                    "            raise RuntimeError('default launch timed out')\n"
+                    "        if channel == 'msedge':\n"
+                    "            time.sleep(0.9)\n"
+                    "            raise RuntimeError('msedge launch timed out')\n"
+                    "        if channel == 'chrome':\n"
+                    "            return Browser('chrome-132')\n"
+                    "        raise RuntimeError(f'{channel} unavailable')",
+                ),
+            )
+            check = verify.check_playwright(sys.executable, probe_timeout=1.5)
+            expect_status(check, verify.PASS, "chrome-132")
+            for needle in (
+                "--channel chrome",
+                "default launch timed out",
+                "msedge launch timed out",
+            ):
+                if needle not in check.message:
+                    raise AssertionError(
+                        f"slow-fallback message missing {needle!r}: {check.message}"
+                    )
+            if closed_path.read_text() != "closed:chrome-132":
+                raise AssertionError("chrome browser was not closed after slow fallback")
+            print("OK: slow failed bundled and msedge launches still reach working chrome and keep earlier errors")
+
+            # Hard-hung earlier probes that hit the subprocess timeout are killed
+            # independently so a later working channel still succeeds with timeout diagnostics kept.
+            channel_log.unlink()
+            closed_path.unlink()
+            touch(
+                fake_package / "sync_api.py",
+                "import time\n" + channel_api.replace(
+                    "__BODY__",
+                    "if channel in (None, 'msedge'):\n"
+                    "            time.sleep(10)\n"
+                    "        if channel == 'chrome':\n"
+                    "            return Browser('chrome-133')\n"
+                    "        raise RuntimeError(f'{channel} unavailable')",
+                ),
+            )
+            check = verify.check_playwright(sys.executable, probe_timeout=1.0)
+            expect_status(check, verify.PASS, "chrome-133")
+            for needle in (
+                "--channel chrome",
+                "default bundled Chromium failed: Command timed out",
+                "'msedge' failed: Command timed out",
+            ):
+                if needle not in check.message:
+                    raise AssertionError(
+                        f"hung-fallback message missing {needle!r}: {check.message}"
+                    )
+            if closed_path.read_text() != "closed:chrome-133":
+                raise AssertionError("chrome browser was not closed after hung-probe fallback")
+            print("OK: timed-out bundled and msedge probes still fall back to working chrome with diagnostics kept")
+
+            # If an earlier timed-out probe reports a cleanup failure, keep WARN
+            # even when a later fallback channel launches cleanly.
+            for cleanup_msg in (
+                "Command timed out after 10 seconds. Process-tree cleanup failed.",
+                "Command timed out after 10 seconds. Probe cleanup did not finish.",
+            ):
+                def stub_cleanup_failure(cmd, **kw):
+                    if len(cmd) >= 3 and cmd[2] == "import playwright":
+                        return subprocess.CompletedProcess(cmd, 0, "", "")
+                    spec = json.loads(cmd[3])
+                    if spec["channel"] is None:
+                        return subprocess.CompletedProcess(cmd, 1, "", cleanup_msg)
+                    return subprocess.CompletedProcess(
+                        cmd, 0, json.dumps({"channel": spec["channel"], "version": "msedge-134"}), ""
+                    )
+
+                verify.run_command = stub_cleanup_failure
+                try:
+                    check = verify.check_playwright(sys.executable)
+                finally:
+                    verify.run_command = record_probe
+                expect_status(check, verify.WARN, "msedge-134")
+                for needle in ("--channel msedge", cleanup_msg):
+                    if needle not in check.message:
+                        raise AssertionError(
+                            f"cleanup-failure fallback message missing {needle!r}: {check.message}"
+                        )
+                if not check.fix:
+                    raise AssertionError(f"cleanup-failure fallback must include a fix hint: {check}")
+            print("OK: failed timeout cleanup stays WARN even when a fallback channel launches")
 
             touch(fake_package / "__init__.py", "raise ModuleNotFoundError('playwright unavailable')\n")
             expect_status(verify.check_playwright(sys.executable), verify.WARN,
