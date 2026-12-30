@@ -48,7 +48,8 @@ Ten invariants:
    path, and on any group, the <svg> or page element around the series,
    since paint inherits. Hex may carry alpha; rgb() counts as rgba();
    hsl()/hsla() is converted and held to the accent within whole-number
-   rounding; var() resolves through every custom property the document
+   rounding; hwb(), lab(), lch(), oklab() and oklch() are converted to
+   sRGB the same way; var() resolves through every custom property the document
    declares, unscoped; CSS `color` combined with `currentColor` in fill or
    stroke (including across `<g>`, `<a>`, `<switch>`, `<svg>` and page
    ancestors) counts too. A rule counts on an element its selector matches:
@@ -797,6 +798,178 @@ NEGATION_RE = re.compile(r":not\([^()]*\)", re.IGNORECASE)
 FUNCTIONAL_PSEUDO_RE = re.compile(r":[\w-]+\(")
 
 
+# CSS Color 4 cost the checker every notation a author may reach for once the
+# hex, rgb() and hsl() forms were covered. hwb(), lab(), lch(), oklab() and
+# oklch() are converted to sRGB and held to the accent within the same
+# tolerance; named colours are not converted, because neither accent equals a
+# named colour closely enough to matter.
+COLOR_FN_RE = re.compile(r"(?<![\w-])(hwb|lab|lch|oklab|oklch)\(([^()]*)\)", re.IGNORECASE)
+LAB_EPSILON = 216 / 24389
+LAB_KAPPA = 24389 / 27
+
+
+def _colour_tokens(body: str) -> list:
+    """Space-separated components for CSS Color 4 functions (no commas).
+    Requires exactly three components before any optional `/ <alpha>`."""
+    if "," in body:
+        return []
+    slash_parts = body.split("/")
+    if len(slash_parts) > 2:
+        return []
+    components = [t for t in re.split(r"[ \t\r\n\f]+", slash_parts[0].strip(" \t\r\n\f")) if t]
+    if len(components) != 3:
+        return []
+    if len(slash_parts) == 2:
+        alpha_tokens = [t for t in re.split(r"[ \t\r\n\f]+", slash_parts[1].strip(" \t\r\n\f")) if t]
+        if len(alpha_tokens) != 1 or (
+            alpha_tokens[0].lower() != "none" and _percent(alpha_tokens[0], 1) is None
+        ):
+            return []
+    return components
+
+
+# CSS <number>. float() also takes spellings browsers reject, such as 0.13_17 and "12.".
+CSS_NUMBER = r"[-+]?(?:[0-9]*\.)?[0-9]+(?:[eE][-+]?[0-9]+)?"
+
+
+def _percent(token: str, full: float):
+    """A CSS component where 100% means `full`; a bare number is already in the
+    function's own range (Lab lightness 0-100, OKLab lightness 0-1). Returns None
+    for malformed or non-finite tokens (including multiple `%` signs)."""
+    is_pct = token.endswith("%")
+    raw = token[:-1] if is_pct else token
+    if not re.fullmatch(CSS_NUMBER, raw):
+        return None
+    value = float(raw)
+    result = value / 100 * full if is_pct else value
+    return result if math.isfinite(result) else None
+
+
+def _angle(token: str):
+    """A CSS angle in degrees, or None when the token is not a finite angle.
+    Exponent notation counts (`3.67e1`); malformed or non-finite values return None."""
+    match = re.fullmatch(
+        rf"({CSS_NUMBER})(deg|grad|rad|turn)?", token, re.IGNORECASE)
+    if not match:
+        return None
+    value = float(match.group(1))
+    if not math.isfinite(value):
+        return None
+    degrees = value * HUE_DEGREES[(match.group(2) or "deg").lower()]
+    return degrees if math.isfinite(degrees) else None
+
+
+def _clip_gamma(value: float) -> float:
+    value = max(0.0, min(1.0, value))
+    return 12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
+
+
+def hwb_rgb(hue: float, white: float, black: float):
+    white, black = max(0.0, white) / 100, max(0.0, black) / 100
+    total = white + black
+    if not math.isfinite(total):
+        return None
+    if total >= 1:
+        grey = white / total
+        return [255 * grey] * 3
+    pure = colorsys.hls_to_rgb(hue / 360 % 1, 0.5, 1.0)
+    return [255 * (channel * (1 - total) + white) for channel in pure]
+
+
+def lab_rgb(light: float, a: float, b: float):
+    """CIE Lab (D50) to sRGB, as CSS Color 4 defines it. Returns None on overflow."""
+    light = max(0.0, min(100.0, light))
+    fy = (light + 16) / 116
+    fx, fz = fy + a / 500, fy - b / 200
+
+    def inverse(t: float) -> float:
+        cube = t ** 3
+        return cube if cube > LAB_EPSILON else (116 * t - 16) / LAB_KAPPA
+
+    try:
+        x, y, z = 0.96422 * inverse(fx), inverse(fy), 0.82521 * inverse(fz)
+        # Bradford adaptation D50 -> D65.
+        xd = 0.9555766 * x - 0.0230393 * y + 0.0631636 * z
+        yd = -0.0282895 * x + 1.0099416 * y + 0.0210077 * z
+        zd = 0.0122982 * x - 0.0204830 * y + 1.3299098 * z
+        channels = (
+            3.2404542 * xd - 1.5371385 * yd - 0.4985314 * zd,
+            -0.9692660 * xd + 1.8760108 * yd + 0.0415560 * zd,
+            0.0556434 * xd - 0.2040259 * yd + 1.0572252 * zd,
+        )
+    except OverflowError:
+        return None
+    if not all(math.isfinite(channel) for channel in channels):
+        return None
+    return [255 * _clip_gamma(channel) for channel in channels]
+
+
+def oklab_rgb(light: float, a: float, b: float):
+    """OKLab to sRGB, as CSS Color 4 defines it. Returns None on overflow."""
+    light = max(0.0, min(1.0, light))
+    try:
+        long = (light + 0.3963377774 * a + 0.2158037573 * b) ** 3
+        medium = (light - 0.1055613458 * a - 0.0638541728 * b) ** 3
+        short = (light - 0.0894841775 * a - 1.2914855480 * b) ** 3
+        channels = (
+            4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short,
+            -1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short,
+            -0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short,
+        )
+    except OverflowError:
+        return None
+    if not all(math.isfinite(channel) for channel in channels):
+        return None
+    return [255 * _clip_gamma(channel) for channel in channels]
+
+
+def notation_rgbs(value: str):
+    """Every colour in a value written as hwb(), lab(), lch(), oklab() or oklch()."""
+    for found in COLOR_FN_RE.finditer(value):
+        kind = found.group(1).lower()
+        parts = _colour_tokens(found.group(2))
+        if len(parts) != 3:
+            continue
+        if kind == "hwb":
+            hue = _angle(parts[0])
+            white = _percent(parts[1], 100)
+            black = _percent(parts[2], 100)
+            if hue is None or white is None or black is None:
+                continue
+            rgb = hwb_rgb(hue, white, black)
+            if rgb is not None:
+                yield rgb
+            continue
+        if kind in ("lab", "lch", "oklab", "oklch"):
+            polar = kind.endswith("ch")
+            space = kind[:2] if kind.startswith("ok") else "lab"
+            light = _percent(parts[0], 1 if space == "ok" else 100)
+            if light is None:
+                continue
+            channel_full = 0.4 if space == "ok" else 125
+            if polar:
+                chroma = _percent(parts[1], 0.4 if space == "ok" else 150)
+                hue = _angle(parts[2])
+                if chroma is None or hue is None:
+                    continue
+                chroma = max(0.0, chroma)
+                rad = math.radians(hue)
+                a, b = chroma * math.cos(rad), chroma * math.sin(rad)
+            else:
+                # CSS Color 4: 100% of a or b is 125 in Lab and 0.4 in OKLab.
+                a, b = _percent(parts[1], channel_full), _percent(parts[2], channel_full)
+                if a is None or b is None:
+                    continue
+            rgb = oklab_rgb(light, a, b) if space == "ok" else lab_rgb(light, a, b)
+            if rgb is not None:
+                yield rgb
+
+
+def near_accent(rgb: list) -> bool:
+    return any(max(abs(a - b) for a, b in zip(rgb, accent)) <= HSL_TOLERANCE
+               for accent in ACCENT_RGBS)
+
+
 def literal_accent(value: str) -> bool:
     """Does this paint spell the accent as hex, rgb() or hsl()?"""
     if ACCENT_RE.search(value):
@@ -808,10 +981,9 @@ def literal_accent(value: str) -> bool:
         hue *= HUE_DEGREES[(found.group(2) or "deg").lower()]
         rgb = [255 * part for part in colorsys.hls_to_rgb(
             hue / 360 % 1, min(light, 100) / 100, min(sat, 100) / 100)]
-        if any(max(abs(a - b) for a, b in zip(rgb, accent)) <= HSL_TOLERANCE
-               for accent in ACCENT_RGBS):
+        if near_accent(rgb):
             return True
-    return False
+    return any(near_accent(rgb) for rgb in notation_rgbs(value))
 
 
 CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)(?:\]\]>|\Z)", re.DOTALL)
