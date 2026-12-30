@@ -19,7 +19,7 @@
 
 **[Website](https://diagramdesign.dev) · [Gallery](https://cathrynlavery.github.io/diagram-design/) · [Changelog](CHANGELOG.md)**
 
-[Install](#install) · [What it makes](#what-it-makes) · [Quickstart](#quickstart) · [Match your brand](#onboarding-make-it-look-like-your-brand) · [Import](#import-from-drawio-mermaid-excalidraw-or-plantuml) · [Export](#export-to-png--svg) · [Contributing](#contributing)
+[Claude desktop](#install-in-the-claude-desktop-app) · [Install](#install) · [What it makes](#what-it-makes) · [Quickstart](#quickstart) · [Match your brand](#onboarding-make-it-look-like-your-brand) · [Import](#import-from-drawio-mermaid-excalidraw-or-plantuml) · [Export](#export-to-png--svg) · [Contributing](#contributing)
 
 <code>npx skills add cathrynlavery/diagram-design</code>
 
@@ -46,6 +46,28 @@ The agent picks the type, states its plan, and writes one `.html` file you can o
 
 ---
 
+## Install in the Claude desktop app
+
+Pick one. Both work without a terminal.
+
+**Add the plugin**
+
+1. Open **Plugins** in the sidebar (or **Customize → Plugins**). Click **Add → Add marketplace → Add from a repository**.
+2. Click **Select a repository** and paste `cathrynlavery/diagram-design`. Click **Use “cathrynlavery/diagram-design”**, then **Sync**.
+3. Click **Add** next to **Diagram design**. Review the code notice and click **Continue**.
+
+**Or upload the ZIP**
+
+1. [Download diagram-design.zip](https://github.com/cathrynlavery/diagram-design/releases/latest/download/diagram-design.zip). Leave it zipped.
+2. Click **Plugins → Add → Upload plugin**. Click **browse**, choose the ZIP, then click **Upload**.
+   If your sidebar says **Customize**, go to **Customize → Skills**, click **+**, then **+ Create skill → Upload a skill** and choose the ZIP.
+
+**Try it in a new chat**
+
+> Use the Diagram Design skill to draw a simple flowchart of how a bakery takes a cake order, from the first phone call to pickup. Show me the diagram as an HTML artifact.
+
+If Claude asks which style to use, choose **Default style**.
+
 ## Install
 
 Works with any host that reads Agent Skills, including Cursor, Claude Code, Codex, Qoder, GitHub Copilot, Gemini CLI, Cline, Windsurf and Amp:
@@ -71,7 +93,7 @@ After installing, run `/plugin`, open **Marketplaces**, select **diagram-design*
 </details>
 
 <details>
-<summary><b>Claude Desktop</b></summary>
+<summary><b>Claude Desktop</b> (build the ZIP yourself)</summary>
 
 Claude Desktop's skill upload rejects a ZIP with more than 200 files, so the full `skills/diagram-design/` tree cannot be imported as-is. From a checkout, build a bounded ZIP:
 
@@ -79,9 +101,7 @@ Claude Desktop's skill upload rejects a ZIP with more than 200 files, so the ful
 python3 scripts/build-claude-skill-zip.py
 ```
 
-That writes `dist/diagram-design-claude-skill.zip` (gitignored). In Claude Desktop, open **Customize → Skills**, choose **Upload a skill**, and select that file. The archive is a top-level `diagram-design/` folder with `SKILL.md` at its root. It includes the references, packaged scripts, templates, and the default-light examples the skill copies or opens; it leaves out the gallery page and the dark, full, and animated example variants that the website and CI use.
-
-If a later GitHub release attaches this ZIP, you can download that instead of building it. Rebuild from this repository after you pull updates.
+That writes `dist/diagram-design-claude-skill.zip` (gitignored). Follow the [upload steps above](#install-in-the-claude-desktop-app) with that file. Rebuild after you pull updates.
 
 </details>
 
@@ -368,6 +388,8 @@ Several types have named variants that share their reference: Line covers slopeg
 
 Architecture can nest administrative bands and traffic boxes in one snapshot when the hierarchy itself is the claim: dashed rx=4 bands for billing and permissions, solid rx=8 boxes for networks, and managed services outside every subnet. See the [containment example](skills/diagram-design/assets/example-architecture-containment.html) and [type-architecture.md](skills/diagram-design/references/type-architecture.md).
 
+Architecture also draws a DDD context map when the boxes are bounded contexts and the lines are relationships between their models and teams: a printed CORE, SUPPORTING, GENERIC or BIG BALL OF MUD tier on each context, and a U or D chip with its Context Mapper roles (OHS, PL, CF, ACL) at each end of a line, so no arrowhead is needed. See the [context map example](skills/diagram-design/assets/example-architecture-context-map.html) and the [Context map pattern](skills/diagram-design/references/semantic-patterns.md#12-context-map).
+
 Architecture delta compares synchronized topologies through a Before · Changes · After ledger of added, removed, changed, moved, and rewired objects. See its [reference](skills/diagram-design/references/type-architecture-delta.md) and [order-fulfilment example](skills/diagram-design/assets/example-architecture-delta.html). Attribute-only comparisons remain tables; a single snapshot uses Architecture.
 
 Exploded axonometric draws one object in 2:1 dimetric projection with its parts lifted apart at equal gaps: a [phone teardown](skills/diagram-design/assets/example-exploded-phone.html), an [unboxing](skills/diagram-design/assets/example-exploded-unboxing.html), an [app stack](skills/diagram-design/assets/example-exploded.html), an [AI agent stack](skills/diagram-design/assets/example-exploded-ai-stack.html), or a [mechanical keyboard](skills/diagram-design/assets/example-exploded-keyboard.html). Every coordinate comes from one projection function, and the [animated phone](skills/diagram-design/assets/example-exploded-phone-animated.html) opens assembled and explodes once. See its [reference](skills/diagram-design/references/type-exploded.md).
@@ -474,7 +496,7 @@ Ask the skill to “generate an interactive architecture document from this proj
 
 ### Semantic patterns and optional motion
 
-When behavior matters, the skill chooses a semantic pattern first and a visual type second. The eleven routed patterns cover fan-in queues and bottlenecks, repeated stage slots, unstructured-input transformation, paired policy traces, secure paved roads, governance catalogs, compensating security layers, traceable block decomposition, lifecycle phase maps, problem-investigation decomposition, and route strips. Each pattern defines its triggers, primitives, budget, anti-patterns, static fallback, and nearest visual type in [`semantic-patterns.md`](skills/diagram-design/references/semantic-patterns.md).
+When behavior matters, the skill chooses a semantic pattern first and a visual type second. The twelve routed patterns cover fan-in queues and bottlenecks, repeated stage slots, unstructured-input transformation, paired policy traces, secure paved roads, governance catalogs, compensating security layers, traceable block decomposition, lifecycle phase maps, problem-investigation decomposition, route strips, and DDD context maps. Each pattern defines its triggers, primitives, budget, anti-patterns, static fallback, and nearest visual type in [`semantic-patterns.md`](skills/diagram-design/references/semantic-patterns.md).
 
 Motion is optional and does not create another visual type. [`animation.md`](skills/diagram-design/references/animation.md) defines `none`, `reveal`, `step`, and `loop` modes with a complete static first frame, deterministic timing, and controls when interaction is available. Reduced-motion output shows the complete static frame and hides/disables playback controls. Motion HTML uses the exact reviewed controller from `template-motion.html`; arbitrary or modified inline scripts, remote assets, CSS imports, and executable HTML attributes are rejected. The default is `none`: ordinary output remains static and script-free. [`example-policy-trace-animated.html`](skills/diagram-design/assets/example-policy-trace-animated.html) is the self-contained interactive example.
 

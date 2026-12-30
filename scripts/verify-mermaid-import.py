@@ -1194,6 +1194,20 @@ def check_adversarial(tmp: Path) -> None:
     ok("adversarial labels stay inert; nesting, chains, fan-out, discards work")
 
 
+def check_long_dash_runs_stay_fast(tmp: Path) -> None:
+    """Every link used to rescan the long operator before it."""
+    statement = "A" + "-" * 2700 + "B" + " o--l--o C" * 139
+    source = tmp / "dash-run.mmd"
+    source.write_text("flowchart LR\n" + (statement + "\n") * 3, encoding="utf-8")
+    started = time.monotonic()
+    edges = json.loads(run_extract([str(source), "--json"]))["diagrams"][0]["edges"]
+    if time.monotonic() - started > 5.0:
+        fail("a long dash run before labeled links stalled the import")
+    if len(edges) != 420:
+        fail(f"long dash run changed the edge count: {len(edges)}")
+    ok("long dash runs before labeled links import without rescanning")
+
+
 def check_sequence_highlight_nesting_regression(tmp: Path) -> None:
     cases = [
         ("named-color-highlight", "rect lightblue\nA->>B: highlighted\nend", [], ["highlighted"]),
@@ -1645,6 +1659,9 @@ def check_quadrant_chart(tmp: Path) -> None:
     non_numeric = tmp / "non-numeric.mmd"
     non_numeric.write_text("quadrantChart\nBad: [abc, 0.2]\n", encoding="utf-8")
     expect_error([str(non_numeric)], "non-numeric point coordinate at line 2")
+    for raw in ("0.1_5", "\uff10.\uff11"):
+        non_numeric.write_text(f"quadrantChart\nBad: [{raw}, 0.2]\n", encoding="utf-8")
+        expect_error([str(non_numeric)], "non-numeric point coordinate at line 2")
     non_numeric.write_text("quadrantChart\nBad: [0.2]\n", encoding="utf-8")
     expect_error([str(non_numeric)], "non-numeric point coordinate at line 2")
 
@@ -4359,6 +4376,7 @@ def main() -> int:
         check_sequence_digest_regions(tmp)
         check_sequence_autonumber(tmp)
         check_adversarial(tmp)
+        check_long_dash_runs_stay_fast(tmp)
         check_errors_and_limits(tmp)
         check_quadrant_chart(tmp)
         check_class_diagram(tmp)

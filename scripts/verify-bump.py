@@ -739,14 +739,18 @@ def check_captions(series: list, source: str, findings: list, name: str) -> None
         axis = attrs.get("data-axis")
         if axis is None:
             continue
-        if not axis.isdigit() or not 0 <= int(axis) < len(columns):
+        try:
+            index = int(axis) if axis.isdigit() else None
+        except ValueError:
+            # Superscripts and overlong digit strings pass isdigit().
+            index = None
+        if index is None or not 0 <= index < len(columns):
             findings.append(
                 "%s:%d: a snapshot caption has data-axis=%r, which is not a column "
                 "index 0..%d" % (name, line_of(source, match.start()), axis,
                                  len(columns) - 1)
             )
             continue
-        index = int(axis)
         if index in seen:
             findings.append(
                 "%s:%d: a second caption for snapshot %d — one column, one caption"

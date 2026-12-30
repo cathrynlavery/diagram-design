@@ -8,7 +8,7 @@ Auditing behavior-rich figures (queues, policy traces, trust boundaries) showed 
 
 ## Decision
 
-Behavior is a separate axis. The semantic patterns in `references/semantic-patterns.md` (nine as of this writing; see Amendments) each route to the **nearest existing visual type** for layout; a pattern owns semantic primitives and a tighter budget, never a second layout grammar. The visual-type count only moves when a genuinely new *layout* grammar appears (it did in v2.5.10 — see [ADR 0007](0007-new-layout-grammars.md), 28 → 38 — and again for Polar, 38 → 39).
+Behavior is a separate axis. The semantic patterns in `references/semantic-patterns.md` (twelve as of this writing; see Amendments) each route to the **nearest existing visual type** for layout; a pattern owns semantic primitives and a tighter budget, never a second layout grammar. The visual-type count only moves when a genuinely new *layout* grammar appears (it did in v2.5.10 — see [ADR 0007](0007-new-layout-grammars.md), 28 → 38 — and again for Polar, 38 → 39).
 
 ## Consequences
 
@@ -60,5 +60,7 @@ Behavior is a separate axis. The semantic patterns in `references/semantic-patte
 **2026-12-06 - the pattern count is ten.** Problem-investigation decomposition routes to the existing Dependency graph type. It distinguishes investigative decomposition with shared information dependencies and one integration question from a strict hierarchy, which remains Tree. This adds a semantic pattern, not a visual type.
 
 **2026-12-17 — the pattern count is eleven.** Route strip uses Timeline’s proportional axis for distance along a linear asset. The visual-type count stays at 54.
+
+**2026-12-28 · the pattern count is twelve.** Context map was added for a Domain-Driven Design context map: bounded contexts, the upstream and downstream side of each relationship between their models and teams, the roles each end takes (OHS, PL, CF, ACL), and the symmetric Partnership and Shared Kernel. It routes to the existing Architecture type and types the two ends of each connector with chips that follow Context Mapper's CML abbreviations; it is not a new layout grammar, so the type count does not move. Like Traceable block decomposition, it ships its own verifier, `scripts/verify-context-map.py`, which checks the CML semantic rules against the drawn chips. See [issue #601](https://github.com/cathrynlavery/diagram-design/issues/601).
 
 The decision itself is unchanged — semantic patterns still never add a type, and the count still moves only for a new *layout* grammar. What this amendment records is the procedure: the two counters are this ADR's enforcement, so a PR that edits them without amending this file has quietly made itself the authority. Amend here in the same PR, or the number in the test is just whatever the last contributor typed.

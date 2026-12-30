@@ -1,0 +1,57 @@
+name: Claude desktop skill ZIP
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Checkout reads the released commit.
+    steps:
+      - name: Check out the released commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check the release tag against the plugin version
+        run: |
+          version=$(jq -er .version .claude-plugin/plugin.json)
+          if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+            echo "::error::Expected a release for plugin version $version"
+            exit 1
+          fi
+
+      - name: Build and check the skill
+        run: |
+          python3 scripts/build-claude-skill-zip.py
+          mv dist/diagram-design-claude-skill.zip dist/diagram-design.zip
+          unzip -tq dist/diagram-design.zip
+
+      - name: Save the checked ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claude-skill
+          path: dist/diagram-design.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # GitHub requires write access to attach the ZIP to the release.
+    steps:
+      - name: Fetch the checked ZIP
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: claude-skill
+
+      - name: Attach the ZIP to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" diagram-design.zip --repo "$GITHUB_REPOSITORY"

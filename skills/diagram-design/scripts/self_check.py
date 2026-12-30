@@ -44,7 +44,7 @@ CSS_ESCAPE_RE = re.compile(
     r"\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|(.))", re.DOTALL
 )
 CSS_IMPORT_RE = re.compile(r"@import\b", re.IGNORECASE)
-CSS_URL_RE = re.compile(r"url\(\s*([^)]+?)\s*\)", re.IGNORECASE)
+CSS_URL_RE = re.compile(r"url\(([^)]+)\)", re.IGNORECASE)
 CSS_IMAGE_SET_RE = re.compile(r"(?:-webkit-)?image-set\s*\(", re.IGNORECASE)
 CSS_REMOTE_RE = re.compile(r"(?:https?:)?//", re.IGNORECASE)
 CSS_REFERENCE_ATTRS = {
@@ -176,7 +176,8 @@ CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 CSS_KEYFRAMES_RE = re.compile(
     r"@(?:-[a-z]+-)?keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", re.IGNORECASE
 )
-CSS_RULE_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+# The body is optional so text that is not a rule is consumed once, not rescanned.
+CSS_RULE_RE = re.compile(r"([^{}]+)(?:\{([^{}]*)\})?")
 CSS_STRING_RE = re.compile(r"\"[^\"]*\"|'[^']*'")
 CSS_PARENS_RE = re.compile(r"\([^()]*\)")
 CSS_COMBINATOR_RE = re.compile(r"\s*[>+~]\s*|\s+")
@@ -614,7 +615,8 @@ def check_css_references(parser: DiagramParser, errors: list[str]) -> None:
     if CSS_IMPORT_RE.search(source):
         errors.append("CSS @import is not allowed")
         found_loader = True
-    for match in CSS_URL_RE.finditer(source):
+    # No url() ends after the last ")", so repeated unclosed ones are not rescanned.
+    for match in CSS_URL_RE.finditer(source[: source.rfind(")") + 1]):
         value = match.group(1).strip().strip("'\"").strip()
         if not value.startswith("#"):
             errors.append("non-fragment CSS url() is not allowed")
@@ -1583,7 +1585,19 @@ def verify(path: Path, offline: bool = False) -> list[str]:
     return errors
 
 
+def _configure_stdout_errors() -> None:
+    """Escape path and label text a legacy Windows codepage cannot encode (#634).
+
+    Same as ``verify_geometry.py``: keeps the console's own encoding and only
+    swaps the ``strict`` handler for ``backslashreplace``.
+    """
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def main() -> int:
+    _configure_stdout_errors()
     argument_parser = argparse.ArgumentParser(description=__doc__)
     argument_parser.add_argument("files", nargs="+", type=Path)
     argument_parser.add_argument(

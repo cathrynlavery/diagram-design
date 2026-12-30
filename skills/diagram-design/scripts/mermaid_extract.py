@@ -894,6 +894,24 @@ def _operator_style(token: str) -> tuple[str, str, bool, bool]:
     return style, arrowhead, bidirectional, undirected
 
 
+# Only the end of the prefix matters: any longer operator also ends in one of
+# these, so a short window avoids rescanning a long dash run for every link.
+_TRAILING_OPERATOR = re.compile(
+    r"(?:\.-+[>xo]|\.-+|-{2,}>|--[xo]|=+>|={2,}|-{3,}|~{3,})\Z"
+)
+
+
+def _ends_with_operator(prefix: str) -> bool:
+    """Return whether ``prefix`` ends in a link operator and optional |label|."""
+    tail = prefix.rstrip()
+    if tail.endswith("|"):
+        opening = tail.rfind("|", 0, -1)
+        if opening == -1 or "\n" in tail[opening:]:
+            return False
+        tail = tail[:opening]
+    return _TRAILING_OPERATOR.search(tail[-16:]) is not None
+
+
 def _edge_operators(text: str) -> list[_Operator]:
     mask = _top_level_mask(text)
     operators: list[_Operator] = []
@@ -940,17 +958,13 @@ def _edge_operators(text: str) -> list[_Operator]:
         r"(?:\s(?P<spaced>.+?)\s|(?![-=.\s])(?P<compact>[^\n|<>]+?))"
         r"(?P<closing>\.-+[>xo]|\.-+)"
     )
-    trailing_operator = re.compile(
-        r"(?:\.-+[>xo]|\.-+|-{2,}>|--[xo]|=+>|={2,}|-{3,}|~{3,})"
-        r"(?:\|[^|\n]*\|)?\s*$"
-    )
     for edge_pattern in (text_edge, dotted_edge):
         for match in edge_pattern.finditer(mask):
             opening = match.group("opening")
             operator_start = match.start()
             if opening.startswith(("x", "o")):
                 prefix = mask[:operator_start]
-                if not prefix.strip() or trailing_operator.search(prefix):
+                if not prefix.strip() or _ends_with_operator(prefix):
                     # Here x/o is the endpoint before a regular opening
                     # operator, not a left marker: `x--yes-->B` or
                     # `A-->x--go-->B`.
@@ -1558,7 +1572,8 @@ def _quadrant_label(value: str) -> str:
 def _unit_coordinate(raw: str, line_number: int) -> float:
     text = raw.strip()
     try:
-        value = float(text)
+        # float() also reads `0.1_5` and non-ASCII digits, which Mermaid rejects.
+        value = float(text if text.isascii() and "_" not in text else "")
     except ValueError:
         _fail(f"non-numeric point coordinate at line {line_number}")
     if value != value or value < 0.0 or value > 1.0:
@@ -1570,7 +1585,7 @@ _QUADRANT_ACC = re.compile(r"^(?:accTitle|accDescr)\b", re.I)
 _QUADRANT_ACC_BLOCK = re.compile(r"^accDescr\b\s*\{[^}]*$", re.I)
 _QUADRANT_POINT_SEPARATOR = re.compile(r":\s*\[")
 _QUADRANT_CLASS_SUFFIX = re.compile(r":::[^\s:]+$")
-_QUADRANT_AXIS_ARROW = re.compile(r"--+>")
+_QUADRANT_AXIS_ARROW = re.compile(r"(?<!-)--+>")
 
 
 def _mask_double_quotes(text: str) -> str:

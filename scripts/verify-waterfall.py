@@ -63,7 +63,10 @@ ASSET_DIR = ROOT / "skills/diagram-design/assets"
 RECT_RE = re.compile(r"<rect\b(?P<attrs>[^>]*?)/?>", re.IGNORECASE)
 LINE_RE = re.compile(r"<line\b(?P<attrs>[^>]*?)/?>", re.IGNORECASE)
 TEXT_RE = re.compile(r"<text\b(?P<attrs>[^>]*)>(?P<body>.*?)</text>", re.IGNORECASE | re.DOTALL)
-ATTR_RE = re.compile(r'(?P<name>[\w:-]+)="(?P<value>[^"]*)"')
+ATTR_RE = re.compile(
+    r"""(?P<name>[\w:-]+)\s*=\s*(?P<quote>["'])(?P<value>.*?)(?P=quote)""",
+    re.DOTALL,
+)
 TAG_RE = re.compile(r"<[^>]+>")
 # Stands in for a removed HTML comment. No mark pattern matches it, so the text on either
 # side of a comment never joins into a tag the browser did not parse (`<<!-- -->rect` stays
@@ -216,7 +219,12 @@ def scan_source(source: str) -> tuple[list[str], str]:
 
 
 def attrs_of(tag_attrs: str) -> dict[str, str]:
-    return {m.group("name").lower(): m.group("value") for m in ATTR_RE.finditer(tag_attrs)}
+    found = {}
+    for match in ATTR_RE.finditer(tag_attrs):
+        name = match.group("name").lower()
+        if name not in found:  # a browser keeps the FIRST of a repeat
+            found[name] = html.unescape(match.group("value"))
+    return found
 
 
 def parse_number(raw: str) -> float | None:
