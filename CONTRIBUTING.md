@@ -72,6 +72,7 @@ Every validation gate below must pass before a PR is ready. They also run automa
 | Packaged PNG exporter's stalled-webfont fallback (window.stop on timeout, warning, normal load) | `python3 scripts/test-export-wait.py` (requires Playwright; skips without it) |
 | Packaged vector PDF exporter (exact viewBox bounds, sheet sizing, full-page, stalled-webfont fallback) | `python3 scripts/test-export-pdf.py` (requires Playwright; skips browser cases without it) |
 | Screenshot freshness checker behaves (CRLF checkout, real source drift, raw PNG digests) | `python3 scripts/test-verify-screenshot-freshness.py` |
+| Screenshot catalog PNG metadata requires a 13-byte IHDR first chunk | `python3 scripts/test-screenshot-catalog.py` |
 | README WebP previews match their PNGs, manifest, dimensions, and full-size links | `python3 scripts/test-build-readme-thumbs.py && python3 scripts/build-readme-thumbs.py --check` (requires `Pillow==13.0.0`) |
 | Packaged output self-check behaves (pass + adversarial cases, including `--offline`) | `python3 scripts/test-self-check.py` |
 | Standalone SVG export carries CSS, namespaces defs IDs, and honors `--system-fonts` | `python3 scripts/test-export-svg-standalone.py` |
@@ -214,6 +215,7 @@ python3 scripts/test-plugin-package.py \
   && python3 scripts/test-verify-docs-sync.py \
   && python3 scripts/verify-screenshot-freshness.py \
   && python3 scripts/test-verify-screenshot-freshness.py \
+  && python3 scripts/test-screenshot-catalog.py \
   && python3 scripts/test-build-readme-thumbs.py \
   && python3 scripts/build-readme-thumbs.py --check \
   && python3 scripts/test-verify-contrast.py \
