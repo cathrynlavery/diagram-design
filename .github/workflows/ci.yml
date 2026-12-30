@@ -735,8 +735,10 @@ jobs:
           uv run --locked --project ci/python python -c "import importlib.metadata as m; print('playwright', m.version('playwright'))"
 
       # The export snippet's browser contract, enforced where Playwright and
-      # Chromium are already installed (stalled load, normal load, and
-      # non-timeout errors propagating must all hold).
+      # Chromium are already installed (stalled load, normal load, non-timeout
+      # errors propagating, and strict request/sandbox policy). Runs with the
+      # real Linux Chromium launch path (sandboxed when supported, or warning
+      # and retrying once without the sandbox on hosts that block it).
       - name: Verify export snippet stalled-load fallback
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         id: export_wait
