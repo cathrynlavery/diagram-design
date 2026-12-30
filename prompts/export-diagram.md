@@ -36,4 +36,4 @@ Full argument string: `$ARGUMENTS`
 7. `--registry` requested but source has no `data-block-id` attributes → refuse; write nothing. Per the export-registry reference's edge-case section.
 8. `--registry` is the only flag given (no `--svg-only`/`--png-only`/`--pdf`/`--pdf-only`) → emit only the registry JSON; do not also produce SVG/PNG/PDF and do not check for Playwright.
 
-After export, report output paths plus sizes.
+After export, report output paths, sizes, and any warnings printed on stderr.

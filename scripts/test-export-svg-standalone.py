@@ -2150,6 +2150,55 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(self.mod.main([str(source), str(Path(folder) / "copy.svg")]), 0)
 
+    def test_output_never_writes_through_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "diagram.html"
+            source.write_text(
+                '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>',
+                encoding="utf-8",
+            )
+            target = root / "target.txt"
+            target.write_text("KEEP", encoding="utf-8")
+            default_link = root / "diagram.svg"
+            try:
+                default_link.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks require elevated privileges on this host")
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.main([str(source)]), 2)
+            self.assertIn("symlink", errors.getvalue())
+            self.assertEqual(target.read_text(encoding="utf-8"), "KEEP")
+
+            dangling = root / "dangling.svg"
+            dangling.symlink_to(root / "outside.txt")
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.main([str(source), str(dangling)]), 2)
+            self.assertIn("symlink", errors.getvalue())
+            self.assertFalse((root / "outside.txt").exists())
+
+            if hasattr(os, "O_NOFOLLOW"):
+                # A link that appears after the early check must still be refused.
+                with patch.object(Path, "is_symlink", return_value=False), \
+                        contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.mod.main([str(source), str(default_link)]), 2)
+                self.assertEqual(target.read_text(encoding="utf-8"), "KEEP")
+
+    def test_source_size_cap_is_enforced(self) -> None:
+        oversized = "<svg viewBox='0 0 10 10'>" + (" " * (self.mod.MAX_SOURCE_BYTES + 1)) + "</svg>"
+        with self.assertRaisesRegex(ValueError, "exceeds the .* MiB limit"):
+            self.mod.export_svg_document(oversized, Path("big.html"))
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "big.html"
+            source.write_text(oversized, encoding="utf-8")
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.main([str(source), str(Path(folder) / "big.svg")]), 2)
+            self.assertIn("MiB limit", errors.getvalue())
+            self.assertFalse((Path(folder) / "big.svg").exists())
+
     def test_crafted_sources_export_or_fail_without_stalling(self) -> None:
         svg = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg">'
         marker = '<defs><marker id="m"/></defs>'
@@ -2160,6 +2209,9 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             "many ids and rules": (
                 svg + "<defs>" + "".join(f'<marker id="m{i}"/>' for i in range(2_000)) + "</defs><style>"
                 + "".join(f"#m{i}{{fill:red}}" for i in range(2_000)) + "</style></svg>", None),
+            "many ids and escaped rules": (
+                svg + "<defs>" + "".join(f'<marker id="m{i}"/>' for i in range(2_000)) + "</defs><style>"
+                + "".join(f".c\\{i}{{fill:red}}" for i in range(2_000)) + "</style></svg>", None),
             "open tags": (svg + "</svg>" + "<svg " * 40_000, "unclosed tags"),
             "open tags before a stray quote": (svg + "</svg>" + "<a " * 40_000 + "'>", "unclosed tags"),
             "open styles": (svg + "<style/>" * 40_000 + "</svg>", "unclosed '<style'"),
@@ -2174,6 +2226,56 @@ class ExportSvgStandaloneTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, re.escape(message)):
                         self.mod.export_svg_document(source, Path("d.html"))
                 self.assertLess(time.monotonic() - started, 5.0)
+
+    def test_active_elements_refused_and_editor_metadata_preserved(self) -> None:
+        wrapper = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg">%s</svg>'
+        for label, inner in (
+            ("script", "<script></script>"),
+            ("namespaced script", '<g xmlns:x="http://www.w3.org/2000/svg"><x:script></x:script></g>'),
+            ("namespaced iframe", '<g xmlns:h="http://www.w3.org/1999/xhtml"><h:iframe/></g>'),
+            ("namespaced object", '<g xmlns:h="http://www.w3.org/1999/xhtml"><h:object/></g>'),
+            ("namespaced embed", '<g xmlns:h="http://www.w3.org/1999/xhtml"><h:embed/></g>'),
+            ("namespaced handler", '<g xmlns:svg="http://www.w3.org/2000/svg"><svg:handler/></g>'),
+            ("event attribute", '<rect onload="" width="1" height="1"/>'),
+            ("namespaced event attribute", '<g xmlns:ev="http://www.w3.org/2001/xml-events"><rect ev:onload="" width="1" height="1"/></g>'),
+            ("srcdoc attribute", '<g srcdoc=""></g>'),
+            ("javascript href", '<a href="javascript:void(0)"/>'),
+            ("animated href", '<a href="#p"><set attributeName="href" to="#q"/></a>'),
+            ("animated xlink:href", '<a href="#p"><animate attributeName=" xlink:href " values="#q;#r"/></a>'),
+            ("namespaced javascript href", '<g xmlns:x="http://www.w3.org/1999/xlink"><a x:href="javascript:void(0)"/></g>'),
+        ):
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(ValueError, "not allowed"):
+                    self.mod.export_svg_document(wrapper % inner, Path("active.html"))
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "active.html"
+            out = Path(folder) / "active.svg"
+            source.write_text(
+                wrapper % '<g xmlns:x="http://www.w3.org/2000/svg"><x:script/></g>',
+                encoding="utf-8",
+            )
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.main([str(source), str(out)]), 2)
+            self.assertIn("not allowed", errors.getvalue())
+            self.assertFalse(out.exists())
+
+        metadata = (
+            '<metadata><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+            'xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<cc:Work rdf:about=""><dc:format>image/svg+xml</dc:format>'
+            '<dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>'
+            '<dc:title/></cc:Work></rdf:RDF></metadata>'
+            '<sodipodi:namedview xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" '
+            'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" inkscape:zoom="1"/>'
+            '<defs><path id="p" d="M0 0"/></defs>'
+            '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#p"/>'
+            '<circle r="1"><animate attributeName="r" values="1;2"/></circle>'
+        )
+        exported = self.mod.export_svg_document(wrapper % metadata, Path("meta.html"))
+        self.assertIn("rdf:RDF", exported)
+        self.assertIn("sodipodi:namedview", exported)
 
     def test_a_few_unclosed_tags_still_export(self) -> None:
         html = "<p title=\"a>b\">x < y <b" + '<svg viewBox="0 0 10 10"><rect width="1" height="1"/></svg><i'

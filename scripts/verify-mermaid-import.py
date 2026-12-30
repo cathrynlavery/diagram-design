@@ -1205,7 +1205,15 @@ def check_long_dash_runs_stay_fast(tmp: Path) -> None:
         fail("a long dash run before labeled links stalled the import")
     if len(edges) != 420:
         fail(f"long dash run changed the edge count: {len(edges)}")
-    ok("long dash runs before labeled links import without rescanning")
+    # Time clean_label alone: interpreter startup and parsing vary too much by runner.
+    lt_run = "<" * 160_000
+    lt_started = time.monotonic()
+    lt_label = load_extractor_module().clean_label("<b>ok</b>" + lt_run)
+    if time.monotonic() - lt_started > 2.0:
+        fail("unterminated '<' runs in labels stalled Mermaid import")
+    if lt_label != "ok" + lt_run:
+        fail("unterminated '<' run altered the cleaned Mermaid label")
+    ok("long dash runs and unterminated angle brackets import without rescanning")
 
 
 def check_sequence_highlight_nesting_regression(tmp: Path) -> None:
