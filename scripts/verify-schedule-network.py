@@ -31,6 +31,28 @@ SVG_RE = re.compile(r"<svg\b[^>]*>.*?</svg\s*>", re.S | re.I)
 DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?\Z")
 PATH_TOKEN = re.compile(r"[MLHVQ]|[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 FIELDS = ("name", "duration", "es", "ef", "ls", "lf", "tf", "status")
+SINGULAR_UNITS = {
+    "seconds": "second",
+    "secs": "sec",
+    "minutes": "minute",
+    "mins": "min",
+    "hours": "hour",
+    "hrs": "hr",
+    "days": "day",
+    "weeks": "week",
+    "wks": "wk",
+    "sprints": "sprint",
+    "months": "month",
+    "quarters": "quarter",
+    "years": "year",
+    "yrs": "yr",
+    "cycles": "cycle",
+    "phases": "phase",
+    "steps": "step",
+    "shifts": "shift",
+    "turns": "turn",
+    "units": "unit",
+}
 ROOT_DATA = {
     "data-diagram-type",
     "data-time-unit",
@@ -399,12 +421,12 @@ def check_source(source: str) -> list[str]:
             fields[field] = child
         if set(fields) != set(FIELDS):
             raise ValueError(f"{id}: each printed field is required once")
+        expected_unit = (
+            SINGULAR_UNITS.get(unit, unit) if printed(durations[id]) == "1" else unit
+        )
         expected = {
             "name": id + ": " + node.get("data-task-name"),
-            "duration": "DUR "
-            + printed(durations[id])
-            + " "
-            + (unit[:-1] if printed(durations[id]) == "1" and unit.endswith("s") else unit),
+            "duration": "DUR " + printed(durations[id]) + " " + expected_unit,
             **{
                 k: k.upper() + " " + printed(values[k])
                 for k in ("es", "ef", "ls", "lf", "tf")

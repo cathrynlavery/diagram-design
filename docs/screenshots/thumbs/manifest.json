@@ -153,11 +153,11 @@
     {
       "thumb": "git-graph.webp",
       "source": "docs/screenshots/git-graph.png",
-      "source_sha256": "91a9d1a622c236e0940b572688db773d0eb0ee740740d533c4994346a0b6f157",
+      "source_sha256": "690d54349c623c873ae0f3248d3bed76637aba0071b5b3290b3d51274715aba8",
       "width": 600,
       "height": 338,
       "quality": 82,
-      "thumb_sha256": "006560e3f0fbfb6cd3ffe7eeb4df082eb2b708ea7501916ede4aae0fd773d09e"
+      "thumb_sha256": "f800a0dc5c72215e1b590996d96f121555ad14c03ad26bfb0f6215f8080a3dd9"
     },
     {
       "thumb": "heatmap.webp",
@@ -369,11 +369,11 @@
     {
       "thumb": "schedule-network.webp",
       "source": "docs/screenshots/schedule-network.png",
-      "source_sha256": "3cd3fbc30a9f742ae63be793ca6f175b99438da7a762555b428a35e620d79abe",
+      "source_sha256": "260710cdfee6270162d4ffbbdf2dc058285bd923e78e7a16e5b394d2b7b395d4",
       "width": 600,
       "height": 360,
       "quality": 82,
-      "thumb_sha256": "b5ee22cd3190c109293d487539f66385da83b95d5b4babb00833baa02195041c"
+      "thumb_sha256": "59762f48462691d720ea099a409dedb343cf136685be5b3890d1c779fb09a29d"
     },
     {
       "thumb": "sequence.webp",

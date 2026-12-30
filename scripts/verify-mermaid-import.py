@@ -1788,6 +1788,46 @@ def check_quadrant_chart(tmp: Path) -> None:
     if described_diagram["title"] != "Kept":
         fail(f"title around a multiline accDescr was lost: {described_diagram['title']!r}")
 
+    keyword_title_point = tmp / "quadrant-keyword-title-point.mmd"
+    keyword_title_point.write_text(
+        "quadrantChart\n"
+        "title Kept\n"
+        "Title of X: [0.1, 0.2]\n"
+        "AccTitle of Y: [0.2, 0.3]\n"
+        "Campaign A: [0.4, 0.5]\n",
+        encoding="utf-8",
+    )
+    kt_diagram = json.loads(run_extract([str(keyword_title_point), "--json"]))["diagrams"][0]
+    if kt_diagram["title"] != "Kept":
+        fail(f"keyword-shaped point overwrote chart title: {kt_diagram['title']!r}")
+    if [item["label"] for item in kt_diagram["points"]] != [
+        "Title of X",
+        "AccTitle of Y",
+        "Campaign A",
+    ]:
+        fail(f"keyword-shaped points were lost: {kt_diagram['points']!r}")
+
+    dup_title_point = tmp / "quadrant-dup-title-point.mmd"
+    dup_title_point.write_text(
+        "quadrantChart\n"
+        "title Kept\n"
+        "title A: [0.2, 0.3]\n"
+        "title A: [0.4, 0.5]\n",
+        encoding="utf-8",
+    )
+    expect_error([str(dup_title_point)], "duplicate point label at line 4")
+
+    over_limit_title_point = tmp / "quadrant-limit-title-point.mmd"
+    over_limit_title_point.write_text(
+        "quadrantChart\n"
+        + "\n".join(f"P{index}: [0.1, 0.2]" for index in range(extractor.MAX_POINTS))
+        + "\ntitle Overflow:::hot: [0.3, 0.4]\n",
+        encoding="utf-8",
+    )
+    expect_error(
+        [str(over_limit_title_point)], f"point limit exceeded (max {extractor.MAX_POINTS})"
+    )
+
     ok("quadrantChart parses, refuses named failures, and keeps docs in sync")
 
 

@@ -96,8 +96,8 @@
       "slug": "git-graph",
       "source": "skills/diagram-design/assets/example-git-graph.html",
       "screenshot": "docs/screenshots/git-graph.png",
-      "source_sha256": "ea63cd687bd0cf1789e187469778f85ef06dbbb2daaa4c8f46849148933d8813",
-      "screenshot_sha256": "91a9d1a622c236e0940b572688db773d0eb0ee740740d533c4994346a0b6f157",
+      "source_sha256": "be20304b6f8fab92e7332bb9e301ae7ba21c079085105ae9703b5a861455caf1",
+      "screenshot_sha256": "690d54349c623c873ae0f3248d3bed76637aba0071b5b3290b3d51274715aba8",
       "width": 2560,
       "height": 1442
     },
@@ -474,8 +474,8 @@
       "slug": "schedule-network",
       "source": "skills/diagram-design/assets/example-schedule-network.html",
       "screenshot": "docs/screenshots/schedule-network.png",
-      "source_sha256": "b5694bbc7a480455d4059c7e839127d2fc3f08d7dd0ffdee225c443b4d5fe7dd",
-      "screenshot_sha256": "3cd3fbc30a9f742ae63be793ca6f175b99438da7a762555b428a35e620d79abe",
+      "source_sha256": "69c73d5056aa392f5949b61714f5357d8ab5320367b18c4fb73dfb2a0d5918de",
+      "screenshot_sha256": "260710cdfee6270162d4ffbbdf2dc058285bd923e78e7a16e5b394d2b7b395d4",
       "width": 2400,
       "height": 1440
     },

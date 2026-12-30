@@ -152,6 +152,27 @@ class ScheduleTests(unittest.TestCase):
         for dark, full in [(False, False), (True, False), (False, True)]:
             self.assertEqual(self.check_source(fixture(dark, full)), [])
 
+    def test_singular_and_abbreviated_duration_units(self):
+        # Singular plural-word unit ("days" -> "DUR 1 day"), reject "DUR 1 days".
+        wrong_plural = fixture().replace(">DUR 1 day</text>", ">DUR 1 days</text>")
+        self.assertTrue(
+            any("DUR 1 day" in err for err in self.check_source(wrong_plural))
+        )
+        # Abbreviated unit ending in 's' ("ms") must stay "DUR 1 ms", not "DUR 1 m".
+        ms_valid = (
+            fixture()
+            .replace('data-time-unit="days"', 'data-time-unit="ms"')
+            .replace("PROJECT FINISH 9 days", "PROJECT FINISH 9 ms")
+            .replace("ILLUSTRATIVE SCHEDULE · days", "ILLUSTRATIVE SCHEDULE · ms")
+            .replace(" days</text>", " ms</text>")
+            .replace(" day</text>", " ms</text>")
+        )
+        self.assertEqual(self.check_source(ms_valid), [])
+        ms_truncated = ms_valid.replace(">DUR 1 ms</text>", ">DUR 1 m</text>")
+        self.assertTrue(
+            any("DUR 1 ms" in err for err in self.check_source(ms_truncated))
+        )
+
     def test_each_printed_field_is_checked(self):
         source = fixture()
         for field in ("name", "duration", "es", "ef", "ls", "lf", "tf", "status"):

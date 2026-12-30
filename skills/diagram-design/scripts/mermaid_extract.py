@@ -1635,9 +1635,9 @@ def _quadrant_point(text: str) -> tuple[str, str, str, str] | None:
     return label, suffix, after[:close], after[close + 1 :]
 
 
-def _quadrant_add_point(
-    diagram: Diagram, line_number: int, parsed: tuple[str, str, str, str]
-) -> None:
+def _quadrant_parse_point(
+    line_number: int, parsed: tuple[str, str, str, str]
+) -> tuple[str, float, float, bool]:
     label_text, suffix, body, style = parsed
     coords = [part.strip() for part in body.split(",")]
     if len(coords) != 2:
@@ -1647,12 +1647,19 @@ def _quadrant_add_point(
     label = _quadrant_label(label_text)
     if not label:
         _fail(f"non-numeric point coordinate at line {line_number}")
-    if any(point["label"] == label for point in diagram.points):
+    return label, x_value, y_value, bool(suffix or style.strip())
+
+
+def _quadrant_commit_point(
+    diagram: Diagram, line_number: int, point: tuple[str, float, float, bool]
+) -> None:
+    label, x_value, y_value, styled = point
+    if any(existing["label"] == label for existing in diagram.points):
         _fail(f"duplicate point label at line {line_number}")
-    if suffix or style.strip():
-        diagram.discarded["style_directives"] += 1
     if len(diagram.points) >= MAX_POINTS:
         _fail(f"point limit exceeded (max {MAX_POINTS})")
+    if styled:
+        diagram.discarded["style_directives"] += 1
     diagram.points.append({"label": label, "x": x_value, "y": y_value})
 
 
@@ -1666,18 +1673,19 @@ def _parse_quadrant_statement(
         _statement_too_long(line_number)
     # Point names may themselves be style or click keywords (`Class A: [0.2, 0.3]`,
     # `click here: [0.1, 0.2]`, `Title of X: [0.1, 0.2]`), so a statement is offered
-    # to the point parser before the `title` and `accTitle`/`accDescr` keywords. Only
-    # a well-formed point (`name: [x, y]`, in-range coordinates) claims the statement;
-    # anything else falls through, so keyword statements such as `accTitle: Phase:
-    # [beta]` keep their meaning, and a malformed point no keyword claims still fails
-    # with the point diagnostic below.
+    # to the point syntax parser before the `title` and `accTitle`/`accDescr` keywords.
+    # Only syntactic/coordinate failures fall through, so keyword statements such as
+    # `accTitle: Phase: [beta]` keep their meaning, while semantic point errors
+    # (duplicate labels, point limits) propagate instead of being swallowed.
     parsed = _quadrant_point(text)
     if parsed is not None:
         try:
-            _quadrant_add_point(diagram, line_number, parsed)
-            return
+            point = _quadrant_parse_point(line_number, parsed)
         except ExtractError:
-            pass
+            point = None
+        if point is not None:
+            _quadrant_commit_point(diagram, line_number, point)
+            return
     if _QUADRANT_ACC.match(text):
         return
     title = re.match(r"^title(?:\s+(.*))?$", text, re.I)
@@ -1700,7 +1708,9 @@ def _parse_quadrant_statement(
         diagram.quadrants[quadrant.group(1)] = _quadrant_label(quadrant.group(2))
         return
     if parsed is not None:
-        _quadrant_add_point(diagram, line_number, parsed)
+        _quadrant_commit_point(
+            diagram, line_number, _quadrant_parse_point(line_number, parsed)
+        )
         return
     if _discard_nonsemantic(diagram, text):
         return
