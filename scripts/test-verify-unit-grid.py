@@ -193,6 +193,12 @@ def cell_fill(source: str, index: int) -> str:
     return re.search(r'fill="([^"]*)"', source[match.start():source.index(">", match.end())]).group(1)
 
 
+def scale_radii(source: str, factor: float) -> str:
+    """Scale every value-bearing circle and size-key circle together, so only their size changes."""
+    return re.sub(r'(<circle data-unit-(?:cell="filled"|legend-value)[^>]* r=")([\d.]+)"',
+                  lambda m: f'{m.group(1)}{float(m.group(2)) * factor:.2f}"', source)
+
+
 def main() -> int:
     verifier = load_verifier()
     valid_cells = "".join(cell(index, "filled" if index < 2 else "empty") for index in range(100))
@@ -345,6 +351,13 @@ def main() -> int:
             (f"{path.name} accent stroke on empty dot", source.replace(dot, re.sub('stroke="[^"]*"', f'stroke="{accent}"', dot), 1), "well away from --ink and --accent"),
             (f"{path.name} named stroke on empty dot", source.replace(dot, re.sub('stroke="[^"]*"', 'stroke="black"', dot), 1), "well away from --ink and --accent"),
             (f"{path.name} legend drawn before and inside the grid", early_key, "must sit outside the punch card grid"),
+            (f"{path.name} row label drawn before and inside the grid", source.replace(row0, row0.replace('x="388"', 'x="470"'), 1), "data-unit-row-label 0 must sit outside"),
+            (f"{path.name} col label drawn before and inside the grid", source.replace(col0, col0.replace('y="82"', 'y="128"'), 1), "data-unit-col-label 0 must sit outside"),
+            (f"{path.name} blended legend circle", source.replace(key, key.replace("<circle ", '<circle mix-blend-mode="difference" '), 1), "legend circle is hidden or moved by mix-blend-mode"),
+            (f"{path.name} blended legend group", source.replace(key, f'<g mix-blend-mode="difference">{key}</g>', 1), "legend circle is hidden or moved by mix-blend-mode"),
+            (f"{path.name} blended row label", source.replace(row0, row0.replace("<text ", '<text paint-order="stroke" '), 1), "label is hidden or moved by paint-order"),
+            (f"{path.name} circles over the crowding cap", scale_radii(source, 15.4 / 13), "too large for grid pitch"),
+            (f"{path.name} circles under the crowding cap", scale_radii(source, 15.0 / 13).replace('x="165.0"', 'x="167.0"'), None),
             (f"{path.name} all-zero", all_zero, None),
             (f"{path.name} all-zero mismatched legend", all_zero.replace('cx="48" cy="388" r="5.31"', 'cx="48" cy="388" r="9.00"', 1), "does not match grid scale"),
             (f"{path.name} overlapping legend circles", source.replace('cx="92" cy="388"', 'cx="56" cy="388"', 1).replace('x="109.2" y="392"', 'x="73.2" y="392"', 1), "must not overlap each other"),

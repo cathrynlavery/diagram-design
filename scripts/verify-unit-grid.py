@@ -428,7 +428,7 @@ class Presentation(TokenizerComments, HTMLParser):
         inherited: dict[str, str] = {}
         for depth, (element_tag, element) in enumerate(reversed(self.open)):
             problems = hidden_by(element, declarations(element.get("style")))
-            problems += [attr for attr in ("style", "transform", *CONDITIONAL) if attr in element]
+            problems += [attr for attr in ("style", "transform", *CONDITIONAL, *BLENDS) if attr in element]
             if 0 < depth < len(self.open) - 1 and element_tag not in CELL_ANCESTORS:
                 problems.append(f"<{element_tag}> ancestor")
             for problem in dict.fromkeys(problems):
@@ -449,7 +449,7 @@ class Presentation(TokenizerComments, HTMLParser):
         for depth, (tag, element) in enumerate(reversed(self.open)):  # the circle is already open
             element_style = declarations(element.get("style"))
             problems = hidden_by(element, element_style)
-            problems += [attr for attr in ("style", "transform", *CONDITIONAL) if attr in element]
+            problems += [attr for attr in ("style", "transform", *CONDITIONAL, *BLENDS) if attr in element]
             if 0 < depth < len(self.open) - 1 and tag not in CELL_ANCESTORS:
                 problems.append(f"<{tag}> ancestor")
             for problem in dict.fromkeys(problems):
@@ -778,7 +778,7 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             elif (any(not math.isclose(dx, dxs[0], abs_tol=1e-4) for dx in dxs)
                   or any(not math.isclose(dy, dys[0], abs_tol=1e-4) for dy in dys)):
                 findings.append(f"{path.name}: punch card rows and columns must use uniform pitch")
-            elif dxs and dys and max_r > min(dxs[0], dys[0]) * 0.45:
+            elif dxs and dys and max_r > min(dxs[0], dys[0]) * 0.42:
                 findings.append(f"{path.name}: maximum circle radius {max_r:g} is too large for grid pitch ({dxs[0]:g}x{dys[0]:g}); adjacent circles must not crowd")
 
     k_ref: float | None = None
@@ -884,6 +884,11 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
         # check_later_drawables only sees marks drawn after the first cell.
         if any(boxes_overlap(box, grid) for box in key_boxes):
             findings.append(f"{path.name}: the size legend must sit outside the punch card grid")
+        for axis, entries in (("row", presentation.row_labels), ("col", presentation.col_labels)):
+            for idx_str, _, attrs in entries:
+                box = text_box(attrs, presentation.axis_texts[f"data-unit-{axis}-label"].get(idx_str, ""))
+                if box is not None and boxes_overlap(box, grid):
+                    findings.append(f"{path.name}: data-unit-{axis}-label {idx_str} must sit outside the punch card grid")
         findings.extend(check_later_drawables(path, presentation, grid))
     return findings
 
