@@ -80,6 +80,9 @@ PLAYWRIGHT_PROVISION_HINT = (
 SUPPORTED_BROWSER_CHANNELS = ("msedge", "chrome")
 BROWSER_LAUNCH_TIMEOUT_MS = 5000
 BROWSER_PROBE_TIMEOUT_SECONDS = 10
+CLEANUP_TREE_FAILED = "Process-tree cleanup failed."
+CLEANUP_REAP_FAILED = "Probe cleanup did not finish."
+CLEANUP_FAILURE_MARKERS = (CLEANUP_TREE_FAILED, CLEANUP_REAP_FAILED)
 
 BROWSER_PROBE_SCRIPT = (
     "import json, sys\n"
@@ -206,14 +209,14 @@ def run_command(
                             timeout=2, check=False,
                         )
                         if cleanup.returncode != 0:
-                            cleanup_error = " Process-tree cleanup failed."
+                            cleanup_error = f" {CLEANUP_TREE_FAILED}"
                     except (OSError, subprocess.TimeoutExpired):
-                        cleanup_error = " Process-tree cleanup failed."
+                        cleanup_error = f" {CLEANUP_TREE_FAILED}"
                     process.kill()
                 try:
                     process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
-                    cleanup_error += " Probe cleanup did not finish."
+                    cleanup_error += f" {CLEANUP_REAP_FAILED}"
                 return subprocess.CompletedProcess(
                     command, 1, "",
                     f"Command timed out after {timeout:g} seconds.{cleanup_error}",
@@ -425,6 +428,21 @@ def check_playwright(
                 message = (
                     f"Playwright is installed and browser channel {selected!r} ({version}) "
                     f"launches for PNG export (use --channel {selected} with export_png.py)."
+                )
+            cleanup_failed = any(
+                marker in err
+                for _, err in prior_errors
+                for marker in CLEANUP_FAILURE_MARKERS
+            )
+            if cleanup_failed:
+                return CheckResult(
+                    name="Playwright PNG export readiness",
+                    status=WARN,
+                    message=message,
+                    fix=(
+                        "Check for lingering browser probe processes from the timed-out launch, "
+                        f"then re-run this check (or pass --channel {selected} directly)."
+                    ),
                 )
             return CheckResult(
                 name="Playwright PNG export readiness",

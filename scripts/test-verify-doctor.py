@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import subprocess
 import sys
@@ -814,6 +815,37 @@ def main() -> int:
             if closed_path.read_text() != "closed:chrome-133":
                 raise AssertionError("chrome browser was not closed after hung-probe fallback")
             print("OK: timed-out bundled and msedge probes still fall back to working chrome with diagnostics kept")
+
+            # If an earlier timed-out probe reports a cleanup failure, keep WARN
+            # even when a later fallback channel launches cleanly.
+            for cleanup_msg in (
+                "Command timed out after 10 seconds. Process-tree cleanup failed.",
+                "Command timed out after 10 seconds. Probe cleanup did not finish.",
+            ):
+                def stub_cleanup_failure(cmd, **kw):
+                    if len(cmd) >= 3 and cmd[2] == "import playwright":
+                        return subprocess.CompletedProcess(cmd, 0, "", "")
+                    spec = json.loads(cmd[3])
+                    if spec["channel"] is None:
+                        return subprocess.CompletedProcess(cmd, 1, "", cleanup_msg)
+                    return subprocess.CompletedProcess(
+                        cmd, 0, json.dumps({"channel": spec["channel"], "version": "msedge-134"}), ""
+                    )
+
+                verify.run_command = stub_cleanup_failure
+                try:
+                    check = verify.check_playwright(sys.executable)
+                finally:
+                    verify.run_command = record_probe
+                expect_status(check, verify.WARN, "msedge-134")
+                for needle in ("--channel msedge", cleanup_msg):
+                    if needle not in check.message:
+                        raise AssertionError(
+                            f"cleanup-failure fallback message missing {needle!r}: {check.message}"
+                        )
+                if not check.fix:
+                    raise AssertionError(f"cleanup-failure fallback must include a fix hint: {check}")
+            print("OK: failed timeout cleanup stays WARN even when a fallback channel launches")
 
             touch(fake_package / "__init__.py", "raise ModuleNotFoundError('playwright unavailable')\n")
             expect_status(verify.check_playwright(sys.executable), verify.WARN,
