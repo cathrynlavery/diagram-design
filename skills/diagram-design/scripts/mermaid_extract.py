@@ -1638,6 +1638,34 @@ def _quadrant_point(text: str) -> tuple[str, str, str, str] | None:
     return label, suffix, after[:close], after[close + 1 :]
 
 
+def _quadrant_parse_point(
+    line_number: int, parsed: tuple[str, str, str, str]
+) -> tuple[str, float, float, bool]:
+    label_text, suffix, body, style = parsed
+    coords = [part.strip() for part in body.split(",")]
+    if len(coords) != 2:
+        _fail(f"non-numeric point coordinate at line {line_number}")
+    x_value = _unit_coordinate(coords[0], line_number)
+    y_value = _unit_coordinate(coords[1], line_number)
+    label = _quadrant_label(label_text)
+    if not label:
+        _fail(f"non-numeric point coordinate at line {line_number}")
+    return label, x_value, y_value, bool(suffix or style.strip())
+
+
+def _quadrant_commit_point(
+    diagram: Diagram, line_number: int, point: tuple[str, float, float, bool]
+) -> None:
+    label, x_value, y_value, styled = point
+    if any(existing["label"] == label for existing in diagram.points):
+        _fail(f"duplicate point label at line {line_number}")
+    if len(diagram.points) >= MAX_POINTS:
+        _fail(f"point limit exceeded (max {MAX_POINTS})")
+    if styled:
+        diagram.discarded["style_directives"] += 1
+    diagram.points.append({"label": label, "x": x_value, "y": y_value})
+
+
 def _parse_quadrant_statement(
     diagram: Diagram, line_number: int, raw: str
 ) -> None:
@@ -1646,15 +1674,10 @@ def _parse_quadrant_statement(
         return
     if len(text) > MAX_STATEMENT_CHARS:
         _statement_too_long(line_number)
-    # Point names may themselves be style or click keywords (`Class A: [0.2, 0.3]`,
-    # `click here: [0.1, 0.2]`). Keywords and points are recognized first; a
-    # discard applies only to a statement that is not a point.
-    if _QUADRANT_ACC.match(text):
-        return
-    title = re.match(r"^title(?:\s+(.*))?$", text, re.I)
-    if title:
-        diagram.title = _quadrant_label(title.group(1) or "")
-        return
+    # Structural axis and quadrant keywords always take precedence over point
+    # syntax (matching Mermaid's lexer), so axis or quadrant labels containing
+    # `[x, y]` are never misread as points; quoted point names such as
+    # `"x-axis": [0.2, 0.4]` do not match the unquoted keyword prefixes.
     axis = re.match(r"^(x-axis|y-axis)\b\s*(.*)$", text, re.I)
     if axis:
         target = diagram.x_axis if axis.group(1).casefold() == "x-axis" else diagram.y_axis
@@ -1670,24 +1693,31 @@ def _parse_quadrant_statement(
     if quadrant:
         diagram.quadrants[quadrant.group(1)] = _quadrant_label(quadrant.group(2))
         return
+    # Point names may themselves start with style, click, or title/accessibility
+    # words (`Class A: [0.2, 0.3]`, `click here: [0.1, 0.2]`, `Title of X: [0.1, 0.2]`),
+    # so a statement is offered to the point syntax parser before `title` and
+    # `accTitle`/`accDescr`. Only syntactic/coordinate failures fall through, so
+    # keyword statements such as `accTitle: Phase: [beta]` keep their meaning,
+    # while semantic point errors (duplicate labels, point limits) propagate.
     parsed = _quadrant_point(text)
     if parsed is not None:
-        label_text, suffix, body, style = parsed
-        coords = [part.strip() for part in body.split(",")]
-        if len(coords) != 2:
-            _fail(f"non-numeric point coordinate at line {line_number}")
-        x_value = _unit_coordinate(coords[0], line_number)
-        y_value = _unit_coordinate(coords[1], line_number)
-        label = _quadrant_label(label_text)
-        if not label:
-            _fail(f"non-numeric point coordinate at line {line_number}")
-        if any(point["label"] == label for point in diagram.points):
-            _fail(f"duplicate point label at line {line_number}")
-        if suffix or style.strip():
-            diagram.discarded["style_directives"] += 1
-        if len(diagram.points) >= MAX_POINTS:
-            _fail(f"point limit exceeded (max {MAX_POINTS})")
-        diagram.points.append({"label": label, "x": x_value, "y": y_value})
+        try:
+            point = _quadrant_parse_point(line_number, parsed)
+        except ExtractError:
+            point = None
+        if point is not None:
+            _quadrant_commit_point(diagram, line_number, point)
+            return
+    if _QUADRANT_ACC.match(text):
+        return
+    title = re.match(r"^title(?:\s+(.*))?$", text, re.I)
+    if title:
+        diagram.title = _quadrant_label(title.group(1) or "")
+        return
+    if parsed is not None:
+        _quadrant_commit_point(
+            diagram, line_number, _quadrant_parse_point(line_number, parsed)
+        )
         return
     if _discard_nonsemantic(diagram, text):
         return
