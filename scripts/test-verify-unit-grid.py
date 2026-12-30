@@ -330,7 +330,24 @@ def main() -> int:
             mark = f'data-unit-row="{row}" data-unit-col="{col}" data-unit-value="{value}"'
             assert mark in cells_as_key
             cells_as_key = cells_as_key.replace(mark, f'{mark} data-unit-legend-value="{value}"', 1)
+        dot = re.search(r'<circle data-unit-cell="empty"[^>]*/>', source).group(0)
+        label4 = re.search(r'<text data-unit-legend-label="4"[^>]*>4</text>', source).group(0)
+        first_cell = re.search(r"<circle data-unit-cell=[^>]*/>", source).group(0)
+        filled1 = re.search(r'<circle data-unit-cell="filled"[^>]*/>', source).group(0)
+        early_key = source.replace(key, "", 1).replace(label4, "", 1).replace(
+            first_cell, key.replace('cx="48" cy="388"', 'cx="522" cy="128"')
+            + label4.replace('x="61.3" y="392"', 'x="535.3" y="132"') + first_cell, 1)
+        all_zero = re.sub(r'data-unit-cell="filled"([^>]*)data-unit-value="\d+"([^>]*) r="[\d.]+" fill="[^"]*"',
+                          lambda m: f'data-unit-cell="empty"{m.group(1)}data-unit-value="0"{m.group(2)} r="1.5" fill="{re.search(chr(32) + "fill=" + chr(34) + "([^" + chr(34) + "]*)", dot).group(1)}"', source)
         cases.extend([
+            (f"{path.name} negative stroke width on filled cell", source.replace(filled1, filled1.replace("/>", f' stroke="{ink}" stroke-width="-1"/>'), 1), "must not carry a stroke"),
+            (f"{path.name} ink stroke on empty dot", source.replace(dot, re.sub('stroke="[^"]*"', f'stroke="{ink}"', dot), 1), "well away from --ink and --accent"),
+            (f"{path.name} accent stroke on empty dot", source.replace(dot, re.sub('stroke="[^"]*"', f'stroke="{accent}"', dot), 1), "well away from --ink and --accent"),
+            (f"{path.name} named stroke on empty dot", source.replace(dot, re.sub('stroke="[^"]*"', 'stroke="black"', dot), 1), "well away from --ink and --accent"),
+            (f"{path.name} legend drawn before and inside the grid", early_key, "must sit outside the punch card grid"),
+            (f"{path.name} all-zero", all_zero, None),
+            (f"{path.name} all-zero mismatched legend", all_zero.replace('cx="48" cy="388" r="5.31"', 'cx="48" cy="388" r="9.00"', 1), "does not match grid scale"),
+            (f"{path.name} overlapping legend circles", source.replace('cx="92" cy="388"', 'cx="56" cy="388"', 1).replace('x="109.2" y="392"', 'x="73.2" y="392"', 1), "must not overlap each other"),
             (f"{path.name} hidden legend circle", source.replace(key, key.replace("<circle ", '<circle visibility="hidden" '), 1), "legend circle is hidden or moved by visibility"),
             (f"{path.name} legend circle in defs", source.replace(key, f"<defs>{key}</defs>", 1), "legend circle is hidden or moved by <defs> ancestor"),
             (f"{path.name} legend circle in hidden group", source.replace(key, f'<g display="none">{key}</g>', 1), "legend circle is hidden or moved by display"),

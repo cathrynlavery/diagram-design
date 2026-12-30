@@ -83,7 +83,7 @@ Validation rules:
 1. Rows (2–10) and columns (2–16) are discrete ordered categories.
 2. Every intersection `(row, col)` has a finite non-negative value; `max_value` is positive and at least the largest cell value.
 3. **Area-proportional sizing:** every non-zero cell uses `r = K * sqrt(value)` for one shared `K` across the matrix and size legend (`r_max <= min(dx, dy) * 0.42` so adjacent circles never touch).
-4. Zero-value cells render as quiet `1.5px` dots (`data-unit-cell="empty"`) well away from `--ink` and `--accent`.
+4. Zero-value cells render as quiet `1.5px` dots (`data-unit-cell="empty"`), with fill and any outline well away from `--ink` and `--accent`.
 5. At most one filled cell is focal (`--accent`); all other filled cells wear `--ink`.
 
 ### Layout conventions
@@ -91,7 +91,7 @@ Validation rules:
 - Root `<svg>` carries `data-unit-grid="true"`, `data-unit-variant="punch-card"`, `data-unit-rows`, `data-unit-columns`, and `data-unit-max`.
 - Each cell is a `<circle>` with `data-unit-cell="filled"` (when `value > 0`) or `"empty"` (when `value == 0`), `data-unit-row`, `data-unit-col`, `data-unit-value`, and uniform grid `(cx, cy)` pitch.
 - Row headers carry `data-unit-row-label="<i>"` aligned to row `cy`; column headers carry `data-unit-col-label="<j>"` aligned to column `cx`.
-- Include a 3-circle size legend outside the grid bounding box drawn with the same `K`, each circle carrying `data-unit-legend-value`. Print each value to the right of its circle in a `<text>` with a matching `data-unit-legend-label`.
+- Include a 3-circle size legend outside the grid bounding box drawn with the same `K`, its circles and labels side by side without overlapping, each circle carrying `data-unit-legend-value`. Print each value to the right of its circle in a `<text>` with a matching `data-unit-legend-label`.
 - All presentation, no-transform, no-inline-style, and no-overlapping-annotation rules from the canonical form apply equally to punch cards.
 
 ### Examples (punch card)

@@ -663,11 +663,15 @@ def check_later_drawables(path: Path, presentation: Presentation,
     return findings
 
 
+def boxes_overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
 def has_visible_stroke(stroke: str | None, stroke_width: str | None, stroke_opacity: str | None) -> bool:
     if (stroke or "none").strip().lower() in {"", "none", "transparent"}:
         return False
     width = number(stroke_width, 1.0) if (stroke_width or "").strip() else 1.0
-    if width is not None and width <= 0:
+    if width == 0:  # a negative width is invalid, so browsers fall back to a visible one
         return False
     raw_opacity = (stroke_opacity or "").strip()
     if raw_opacity:
@@ -703,6 +707,10 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
     ys_by_row: dict[int, set[float]] = {}
     filled_radii: list[tuple[float, float]] = []
     max_r = 0.0
+    css = blank_comments_outside_strings("".join(presentation.styles))
+    root_css = ";".join(re.findall(r":root\s*\{([^}]*)\}", css))
+    tokens = {name: color(value) for name, value in declarations(root_css).items()}
+    loud = [c for c in (tokens.get("--ink"), tokens.get("--accent")) if c is not None]
     bounds: list[tuple[float, float, float, float]] = []
 
     for mark in marks:
@@ -744,8 +752,13 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
                 findings.append(f"{path.name}: filled punch card cell ({r_idx},{c_idx}) must not carry a stroke; strokes distort the encoded circle area")
             filled_radii.append((val, r))
             max_r = max(max_r, r)
-        elif r > 2.5:
+            continue
+        if r > 2.5:
             findings.append(f"{path.name}: empty cell ({r_idx},{c_idx}) radius {r} exceeds 2.5px quiet dot cap")
+        if has_visible_stroke(mark.get("_stroke"), mark.get("_stroke_width"), mark.get("_stroke_opacity")):
+            paint = color(mark.get("_stroke"))
+            if paint is None or any(math.dist(paint[:3], token[:3]) <= MIN_EMPTY_DISTANCE for token in loud):
+                findings.append(f"{path.name}: empty cell ({r_idx},{c_idx}) stroke {mark.get('_stroke')} must be a literal color well away from --ink and --accent")
 
     if len(seen_coords) != total:
         findings.append(f"{path.name}: punch card must cover every (row, col) intersection exactly once")
@@ -775,6 +788,11 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
             if not math.isclose(r, k_ref * math.sqrt(val), rel_tol=0.03, abs_tol=0.05):
                 findings.append(f"{path.name}: filled circles must share one area-proportional scale r = K*sqrt(value)")
                 break
+    else:  # with no filled cell, the size legend still has to share one scale
+        legend_scales = [r / math.sqrt(val) for val, r in (
+            (number(circle.get("data-unit-legend-value")), number(circle.get("r")))
+            for circle in presentation.legend_circles) if val and r and val > 0 and r > 0]
+        k_ref = statistics.median(legend_scales) if legend_scales else 0.0
 
     if len(presentation.legend_circles) != 3:
         findings.append(f"{path.name}: punch card must include a 3-circle size legend with data-unit-legend-value")
@@ -789,9 +807,6 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
                 findings.append(f"{path.name}: size legend circle value {lval:g} radius {lr:g} does not match grid scale K={k_ref:g}")
                 break
 
-    css = blank_comments_outside_strings("".join(presentation.styles))
-    root_css = ";".join(re.findall(r":root\s*\{([^}]*)\}", css))
-    tokens = {name: color(value) for name, value in declarations(root_css).items()}
     allowed_label_fills = {c for c in (tokens.get("--ink"), tokens.get("--muted")) if c is not None}
     view = [number(v) for v in svg.get("viewbox", "").replace(",", " ").split()]
 
@@ -817,6 +832,11 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
         findings.append(f"{path.name}: punch card must have one data-unit-row-label for each row 0..{rows - 1}")
     if col_label_ids != sorted(str(j) for j in range(columns)):
         findings.append(f"{path.name}: punch card must have one data-unit-col-label for each column 0..{columns - 1}")
+
+    key_boxes = legend_bounds + [box for value, _, attrs in presentation.legend_labels
+                                 if (box := text_box(attrs, value)) is not None]
+    if any(boxes_overlap(a, b) for index, a in enumerate(key_boxes) for b in key_boxes[index + 1:]):
+        findings.append(f"{path.name}: size legend circles and labels must not overlap each other")
 
     legend = {circle["data-unit-legend-value"]: circle for circle in presentation.legend_circles}
     if sorted(lbl for lbl, _, _ in presentation.legend_labels) != sorted(
@@ -861,6 +881,9 @@ def check_punch_card(path: Path, presentation: Presentation, svg: dict[str, str]
     if bounds:
         grid = (min(b[0] for b in bounds), min(b[1] for b in bounds),
                 max(b[2] for b in bounds), max(b[3] for b in bounds))
+        # check_later_drawables only sees marks drawn after the first cell.
+        if any(boxes_overlap(box, grid) for box in key_boxes):
+            findings.append(f"{path.name}: the size legend must sit outside the punch card grid")
         findings.extend(check_later_drawables(path, presentation, grid))
     return findings
 
