@@ -370,7 +370,7 @@ def main() -> int:
         )
 
         extra = {
-            f"{SKILL}/assets/example-pad-{i:03d}.html": EXAMPLE.encode("utf-8") for i in range(180)
+            f"{SKILL}/assets/example-pad-{i:03d}.html": EXAMPLE.encode("utf-8") for i in range(181)
         }
         over = fixture(tmp, "over-limit", extra=extra)
         result = run("--root", str(over), "--check")

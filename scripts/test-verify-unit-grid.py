@@ -193,6 +193,12 @@ def cell_fill(source: str, index: int) -> str:
     return re.search(r'fill="([^"]*)"', source[match.start():source.index(">", match.end())]).group(1)
 
 
+def scale_radii(source: str, factor: float) -> str:
+    """Scale every value-bearing circle and size-key circle together, so only their size changes."""
+    return re.sub(r'(<circle data-unit-(?:cell="filled"|legend-value)[^>]* r=")([\d.]+)"',
+                  lambda m: f'{m.group(1)}{float(m.group(2)) * factor:.2f}"', source)
+
+
 def main() -> int:
     verifier = load_verifier()
     valid_cells = "".join(cell(index, "filled" if index < 2 else "empty") for index in range(100))
@@ -283,6 +289,98 @@ def main() -> int:
         ])
         cases.extend((f"{path.name} {name}", mutated, expected) for name, mutated, expected in adversarial(source, ink, empty, accent))
         cases.append((f"{path.name} moved cell", source.replace('<rect data-unit-cell=', '<rect transform="translate(300 0)" data-unit-cell=', 1), "transform"))
+        cases.append((f"{path.name} circle waffle cell", source.replace('<rect data-unit-cell=', '<circle data-unit-cell=', 1), "must be <rect>"))
+    for path in sorted((ROOT / "skills/diagram-design/assets").glob("example-punch-card*.html")):
+        source = path.read_text(encoding="utf-8")
+        accent = re.search(r"--accent:(#[0-9a-f]{6})", source).group(1)
+        panel = re.search(r"--panel:(#[0-9a-f]{6})", source).group(1)
+        scaled = re.sub(r'data-unit-max="24"', 'data-unit-max="24000000"',
+                        re.sub(r'data-unit-(?:legend-)?value="([1-9]\d*)"',
+                               lambda m: f'{m.group(0).split("=")[0]}="{int(m.group(1)) * 1000000}"', source))
+        ink = re.search(r"--ink:(#[0-9a-f]{6})", source).group(1)
+        one_col = re.sub(r'\s*<circle[^>]*data-unit-col="[1-7]"[^>]*/>', "", source).replace('data-unit-columns="8"', 'data-unit-columns="1"', 1)
+        one_row = re.sub(r'\s*<circle[^>]*data-unit-row="[1-6]"[^>]*/>', "", source).replace('data-unit-rows="7"', 'data-unit-rows="1"', 1)
+        cases.extend([
+            (f"{path.name} valid", source, None),
+            (f"{path.name} one column does not crash", one_col, "columns (1) must be 2..16"),
+            (f"{path.name} one row does not crash", one_row, "rows (1) must be 2..10"),
+            (f"{path.name} stroked filled cell", source.replace('data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65"', f'data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65" stroke="{ink}" stroke-width="2"', 1), "stroke"),
+            (f"{path.name} inherited stroke on filled cell", source.replace(f'<circle data-unit-cell="filled" data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65" fill="{ink}"/>', f'<g stroke="{ink}" stroke-width="2"><circle data-unit-cell="filled" data-unit-row="0" data-unit-col="1" data-unit-value="1" cx="488" cy="110" r="2.65" fill="{ink}"/></g>', 1), "stroke"),
+            (f"{path.name} stroked legend circle", source.replace('data-unit-legend-value="4" cx="48" cy="388" r="5.31"', f'data-unit-legend-value="4" cx="48" cy="388" r="5.31" stroke="{ink}" stroke-width="2"', 1), "stroke"),
+            (f"{path.name} broken area scale", source.replace('data-unit-value="14" cx="624" cy="146" r="9.93"', 'data-unit-value="14" cx="624" cy="146" r="14.00"', 1), "area-proportional"),
+            (f"{path.name} large-value broken area scale", scaled.replace('data-unit-value="1000000" cx="488" cy="110" r="2.65"', 'data-unit-value="1000000" cx="488" cy="110" r="7.95"', 1), "area-proportional"),
+            (f"{path.name} uneven pitch", source.replace('cx="896"', 'cx="910"'), "uniform pitch"),
+            (f"{path.name} missing row label", source.replace('data-unit-row-label="0"', 'data-other="0"', 1), "data-unit-row-label"),
+            (f"{path.name} missing col label", source.replace('data-unit-col-label="0"', 'data-other="0"', 1), "data-unit-col-label"),
+            (f"{path.name} empty row label", source.replace('>Mon</text>', '></text>', 1), "readable text"),
+            (f"{path.name} panel-painted row label", source.replace('data-unit-row-label="0" x="388" y="114" fill="#2d3142"', f'data-unit-row-label="0" x="388" y="114" fill="{panel}"', 1).replace('data-unit-row-label="0" x="388" y="114" fill="#f5f5f5"', f'data-unit-row-label="0" x="388" y="114" fill="{panel}"', 1), "--ink or --muted"),
+            (f"{path.name} off-canvas col label", source.replace('data-unit-col-label="0" x="420" y="82"', 'data-unit-col-label="0" x="420" y="-20"', 1), "inside the chart viewBox"),
+            (f"{path.name} misaligned row label", source.replace('data-unit-row-label="0" x="388" y="114"', 'data-unit-row-label="0" x="388" y="150"', 1), "must align with its grid row"),
+            (f"{path.name} missing legend circle", source.replace('data-unit-legend-value="4"', 'data-other="4"', 1), "3-circle size legend"),
+            (f"{path.name} mismatched legend radius", source.replace('data-unit-legend-value="4" cx="48" cy="388" r="5.31"', 'data-unit-legend-value="4" cx="48" cy="388" r="11.00"', 1), "does not match grid scale"),
+            (f"{path.name} second accent", source.replace('data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="#2d3142"', f'data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="{accent}"', 1).replace('data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="#f5f5f5"', f'data-unit-row="1" data-unit-col="4" data-unit-value="18" cx="692" cy="146" r="11.26" fill="{accent}"', 1), "--accent"),
+            (f"{path.name} oversized empty dot", source.replace('data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0" cx="420" cy="110" r="1.5"', 'data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0" cx="420" cy="110" r="6.0"', 1), "2.5px quiet dot cap"),
+            (f"{path.name} zero marked filled", source.replace('data-unit-cell="empty" data-unit-row="0" data-unit-col="0" data-unit-value="0"', 'data-unit-cell="filled" data-unit-row="0" data-unit-col="0" data-unit-value="0"', 1), "must be empty"),
+            (f"{path.name} overlay rect", source.replace("</svg>", '<rect x="400" y="100" width="500" height="250" fill="#ececec"/></svg>', 1), "later <rect>"),
+            (f"{path.name} moved cell", source.replace('<circle data-unit-cell=', '<circle transform="translate(20 0)" data-unit-cell=', 1), "transform"),
+        ])
+        key = re.search(r'<circle data-unit-legend-value="4"[^>]*/>', source).group(0)
+        keys = re.findall(r'<circle data-unit-legend-value=[^>]*/>', source)
+        row0 = re.search(r'<text data-unit-row-label="0"[^>]*>Mon</text>', source).group(0)
+        col0 = re.search(r'<text data-unit-col-label="0"[^>]*>', source).group(0)
+        top = re.search(r'viewBox="0 0 1000 420"', source).group(0)
+        cells_as_key = source
+        for circle in keys:
+            cells_as_key = cells_as_key.replace(circle, "")
+        for value, row, col in (("1", 0, 1), ("14", 1, 3), ("18", 1, 4)):
+            mark = f'data-unit-row="{row}" data-unit-col="{col}" data-unit-value="{value}"'
+            assert mark in cells_as_key
+            cells_as_key = cells_as_key.replace(mark, f'{mark} data-unit-legend-value="{value}"', 1)
+        dot = re.search(r'<circle data-unit-cell="empty"[^>]*/>', source).group(0)
+        label4 = re.search(r'<text data-unit-legend-label="4"[^>]*>4</text>', source).group(0)
+        first_cell = re.search(r"<circle data-unit-cell=[^>]*/>", source).group(0)
+        filled1 = re.search(r'<circle data-unit-cell="filled"[^>]*/>', source).group(0)
+        early_key = source.replace(key, "", 1).replace(label4, "", 1).replace(
+            first_cell, key.replace('cx="48" cy="388"', 'cx="522" cy="128"')
+            + label4.replace('x="61.3" y="392"', 'x="535.3" y="132"') + first_cell, 1)
+        all_zero = re.sub(r'data-unit-cell="filled"([^>]*)data-unit-value="\d+"([^>]*) r="[\d.]+" fill="[^"]*"',
+                          lambda m: f'data-unit-cell="empty"{m.group(1)}data-unit-value="0"{m.group(2)} r="1.5" fill="{re.search(chr(32) + "fill=" + chr(34) + "([^" + chr(34) + "]*)", dot).group(1)}"', source)
+        cases.extend([
+            (f"{path.name} negative stroke width on filled cell", source.replace(filled1, filled1.replace("/>", f' stroke="{ink}" stroke-width="-1"/>'), 1), "must not carry a stroke"),
+            (f"{path.name} ink stroke on empty dot", source.replace(dot, re.sub('stroke="[^"]*"', f'stroke="{ink}"', dot), 1), "well away from --ink and --accent"),
+            (f"{path.name} accent stroke on empty dot", source.replace(dot, re.sub('stroke="[^"]*"', f'stroke="{accent}"', dot), 1), "well away from --ink and --accent"),
+            (f"{path.name} named stroke on empty dot", source.replace(dot, re.sub('stroke="[^"]*"', 'stroke="black"', dot), 1), "well away from --ink and --accent"),
+            (f"{path.name} legend drawn before and inside the grid", early_key, "must sit outside the punch card grid"),
+            (f"{path.name} row label drawn before and inside the grid", source.replace(row0, row0.replace('x="388"', 'x="470"'), 1), "data-unit-row-label 0 must sit outside"),
+            (f"{path.name} col label drawn before and inside the grid", source.replace(col0, col0.replace('y="82"', 'y="128"'), 1), "data-unit-col-label 0 must sit outside"),
+            (f"{path.name} blended legend circle", source.replace(key, key.replace("<circle ", '<circle mix-blend-mode="difference" '), 1), "legend circle is hidden or moved by mix-blend-mode"),
+            (f"{path.name} blended legend group", source.replace(key, f'<g mix-blend-mode="difference">{key}</g>', 1), "legend circle is hidden or moved by mix-blend-mode"),
+            (f"{path.name} blended row label", source.replace(row0, row0.replace("<text ", '<text paint-order="stroke" '), 1), "label is hidden or moved by paint-order"),
+            (f"{path.name} circles over the crowding cap", scale_radii(source, 15.4 / 13), "too large for grid pitch"),
+            (f"{path.name} circles under the crowding cap", scale_radii(source, 15.0 / 13).replace('x="165.0"', 'x="167.0"'), None),
+            (f"{path.name} all-zero", all_zero, None),
+            (f"{path.name} all-zero mismatched legend", all_zero.replace('cx="48" cy="388" r="5.31"', 'cx="48" cy="388" r="9.00"', 1), "does not match grid scale"),
+            (f"{path.name} overlapping legend circles", source.replace('cx="92" cy="388"', 'cx="56" cy="388"', 1).replace('x="109.2" y="392"', 'x="73.2" y="392"', 1), "must not overlap each other"),
+            (f"{path.name} hidden legend circle", source.replace(key, key.replace("<circle ", '<circle visibility="hidden" '), 1), "legend circle is hidden or moved by visibility"),
+            (f"{path.name} legend circle in defs", source.replace(key, f"<defs>{key}</defs>", 1), "legend circle is hidden or moved by <defs> ancestor"),
+            (f"{path.name} legend circle in hidden group", source.replace(key, f'<g display="none">{key}</g>', 1), "legend circle is hidden or moved by display"),
+            (f"{path.name} legend circle without fill", source.replace(key, re.sub('fill="[^"]*"', 'fill="none"', key), 1), "size legend circle is painted none"),
+            (f"{path.name} wrong printed legend value", source.replace(">24</text>", ">240</text>", 1), "must print 24"),
+            (f"{path.name} missing legend label", re.sub(r"<text data-unit-legend-label=\"24\"[^<]*</text>", "", source), "one data-unit-legend-label"),
+            (f"{path.name} legend label on the wrong circle", source.replace('data-unit-legend-label="12" x="109.2"', 'data-unit-legend-label="12" x="165.0"', 1), "just right of its circle"),
+            (f"{path.name} legend label off its row", source.replace('data-unit-legend-label="4" x="61.3" y="392"', 'data-unit-legend-label="4" x="61.3" y="360"', 1), "must align with its grid row"),
+            (f"{path.name} legend circle class", source.replace(key, key.replace("<circle ", '<circle class="key" '), 1), "legend circle class"),
+            (f"{path.name} all-zero stroked legend", re.sub(r'data-unit-cell="filled"([^>]*)data-unit-value="\d+"([^>]*) r="[\d.]+"', r'data-unit-cell="empty"\1data-unit-value="0"\2 r="1.5"', source).replace(key, key.replace("<circle ", f'<circle stroke="{ink}" '), 1), "size legend circle must not carry a stroke"),
+            (f"{path.name} radius SVG cannot draw", source.replace('r="13.00" fill="' + accent, 'r="1_3.00" fill="' + accent, 1), "needs numeric row, col, value, cx, cy, and r"),
+            (f"{path.name} grid cells as legend", cells_as_key, "separate from the grid cells"),
+            (f"{path.name} off-canvas legend circle", source.replace(key, key.replace('cx="48"', 'cx="2"'), 1), "must fit inside the chart viewBox"),
+            (f"{path.name} clipped grid circles", source.replace(top, 'viewBox="0 0 890 420"', 1), "must fit inside the chart viewBox"),
+            (f"{path.name} hidden axis text", source.replace(row0, row0.replace("Mon", '<tspan display="none">Mon</tspan>'), 1), "contains <tspan>"),
+            (f"{path.name} duplicate row label", source.replace(row0, row0.replace("Mon", "") + row0, 1), "one data-unit-row-label"),
+            (f"{path.name} inherited tiny axis text", source.replace(row0, '<g font-size="2">' + row0.replace(' font-size="11"', "") + "</g>", 1), "font-size must be at least 8"),
+            (f"{path.name} start-anchored col label", source.replace(col0, col0.replace('text-anchor="middle"', 'text-anchor="start"'), 1), "text-anchor middle"),
+            (f"{path.name} inherited middle anchor", source.replace(col0 + "00–03</text>", '<g text-anchor="middle">' + col0.replace(' text-anchor="middle"', "") + "00–03</text></g>", 1), None),
+        ])
     failures: list[str] = []
     with tempfile.TemporaryDirectory() as directory:
         for name, source, expected in cases:
