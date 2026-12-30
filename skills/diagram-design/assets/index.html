@@ -297,6 +297,12 @@
         <button class="tab" data-type="architecture-containment" data-parent-type="architecture">
           <span class="eyebrow">01d</span>Architecture · containment
         </button>
+        <button class="tab" data-type="explore" data-parent-type="architecture" data-template data-single>
+          <span class="eyebrow">01e</span>Architecture · interactive topology
+        </button>
+        <button class="tab" data-type="architecture-context-map" data-parent-type="architecture">
+          <span class="eyebrow">01f</span>Architecture · context map
+        </button>
         <button class="tab" data-type="architecture-delta">
           <span class="eyebrow">02</span>Architecture delta
         </button>
@@ -336,8 +342,12 @@
         <button class="tab" data-type="timeline">
           <span class="eyebrow">08</span>Timeline
         </button>
+        <button class="tab" data-type="timeline-route-strip" data-parent-type="timeline"><span class="eyebrow">08a</span>Timeline · route strip</button>
         <button class="tab" data-type="swimlane">
           <span class="eyebrow">09</span>Swimlane
+        </button>
+        <button class="tab" data-type="swimlane-long" data-parent-type="swimlane" data-single>
+          <span class="eyebrow">09a</span>Swimlane · long lanes
         </button>
         <button class="tab" data-type="quadrant">
           <span class="eyebrow">10</span>Quadrant
@@ -519,6 +529,9 @@
         <button class="tab" data-type="arc-diagram" data-parent-type="dependency">
           <span class="eyebrow">41a</span>Dependency · arc diagram
         </button>
+        <button class="tab" data-type="problem-investigation" data-parent-type="dependency" data-single>
+          <span class="eyebrow">41b</span>Dependency · problem investigation
+        </button>
         <button class="tab" data-type="uml-class">
           <span class="eyebrow">42</span>UML class
         </button>
@@ -662,7 +675,8 @@
             tab.tabIndex = active ? 0 : -1;
           });
         }
-        const src = `example-${state.type}${state.variant}.html`;
+        const prefix = activeType.hasAttribute("data-template") ? "template" : "example";
+        const src = `${prefix}-${state.type}${state.variant}.html`;
         iframe.src = src;
         openRaw.href = src;
         filterDiagrams();

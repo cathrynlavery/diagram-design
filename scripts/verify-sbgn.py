@@ -31,6 +31,7 @@ import sys
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
+from css_property_scan import escaped_property_findings
 from html_comments import TokenizerComments
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -949,6 +950,8 @@ def check_source(path: Path, source: str) -> list[str]:
              if node.tag == "svg" and node.attrs.get("data-diagram") == DIAGRAM]
     if not roots:
         return []
+
+    findings.extend(f"{path.name}: {finding}" for finding in escaped_property_findings(source))
 
     def fail(node: Node, message: str) -> None:
         findings.append(f"{path.name}:{node.line}: {message}")

@@ -102,6 +102,7 @@ def verify_source(source: str, name: str) -> list[str]:
     if origin is None:
         return errors
 
+    errors.extend(vx.stylesheet_transform_errors(tree, fig, source, name))
     for el in [fig, *fig.walk()]:
         for attr in ("transform", "style"):
             if attr in el.attrs:

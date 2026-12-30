@@ -359,6 +359,41 @@ def normalize_logz(raw: str) -> str:
     )
 
 
+PASSIVE_TAG_RE = re.compile(
+    r"</?(?P<name>[A-Za-z][\w:-]*)(?P<attrs>(?:\s+[\w:-]+\s*=\s*(?:\"[^\"<>]*\"|'[^'<>]*'))*)\s*/?>"
+)
+PASSIVE_TAGS = {
+    "svg", "g", "defs", "title", "metadata", "path", "rect", "circle",
+    "ellipse", "line", "polyline", "polygon",
+}
+
+
+def refuse_active_svg(snippet: str) -> str:
+    """Return the snippet unless it holds anything beyond passive geometry.
+
+    Snippets are written inline into the published gallery, so a script, event
+    handler or outside reference in one upstream icon would run or load there.
+    """
+    for tag in PASSIVE_TAG_RE.finditer(snippet):
+        name = tag.group("name").lower()
+        # Prefixed metadata (rdf:, sodipodi:) is an inert unknown element in HTML.
+        if name not in PASSIVE_TAGS and ":" not in name:
+            raise ValueError(f"<{name}> is not allowed in an icon")
+        for attr, value in re.findall(r"([\w:-]+)\s*=\s*(\"[^\"]*\"|'[^']*')", tag.group("attrs")):
+            # HTML references and CSS escapes can spell url( without containing it, so
+            # refuse the characters they need. Only transforms use parentheses.
+            unsafe = "&\\" if attr.lower() == "transform" else "&\\("
+            if (
+                attr.lower().startswith("on")
+                or attr.lower().split(":")[-1] == "href"
+                or any(char in value for char in unsafe)
+            ):
+                raise ValueError(f"{attr} on <{name}> is not allowed in an icon")
+    if re.search(r"[<>]", PASSIVE_TAG_RE.sub("", snippet)):
+        raise ValueError("markup the icon check cannot read")
+    return snippet
+
+
 def build() -> tuple[list[str], list[str]]:
     md_chunks: list[str] = []
     gallery_chunks: list[str] = []
@@ -439,7 +474,7 @@ def build() -> tuple[list[str], list[str]]:
                 continue
 
             try:
-                snippet = normalize(raw)
+                snippet = refuse_active_svg(normalize(raw))
             except ValueError as e:
                 misses.append(f"{slot} <- {source}/{source_id} (parse: {e})")
                 continue

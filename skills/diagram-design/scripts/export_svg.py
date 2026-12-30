@@ -30,7 +30,9 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable, Iterator
+from urllib.parse import urlparse
 
+GOOGLE_FONTS_HOST = "fonts.googleapis.com"
 GOOGLE_FONTS_IMPORT = (
     "@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1"
     "&amp;family=Geist:wght@400;500;600"
@@ -129,10 +131,17 @@ CDATA_SECTION_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.DOTALL)
 # past its first "*/", so a failed match backtracks linearly, not
 # exponentially (an unfinished final rule followed by many comments).
 CSS_RULE_ATOM = r'''(?:/\*(?:[^*]|\*(?!/))*\*/|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|/(?!\*)|[^{}"'\\/])'''
-RULE_RE = re.compile(rf"({CSS_RULE_ATOM}+)\{{({CSS_RULE_ATOM}*)\}}", re.DOTALL)
+# The body is optional so text that is not a rule is consumed once instead of
+# being rescanned from every character. Skip matches whose group 2 is None.
+RULE_RE = re.compile(rf"({CSS_RULE_ATOM}+)(?:\{{({CSS_RULE_ATOM}*)\}})?", re.DOTALL)
 
 RGBA_ATTR_RE = re.compile(
-    r'(fill|stroke)="rgba\(\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?\d*\.?\d+)\s*\)"'
+    r'(fill|stroke)="rgba\(\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*\)"'
+)
+MAX_UNCLOSED = 100
+UNCLOSED_PAIRS = (
+    ("<!--", "-->"), ("<![cdata[", "]]>"), ("/*", "*/"), ("url(", ")"),
+    ("<style", "</style"), ("<script", "</script"), ("<defs", "</defs"),
 )
 TRANSPARENT_ATTR_RE = re.compile(r'(fill|stroke)="transparent"')
 
@@ -202,6 +211,32 @@ def mask_opaque_html(source: str, *, styles: bool = False) -> str:
         pos = end
     out.append(source[pos:])
     return "".join(out)
+
+
+def refuse_unclosed_markup(source: str) -> None:
+    """Refuse sources with many openers that never close.
+
+    Each one makes the scans below read to the end of the file and fail. A few
+    are ordinary malformed HTML; thousands would stall the export for minutes.
+    """
+    lowered = source.lower()
+    for opener, closer in UNCLOSED_PAIRS:
+        if lowered.count(opener, lowered.rfind(closer) + 1) > MAX_UNCLOSED:
+            raise ValueError(f"source has more than {MAX_UNCLOSED} unclosed {opener!r}")
+    # Walk backwards, tracking whether a tag starting here reaches a ">" outside
+    # quotes. Entering a quote resumes from whatever follows its closing quote.
+    closes = False
+    after_quote = {'"': False, "'": False}
+    unclosed = 0
+    for token in reversed(re.findall(r"<[a-z/!?]|[\"'>]", lowered)):
+        if token == ">":
+            closes = True
+        elif token in after_quote:
+            closes, after_quote[token] = after_quote[token], closes
+        else:
+            unclosed += not closes
+    if unclosed > MAX_UNCLOSED:
+        raise ValueError(f"source has more than {MAX_UNCLOSED} unclosed tags")
 
 
 def extract_first_svg(html: str) -> str:
@@ -416,13 +451,13 @@ def ensure_xmlns(svg: str) -> str:
     return re.sub(r"<svg\b", '<svg xmlns="http://www.w3.org/2000/svg"', svg, count=1)
 
 
-def ensure_viewbox(svg: str) -> None:
+def ensure_viewbox(svg: str) -> str:
+    """Validate the viewBox and give unsized standalone SVGs intrinsic dimensions."""
     opening = START_TAG_RE.match(svg)
-    raw = next(
-        (attr.group(4) for attr in TAG_ATTR_RE.finditer(opening.group(2))
-         if attr.group(2) == "viewBox"),
-        None,
-    ) if opening is not None and opening.group(1).lower() == "svg" else None
+    if opening is None or opening.group(1).lower() != "svg":
+        raise ValueError("SVG is missing a viewBox; refuse to guess")
+    attrs = {attr.group(2): attr.group(4) for attr in TAG_ATTR_RE.finditer(opening.group(2))}
+    raw = attrs.get("viewBox")
     if raw is None:
         raise ValueError("SVG is missing a viewBox; refuse to guess")
     value = decode_xml_references(raw[1:-1] if raw[0] in "\"'" else raw).strip(" \t\r\n")
@@ -434,6 +469,13 @@ def ensure_viewbox(svg: str) -> None:
     coordinates = [float(token) for token in parsed.groups()]
     if not all(math.isfinite(token) for token in coordinates) or min(coordinates[2:]) <= 0:
         raise ValueError("SVG viewBox must be finite with positive width and height")
+
+    # Desktop viewers such as Gapplin use intrinsic dimensions for zoom.
+    # A single authored dimension can intentionally leave the other automatic.
+    if "width" in attrs or "height" in attrs:
+        return svg
+    pos = opening.end(1)
+    return svg[:pos] + f' width="{parsed[3]}" height="{parsed[4]}"' + svg[pos:]
 
 
 def set_root_id(svg: str, root_id: str) -> str:
@@ -1097,13 +1139,92 @@ def leading_accessibility_end(svg: str, pos: int) -> int:
         pos = close.end()
 
 
-def merge_style_into_defs(svg: str, style_css: str, system_fonts: bool = False) -> str:
+def _decode_attr_value(raw: str) -> str:
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        raw = raw[1:-1]
+    try:
+        return html_entities.unescape(raw)
+    except ValueError:
+        return raw
+
+
+def _is_google_fonts_url(href: str) -> bool:
+    try:
+        parsed = urlparse(href.strip())
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("", "http", "https")
+        and parsed.hostname is not None
+        and parsed.hostname.casefold() == GOOGLE_FONTS_HOST
+    )
+
+
+def active_font_links(html: str) -> bool:
+    """True when a browser would load a Google Fonts stylesheet `<link>`.
+
+    That takes an HTML element (not SVG or MathML, not inside `<template>`)
+    whose `type` is CSS and which is not disabled or an alternate sheet.
+
+    Iterating `html_tokens()` skips comments, CDATA, and opaque text elements
+    (`<script>`, `<style>`, `<textarea>`, etc.); `TAG_ATTR_RE` reads exact
+    attribute names so `data-href`/`data-rel` cannot shadow `href`/`rel`; and
+    `urlparse()` checks the URL hostname rather than substring-matching a local
+    filename like `./fonts.googleapis.com.css`.
+    """
+    inert_depth = 0
+    for token, in_svg, _, _ in html_tokens(html):
+        raw = token.group(0)
+        if raw.upper().startswith("<!--") or raw.upper().startswith("<![CDATA["):
+            continue
+        tag = token.group("tag")
+        if tag is None:
+            continue
+        name = tag.casefold()
+        if name == "template" or (name == "math" and not raw.endswith("/>")):
+            inert_depth = max(inert_depth + (-1 if token.group("close") else 1), 0)
+            continue
+        if in_svg or inert_depth or token.group("close") or name != "link":
+            continue
+        raw_attrs = raw[1 + len(tag) : -1]
+        if raw_attrs.endswith("/"):
+            raw_attrs = raw_attrs[:-1]
+        attr_map: dict[str, str] = {}
+        for attr in TAG_ATTR_RE.finditer(raw_attrs):
+            attr_map.setdefault(attr.group(2).casefold(), attr.group(4) or "")
+        if "rel" not in attr_map or "href" not in attr_map or "disabled" in attr_map:
+            continue
+        css_type = _decode_attr_value(attr_map.get("type", "")).split(";")[0].strip().casefold()
+        if css_type not in ("", "text/css"):
+            continue
+        rel_tokens = {tok.casefold() for tok in _decode_attr_value(attr_map["rel"]).split()}
+        if "stylesheet" not in rel_tokens or "alternate" in rel_tokens:
+            continue
+        if _is_google_fonts_url(_decode_attr_value(attr_map["href"])):
+            return True
+    return False
+
+
+def wants_webfonts(html: str, system_fonts: bool) -> bool:
+    """True when the exported SVG should carry the webfont @import.
+
+    The source decides: a file that never linked Google Fonts draws in whatever
+    face its stack resolves to, and the export must not add a request it did not
+    make. `--system-fonts` overrides that either way.
+    """
+    if system_fonts:
+        return False
+    return active_font_links(html)
+
+
+def merge_style_into_defs(svg: str, style_css: str, webfonts: bool = False) -> str:
     """Ensure one <defs> and place a <style> with fonts + diagram CSS first.
 
-    With system_fonts the Google Fonts @import is left out, so the SVG makes no
-    network request and its font stacks fall through to installed faces.
+    With webfonts the Google Fonts @import leads the stylesheet; without it the
+    SVG makes no network request and its font stacks fall through to installed
+    faces.
     """
-    parts = [] if system_fonts else [GOOGLE_FONTS_IMPORT]
+    parts = [GOOGLE_FONTS_IMPORT] if webfonts else []
     if style_css.strip():
         parts.append(style_css.strip())
     if not parts:
@@ -1196,12 +1317,13 @@ def namespace_defs_ids(svg: str, prefix: str) -> str:
     replacements = {old: html_entities.escape(f"{prefix}-{old}", quote=True) for old in ids}
     live_replacements = {old: replacements[old] for old in live_reference_ids}
     url_ref = re.compile(
-        r"(?<![A-Za-z0-9_\\\-\u0080-\U0010ffff])(?i:url)\(\s*(?P<quote>[\"']|&quot;|&apos;|)\s*#\s*"
-        r"(?P<ident>.*?)\s*(?P=quote)\s*\)", re.DOTALL,
+        r"(?<![A-Za-z0-9_\\\-\u0080-\U0010ffff])(?i:url)\(\s*(?:(?P<quote>[\"']|&quot;|&apos;)\s*)?#\s*(?!\s)"
+        r"(?P<ident>(?:\S|\s+(?=\S))*?)(?(quote)\s*(?P=quote))\s*\)",
     )
 
     raw_url_ref = re.compile(
-        r"(?<![A-Za-z0-9_\\\-\u0080-\U0010ffff])(?i:url)\(\s*(?P<quote>[\"']|)\s*#\s*(?P<ident>.*?)\s*(?P=quote)\s*\)", re.DOTALL,
+        r"(?<![A-Za-z0-9_\\\-\u0080-\U0010ffff])(?i:url)\(\s*(?:(?P<quote>[\"'])\s*)?#\s*(?!\s)"
+        r"(?P<ident>(?:\S|\s+(?=\S))*?)(?(quote)\s*(?P=quote))\s*\)",
     )
 
     css_string = re.compile(
@@ -1245,14 +1367,16 @@ def namespace_defs_ids(svg: str, prefix: str) -> str:
         ident = decoded_css_url_fragment(match.group("ident"))
         if ident not in (ids if commented else live_reference_ids):
             return match.group(0)
-        return f"url({match.group('quote')}#{prefix}-{match.group('ident')}{match.group('quote')})"
+        quote = match.group("quote") or ""
+        return f"url({quote}#{prefix}-{match.group('ident')}{quote})"
 
     def rewrite_url(match: re.Match[str], commented: bool = False) -> str:
         mapping = replacements if commented else live_replacements
         new = mapping.get(decoded_css_url_fragment(decode_xml_references(match.group("ident"))))
         if new is None:
             return match.group(0)
-        return f"url({match.group('quote')}#{prefix}-{match.group('ident')}{match.group('quote')})"
+        quote = match.group("quote") or ""
+        return f"url({quote}#{prefix}-{match.group('ident')}{quote})"
 
     def rewrite_tag(tag: re.Match[str], commented: bool = False) -> str:
         mapping = replacements if commented else live_replacements
@@ -1308,6 +1432,16 @@ def namespace_defs_ids(svg: str, prefix: str) -> str:
         tag = START_TAG_RE.fullmatch(token)
         return rewrite_tag(tag, commented=True) if tag is not None else rewrite_url(url_ref.fullmatch(token), commented=True)
 
+    escaped_ids = [
+        (old, "".join(
+            char if char.isalnum() or char in "_-" or ord(char) >= 128
+            else f"\\{ord(char):x} " if ord(char) < 32 or ord(char) == 127
+            else "\\" + char
+            for char in f"{prefix}-{old}"
+        ))
+        for old in sorted(live_reference_ids, key=len, reverse=True)
+    ]
+
     def retarget_style_selectors(region: str) -> str:
         # IDs are already decoded once, so CSS selectors compare against the
         # same value; the renamed token is CSS-escaped, then XML-escaped.
@@ -1316,19 +1450,17 @@ def namespace_defs_ids(svg: str, prefix: str) -> str:
             return url_ref.sub(rewrite_url, region)
 
         def retarget(css: str) -> str:
-            for old in sorted(live_reference_ids, key=len, reverse=True):
-                escaped_new = "".join(
-                    char if char.isalnum() or char in "_-" or ord(char) >= 128
-                    else f"\\{ord(char):x} " if ord(char) < 32 or ord(char) == 127
-                    else "\\" + char
-                    for char in f"{prefix}-{old}"
-                )
-                css = RULE_RE.sub(
-                    lambda rule, old=old, new=escaped_new: retarget_root_selector(rule.group(1), old, new)
-                    + "{" + rule.group(2) + "}",
-                    css,
-                )
-            return rewrite_css_urls(css)
+            def retarget_rule(rule: re.Match[str]) -> str:
+                selector, body = rule.groups()
+                if body is None:
+                    return rule.group(0)
+                for old, new in escaped_ids:
+                    # An escaped selector can spell an ID without containing it.
+                    if old in selector or "\\" in selector:
+                        selector = retarget_root_selector(selector, old, new)
+                return selector + "{" + body + "}"
+
+            return rewrite_css_urls(RULE_RE.sub(retarget_rule, css))
 
         # CDATA content is raw text: rewrite it inside its markers without XML
         # decoding or escaping. Only the text outside CDATA is XML-decoded and
@@ -1479,6 +1611,7 @@ def normalize_rgba_presentation_attrs(svg: str) -> str:
                 and _css_paint_may_target_descendants(rule.group(1), [element] + children)
                 for style in STYLE_BLOCK_RE.findall(svg)
                 for rule in RULE_RE.finditer(strip_css_comments(style))
+                if rule.group(2) is not None
             )
             if inline_paint or descendant_paint or stylesheet_paint or opacity_name in css_opacity or opacity_counts[opacity_name] > int(opacity_name in values):
                 continue
@@ -1511,7 +1644,7 @@ def has_diagram_stylesheet(svg: str) -> bool:
     for block in STYLE_BLOCK_RE.findall(svg):
         stripped = re.sub(r"@import\b[^;]*;", "", block, flags=re.IGNORECASE)
         stripped = strip_css_comments(stripped)
-        if RULE_RE.search(stripped):
+        if any(rule.group(2) is not None for rule in RULE_RE.finditer(stripped)):
             return True
     return False
 
@@ -1539,10 +1672,11 @@ def assert_export_gate(svg: str) -> None:
 
 def export_svg_document(html: str, source_path: Path, system_fonts: bool = False) -> str:
     """Transform source HTML into a standalone SVG document string."""
+    refuse_unclosed_markup(html)
     slug = slug_for(source_path)
     root_id = f"{slug}-root"
     svg = normalize_html_entities(xmlify_attributes(extract_first_svg(html)))
-    ensure_viewbox(svg)
+    svg = ensure_viewbox(svg)
     svg = ensure_xmlns(svg)
     opening = START_TAG_RE.match(svg)
     assert opening is not None
@@ -1557,7 +1691,7 @@ def export_svg_document(html: str, source_path: Path, system_fonts: bool = False
     names = _keyframe_names(rules, root_id)
     diagram_css = _diagram_css_rules(rules, root_id, names, original_root_id, system_fonts)
     svg = namespace_inline_animations(svg, names)
-    svg = merge_style_into_defs(svg, diagram_css, system_fonts)
+    svg = merge_style_into_defs(svg, diagram_css, wants_webfonts(html, system_fonts))
     svg = namespace_defs_ids(svg, slug)
     svg = xml_safe_comments(svg)
     svg = normalize_rgba_presentation_attrs(svg)
@@ -1601,6 +1735,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    output = args.output if args.output is not None else source.with_suffix(".svg")
+    # samefile also catches links and case-insensitive names.
+    if output.exists() and output.samefile(source):
+        print(f"error: refuse to overwrite the source {source}; pass a different output path", file=sys.stderr)
+        return 2
+
     try:
         html = source.read_text(encoding="utf-8")
         document = export_svg_document(html, source, system_fonts=args.system_fonts)
@@ -1611,7 +1751,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    output = args.output if args.output is not None else source.with_suffix(".svg")
     try:
         output.write_text(document, encoding="utf-8")
     except OSError as exc:
@@ -1621,5 +1760,19 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _configure_stdio_utf8() -> None:
+    """Emit UTF-8 on CLI stdout/stderr even when Windows selects a legacy codepage.
+
+    Without this, printing an export path such as "图.svg" to a cp1252 console
+    raises UnicodeEncodeError after the SVG is already written. Imported callers
+    (mcp_server.py, tests) keep their own streams untouched.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 if __name__ == "__main__":
+    _configure_stdio_utf8()
     sys.exit(main())

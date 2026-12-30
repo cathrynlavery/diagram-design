@@ -469,6 +469,21 @@ def main() -> int:
         if code != 0:
             failures.append(f"XML-encoded numeric attributes rejected: {output.strip()}")
 
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for label, decl in (("escaped transform", r"rect { tr\61nsform: translateX(40px); }"),
+                            ("escaped x", r"rect { \78: 0px; }"),
+                            ("escaped after abrupt comment", r"<!--><style>rect { tr\61nsform: translateX(40px); }</style>")):
+            changed = (
+                original.replace("</style>", f"</style>\n{decl}", 1)
+                if decl.startswith("<!-->")
+                else original.replace("</style>", f"\n{decl}\n</style>", 1)
+            )
+            code, output = run(write(d, f"{label.replace(' ', '-')}.html", changed))
+            if code == 0 or "escaped CSS property" not in output:
+                failures.append(f"{label} bypassed heatmap verifier: {output.strip()}")
+        print("OK: escaped CSS property declarations are rejected")
+
     if failures:
         for f in failures:
             print("FAIL:", f, file=sys.stderr)

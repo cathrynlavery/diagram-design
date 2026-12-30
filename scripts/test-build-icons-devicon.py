@@ -3,23 +3,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-ROOT = Path(__file__).resolve().parent.parent
-BUILD = ROOT / "scripts" / "build-icons.py"
-
-
-def load_build_module():
-    sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location("diagram_design_build_icons", BUILD)
-    if spec is None or spec.loader is None:
-        raise AssertionError("could not load build-icons.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from build_icons_module import load_build_module  # noqa: E402
 
 
 def main() -> int:
@@ -30,9 +21,29 @@ def main() -> int:
         raise AssertionError(f"source viewBox was not preserved: {normalized}")
     if 'fill="#123456"' in normalized:
         raise AssertionError("source fill escaped currentColor normalization")
-    if 'fill="currentColor"' not in normalized:
-        raise AssertionError("normalized icon does not inherit currentColor")
-    print("PASS: Devicon normalization preserves non-128 source viewBoxes")
+    if ET.fromstring(normalized).find("path").get("fill") != "currentColor":
+        raise AssertionError("the path itself must use currentColor")
+
+    unscaled = (
+        '<svg><title>Vendor</title><style>.brand { fill: red }</style>'
+        '<path class="brand" stroke="#abc" d="M0 0h128"/></svg>'
+    )
+    root = ET.fromstring(build_icons.normalize_devicon(unscaled))
+    if root.get("viewBox") != "0 0 128 128":
+        raise AssertionError("missing viewBox must default to the Devicon canvas")
+    if [child.tag for child in root] != ["path"]:
+        raise AssertionError("vendor title and stylesheet must be removed")
+    if root[0].attrib != {"fill": "currentColor", "stroke": "currentColor", "d": "M0 0h128"}:
+        raise AssertionError(f"unexpected normalized path: {root[0].attrib}")
+
+    try:
+        build_icons.normalize_devicon("<html>Not found</html>")
+    except ValueError as error:
+        if "no <svg>" not in str(error):
+            raise
+    else:
+        raise AssertionError("a non-SVG response must not produce an icon")
+    print("PASS: Devicon canvas, paint normalization and missing SVG")
     return 0
 
 

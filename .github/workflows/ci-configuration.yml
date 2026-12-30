@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request supersedes the older run, so cancel
+# it. Runs on main are never cancelled: each one verifies a merged commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     name: Validate CI configuration

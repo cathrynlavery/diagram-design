@@ -34,6 +34,7 @@ MAX_SOURCE_BYTES = 4 * 1024 * 1024
 MAX_NODES = 2000
 MAX_EDGES = 5000
 MAX_STATEMENT_CHARS = 4096
+MAX_MARKUP_NESTING = 20
 SUPPORTED_KINDS = "sequence, class"
 UNSUPPORTED_STARTS = {
     "activity",
@@ -453,10 +454,13 @@ def clean_label(value: str) -> str:
     text = text.replace("\\n", "\n")
     text = html.unescape(text)
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
-    previous = None
-    while previous != text:
-        previous = text
-        text = MARKUP_TAG_RE.sub("", text)
+    for _ in range(MAX_MARKUP_NESTING + 1):
+        text, removed = MARKUP_TAG_RE.subn("", text)
+        if not removed:
+            break
+    else:
+        # Each pass removes one level, so unbounded nesting is quadratic.
+        _fail(f"label markup is nested more than {MAX_MARKUP_NESTING} levels deep")
     text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
     text = re.sub(r"__(.*?)__", r"\1", text)
     text = re.sub(r"//(.*?)//", r"\1", text)
@@ -1157,10 +1161,7 @@ def _sequence_arrow(match: re.Match[str]) -> tuple[str, str, bool, bool]:
     return ("dashed" if dashed else "solid"), arrowhead, bool(left and not right), bool(left and right)
 
 
-ACTIVATION_SHORTCUT_RE = re.compile(
-    r"^(?P<name>.+?)\s*(?P<mark>\+\+--|--\+\+|\+\+|--|\*\*|!!)?\s*"
-    r"(?P<color>#{1,2}[\w:;.#-]*)?$"
-)
+COLOR_TAIL_REVERSED_RE = re.compile(r"[\w:;.#-]*")
 SHORTCUT_ACTIONS = {
     "++": ("activate",),
     "--": ("deactivate",),
@@ -1177,10 +1178,17 @@ def _activation_shortcut(text: str) -> tuple[str, tuple[str, ...]]:
     PlantUML writes these after the second participant only. ``++``, ``**``,
     and ``!!`` act on the message receiver; ``--`` deactivates the sender.
     """
-    match = ACTIVATION_SHORTCUT_RE.match(text.strip())
-    if not match:
-        return text.strip(), ()
-    return match.group("name").strip(), SHORTCUT_ACTIONS.get(match.group("mark") or "", ())
+    # Work back from the end: a color, then a mark. The name keeps at least one
+    # character. One regex for all three backtracks badly on long blank runs.
+    name = text.strip()
+    tail = len(COLOR_TAIL_REVERSED_RE.match(name[::-1]).group())
+    color = name.find("#", max(1, len(name) - tail))
+    if color != -1:
+        name = name[:color].rstrip()
+    for mark in sorted(SHORTCUT_ACTIONS, key=len, reverse=True):
+        if name.endswith(mark) and len(name) > len(mark):
+            return name[: -len(mark)].rstrip(), SHORTCUT_ACTIONS[mark]
+    return name, ()
 
 
 def _is_skin(text: str) -> bool:
@@ -1372,12 +1380,11 @@ def _parse_sequence(diagram: Diagram, lines: list[tuple[int, str]]) -> None:
             node_id, label, shape, stereotype = participant
             diagram.add_node(node_id, label, shape, stereotype=stereotype)
             continue
-        divider = re.match(r"^==+\s*(.*?)\s*==+$", text)
-        if divider:
+        if len(text) >= 4 and text.startswith("==") and text.endswith("=="):
             diagram.fragments.append(
                 {
                     "kind": "divider",
-                    "label": clean_label(divider.group(1)),
+                    "label": clean_label(text.strip("=").strip()),
                     "line": line_number,
                     "depth": len(fragment_stack),
                     "after_message": len(diagram.edges),
@@ -1693,19 +1700,60 @@ def parse_block(block: SourceBlock) -> Diagram:
 def _finalize_degrees(diagram: Diagram) -> None:
     nodes = diagram.node_map
     for edge in diagram.edges:
-        if edge.source in nodes:
-            nodes[edge.source].out_degree += 1
-        if edge.target in nodes:
-            nodes[edge.target].in_degree += 1
+        source = nodes.get(edge.source)
+        target = nodes.get(edge.target)
+        if edge.bidirectional or edge.undirected:
+            for endpoint in (source, target):
+                if endpoint is not None:
+                    endpoint.in_degree += 1
+                    endpoint.out_degree += 1
+        else:
+            if source is not None:
+                source.out_degree += 1
+            if target is not None:
+                target.in_degree += 1
 
 
 def _has_cycle(nodes: list[Node], edges: list[Edge]) -> bool:
-    adjacency: dict[str, list[str]] = {node.id: [] for node in nodes}
+    node_ids = {node.id for node in nodes}
+    # Step 1: check pure-undirected cycles via union-find (order-independent).
+    parent = {node_id: node_id for node_id in node_ids}
+
+    def find(nid: str) -> str:
+        while parent[nid] != nid:
+            parent[nid] = parent[parent[nid]]
+            nid = parent[nid]
+        return nid
+
+    # Parallel associations share one undirected link for cycle detection.
+    seen_pairs: set[frozenset[str]] = set()
     for edge in edges:
-        if edge.source in adjacency and edge.target in adjacency:
-            adjacency[edge.source].append(edge.target)
+        if edge.undirected and edge.source in node_ids and edge.target in node_ids:
+            if edge.source == edge.target:
+                return True
+            pair = frozenset((edge.source, edge.target))
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            ra, rb = find(edge.source), find(edge.target)
+            if ra == rb:
+                return True
+            parent[ra] = rb
+
+    # Step 2: every undirected component is now a tree; contract components and
+    # run directed cycle detection over directed and bidirectional edges.
+    roots = sorted({find(nid) for nid in node_ids})
+    adjacency: dict[str, list[str]] = {root: [] for root in roots}
+    for edge in edges:
+        if edge.undirected or edge.source not in node_ids or edge.target not in node_ids:
+            continue
+        rs, rt = find(edge.source), find(edge.target)
+        adjacency[rs].append(rt)
+        if edge.bidirectional:
+            adjacency[rt].append(rs)
+
     WHITE, GREY, BLACK = 0, 1, 2
-    colors = {node.id: WHITE for node in nodes}
+    colors = {root: WHITE for root in roots}
 
     def visit(start: str) -> bool:
         stack: list[tuple[str, Any]] = [(start, iter(adjacency[start]))]
@@ -1724,7 +1772,7 @@ def _has_cycle(nodes: list[Node], edges: list[Edge]) -> bool:
                 stack.pop()
         return False
 
-    return any(colors[node.id] == WHITE and visit(node.id) for node in nodes)
+    return any(colors[root] == WHITE and visit(root) for root in roots)
 
 
 def node_ref(node: Node) -> str:
@@ -2057,7 +2105,7 @@ def select_blocks(blocks: list[SourceBlock], selector: str | None) -> list[Sourc
         return blocks[:1]
     if selector == "all":
         return blocks
-    if selector.isdigit():
+    if selector.isdecimal():
         index = int(selector)
         selected = [block for block in blocks if block.index == index]
         if not selected:
