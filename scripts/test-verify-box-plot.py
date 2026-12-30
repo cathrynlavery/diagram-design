@@ -561,6 +561,51 @@ for source in (
             ),
         )
 
+    # CSS Color 4 functions require space-separated components and exactly three
+    # components before any optional `/ <alpha>`; commas and extra tokens are invalid.
+    for valid_alpha in (
+        "oklab(0.5544 0.1317 0.0982 / 0.8)",
+        "oklch(0.5544 0.1643 36.7 / 80%)",
+        "hwb(14 12.5% 25.1% / 0.9)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, valid_alpha)
+                   .replace(ACCENT_STROKE, valid_alpha))
+        h.expect_findings(
+            "space-separated CSS Color 4 notation with valid alpha %s counts as accent" % valid_alpha,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+            1, "at most one focal",
+        )
+    for bad_syntax in (
+        "oklab(0.5544, 0.1317, 0.0982)",
+        "oklch(0.5544, 0.1643, 36.7)",
+        "lab(46.9, 48.61, 47.51)",
+        "lch(46.9, 67.97, 44.3)",
+        "hwb(14, 12.5%, 25.1%)",
+        "oklab(0.5544 0.1317 0.0982 0.5)",
+        "oklab(0.5544 0.1317 0.0982 /)",
+        "oklab(0.5544 0.1317 0.0982 / 0.5 / 0.5)",
+        "oklab(0.5544 0.1317 0.0982 / 0.5 0.5)",
+        "oklab(0.5544 0.1317 0.0982 / bogus)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, bad_syntax)
+                   .replace(ACCENT_STROKE, bad_syntax))
+        h.expect_clean(
+            "invalid CSS Color 4 syntax %s is rejected and not counted as accent" % bad_syntax,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
     h.expect_findings(
         "q2 greater than q3 is one finding",
         document(

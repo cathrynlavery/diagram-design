@@ -809,8 +809,21 @@ LAB_KAPPA = 24389 / 27
 
 
 def _colour_tokens(body: str) -> list:
-    body = body.split("/", 1)[0]
-    return [token for token in re.split(r"[,\s]+", body.strip()) if token]
+    """Space-separated components for CSS Color 4 functions (no commas).
+    Requires exactly three components before any optional `/ <alpha>`."""
+    if "," in body:
+        return []
+    slash_parts = body.split("/")
+    if len(slash_parts) > 2:
+        return []
+    components = [t for t in re.split(r"[ \t\r\n\f]+", slash_parts[0].strip(" \t\r\n\f")) if t]
+    if len(components) != 3:
+        return []
+    if len(slash_parts) == 2:
+        alpha_tokens = [t for t in re.split(r"[ \t\r\n\f]+", slash_parts[1].strip(" \t\r\n\f")) if t]
+        if len(alpha_tokens) != 1 or _percent(alpha_tokens[0], 1) is None:
+            return []
+    return components
 
 
 def _percent(token: str, full: float):
@@ -915,7 +928,7 @@ def notation_rgbs(value: str):
     for found in COLOR_FN_RE.finditer(value):
         kind = found.group(1).lower()
         parts = _colour_tokens(found.group(2))
-        if len(parts) < 3:
+        if len(parts) != 3:
             continue
         if kind == "hwb":
             hue = _angle(parts[0])
