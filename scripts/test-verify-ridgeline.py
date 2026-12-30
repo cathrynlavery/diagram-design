@@ -33,14 +33,21 @@ Exit: 0 all pass, 1 a case failed.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "scripts/verify-ridgeline.py"
+if str(CHECKER.parent) not in sys.path:
+    sys.path.insert(0, str(CHECKER.parent))
+checker_main = runpy.run_path(str(CHECKER))["main"]
 GOOD = ROOT / "skills/diagram-design/assets/example-ridgeline.html"
 
 # The sibling Line-variant gates. Any that exists in the tree must skip the
@@ -78,8 +85,13 @@ def invoke(argv):
     return result.returncode, (result.stdout or "") + (result.stderr or "")
 
 
-def run(*paths):
-    return invoke([sys.executable, str(CHECKER), *(str(p) for p in paths)])
+def run(path: Path) -> tuple[int, str]:
+    """Reuse the checker for mutations. The pristine example exercises the CLI."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with patch.object(sys, "argv", [str(CHECKER), str(path)]):
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = checker_main()
+    return code, stdout.getvalue() + stderr.getvalue()
 
 
 def write(directory, name, source):
@@ -170,7 +182,7 @@ def main() -> int:
         directory = Path(raw)
 
         # 1. The shipped example must pass untouched.
-        code, output = run(GOOD)
+        code, output = invoke([sys.executable, str(CHECKER), str(GOOD)])
         if code != 0:
             failures.append("clean example was rejected: %s" % output.strip())
         else:
@@ -372,6 +384,21 @@ def main() -> int:
                            'data-tick="2" data-bin="240" x="505"', 1),
             source, "not a bin position",
             "a tick drawn off the bins it labels",
+        )
+        # A superscript passes isdigit() but not int(). Report it and keep
+        # checking the remaining ticks on the same scale.
+        invalid = source.replace('data-tick="2"', 'data-tick="²"', 1)
+        invalid = invalid.replace('data-tick="3"', 'data-tick="bad"', 1)
+        invalid = invalid.replace('data-tick="4"', 'data-tick="-1"', 1)
+        code, output = run(write(directory, "tick-indices.html", invalid))
+        for index in ("²", "bad", "-1"):
+            expected = "data-tick=%r, which is not a tick index" % index
+            if code != 1 or expected not in output:
+                failures.append("missing invalid tick index %r: %s" % (index, output.strip()))
+        accept(
+            failures, directory, "tick-decimal",
+            source.replace('data-tick="2"', 'data-tick="٢"', 1),
+            source, "a tick indexed with a Unicode decimal digit",
         )
 
         # 14. Transforms: on the ridge, on an ancestor, and from CSS. Raw

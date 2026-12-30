@@ -12,16 +12,22 @@ Exit: 0 all pass, 1 a case failed.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
 from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "scripts/verify-exploded.py"
+checker_main = runpy.run_path(str(CHECKER))["main"]
 BUILDER = ROOT / "scripts/build-exploded-examples.py"
 ASSETS = ROOT / "skills/diagram-design/assets"
 STACK = ASSETS / "example-exploded.html"
@@ -30,10 +36,25 @@ ANIMATED = ASSETS / "example-exploded-phone-animated.html"
 SHIPPED = sorted(ASSETS.glob("example-exploded*.html"))
 
 
-def run(*args: str) -> tuple[int, str]:
-    result = subprocess.run([sys.executable, str(CHECKER), *args], capture_output=True,
-                            text=True, encoding="utf-8", errors="replace")
+def invoke(*args: str) -> tuple[int, str]:
+    result = subprocess.run(
+        [sys.executable, str(CHECKER), *args], capture_output=True,
+        text=True, encoding="utf-8", errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
     return result.returncode, (result.stdout or "") + (result.stderr or "")
+
+
+def run(path: str) -> tuple[int, str]:
+    """Reuse the checker for individual files. Pristine, --all, and usage cases exercise the CLI."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    try:
+        with patch.object(sys, "argv", [str(CHECKER), str(path)]):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = checker_main()
+    except (Exception, SystemExit):
+        return invoke(str(path))
+    return code, stdout.getvalue() + stderr.getvalue()
 
 
 def builder():
@@ -71,12 +92,12 @@ def main() -> int:
     module = builder()
 
     for path in SHIPPED:
-        code, output = run(str(path))
+        code, output = invoke(str(path)) if path == STACK else run(str(path))
         if code != 0:
             failures.append(f"shipped example failed: {path.name}\n{output}")
         else:
             print(f"OK: shipped {path.name} passes")
-    code, output = run("--all")
+    code, output = invoke("--all")
     if code != 0:
         failures.append(f"--all failed on the shipped set\n{output}")
     else:
@@ -367,7 +388,7 @@ def main() -> int:
             else:
                 print(f"OK: {label} stays opaque")
 
-    code, _ = run()
+    code, _ = invoke()
     if code != 2:
         failures.append(f"usage error should exit 2, got {code}")
     else:

@@ -24,6 +24,7 @@ These are the per-type limits. The universal rows in SKILL.md §7 (9 nodes, 12 a
 | Max unique components / relationships / ledger entries (architecture delta) | 8 / 10 / 8 |
 | Max admin bands / traffic scopes / nodes (architecture containment) | 2 / 4 / 8 |
 | Max lifelines (sequence) | 5 |
+| Max events / spans / sub-events / breaks / coral (timeline) | 9 / 8 / 6 / 2 / 1 |
 | Max combined fragments (sequence) | 1 (default); 2 only if each is single-region `opt`/`loop` |
 | Max `alt` regions (sequence) | 2 |
 | Max fragment nesting (sequence) | 1 |

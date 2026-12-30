@@ -705,6 +705,28 @@ def require_diagram_exports(tmp: Path) -> None:
     print("OK: --page-size letter --full-page fits a full architecture layout on one sheet")
 
 
+def require_outside_content_blocked(tmp: Path) -> None:
+    """A local image must not reach the exported PDF."""
+    (tmp / "secret.svg").write_text(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><text y='20'>LOCALSECRET</text></svg>",
+        encoding="utf-8",
+    )
+    source = tmp / "outside.html"
+    source.write_text(
+        '<!doctype html><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><text y="60">DIAGRAM</text>'
+        '<image href="secret.svg" width="90" height="90"/></svg>',
+        encoding="utf-8",
+    )
+    output = tmp / "outside.pdf"
+    result = run_cli(str(source), str(output))
+    if result.returncode != 0 or "warning: blocked" not in result.stderr:
+        raise AssertionError(f"local image was not blocked: {result.returncode} {result.stderr!r}")
+    text = pdf_text(output.read_bytes())
+    if "DIAGRAM" not in text or "LOCALSECRET" in text:
+        raise AssertionError(f"unexpected PDF text: {text!r}")
+    print("OK: a local image is blocked from the PDF")
+
+
 def require_stalled_fallback(tmp: Path) -> None:
     server = start_stall_server()
     try:
@@ -771,6 +793,7 @@ def main() -> int:
         tmp = Path(raw_tmp)
         require_cli_errors(tmp)
         require_diagram_exports(tmp)
+        require_outside_content_blocked(tmp)
         require_stalled_fallback(tmp)
     print("ALL PDF EXPORT TESTS PASSED")
     return 0

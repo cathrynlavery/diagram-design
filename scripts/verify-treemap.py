@@ -252,29 +252,29 @@ def label_box(attrs: dict[str, str], body: str) -> Box | None:
     mono = "mono" in attrs.get("font-family", "").lower()
     width = size * estimated_advance(text, mono)
     anchor = attrs.get("text-anchor", "start")
+    if anchor == "middle":
+        offset = width / 2
+    elif anchor == "end":
+        offset = width
+    else:
+        offset = 0
+    ascent = size * ASCENT
 
     transform = attrs.get("transform", "")
-    if transform:
-        m = ROTATE_RE.search(transform)
-        # Only the quarter-turn cases are modelled; anything else is skipped
-        # rather than guessed at.
-        if m is None or abs(abs(float(m.group("deg"))) - 90.0) > 0.01:
-            return None
-        if anchor == "middle":
-            top = y - width / 2
-        elif anchor == "end":
-            top = y
-        else:
-            top = y - width
-        return Box(x - size * ASCENT, top, size, width)
+    if not transform:
+        return Box(x - offset, y - ascent, width, size)
 
-    if anchor == "middle":
-        left = x - width / 2
-    elif anchor == "end":
-        left = x - width
-    else:
-        left = x
-    return Box(left, y - size * ASCENT, width, size)
+    # Only quarter turns about the text anchor are modelled. In SVG a
+    # positive turn sends the advance down and the ascent to the right.
+    m = ROTATE_RE.search(transform)
+    if m is None:
+        return None
+    angle = float(m.group("deg"))
+    if abs(abs(angle) - 90.0) > 0.01:
+        return None
+    if angle > 0:
+        return Box(x - (size - ascent), y - offset, size, width)
+    return Box(x - ascent, y - (width - offset), size, width)
 
 
 def _number(match: re.Match[str] | None) -> float | None:

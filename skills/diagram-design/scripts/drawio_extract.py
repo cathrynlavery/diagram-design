@@ -29,6 +29,7 @@ import re
 import struct
 import sys
 import zlib
+from collections import Counter
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any
@@ -194,7 +195,13 @@ def load_mxfile(path: Path) -> str:
 # style + label helpers
 # --------------------------------------------------------------------------
 
-BR_RE = re.compile(r"<br\s*/?>|</p\s*>|</div\s*>", re.IGNORECASE)
+# A block element starts and ends a line. draw.io writes Enter as `API<div>Gateway</div>`,
+# so the opening tag has to break too.
+BREAK_RE = re.compile(
+    r"<br\s*/?>|</?(?:blockquote|div|h[1-6]|hr|li|ol|p|pre|table|tr|ul)\b[^>]*>",
+    re.IGNORECASE,
+)
+CELL_END_RE = re.compile(r"</t[dh]\s*>", re.IGNORECASE)
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 # Tags draw.io actually writes. `List<String>` and `a < b > c` are text, and a
 # catch-all `<[^>]+>` scan deletes them after XML decoding turns `&lt;` into `<`.
@@ -221,15 +228,25 @@ def parse_style(style: str | None) -> dict[str, str]:
     return out
 
 
+def _sub_closed(pattern: re.Pattern[str], closer: str, replacement: str, text: str) -> str:
+    """Substitute only up to the last ``closer``; no match can end after it.
+
+    Without the cut, every unterminated opener rescans the rest of the label.
+    """
+    end = text.rfind(closer) + len(closer)
+    return pattern.sub(replacement, text[:end]) + text[end:]
+
+
 def clean_label(value: str | None, *, is_html: bool = False) -> str:
     """Flatten HTML-enabled cells; preserve angle brackets in plain labels."""
     if not value:
         return ""
     text = value
     if is_html:
-        text = HTML_COMMENT_RE.sub("", text)
-        text = BR_RE.sub("\n", text)
-        text = TAG_RE.sub("", text)
+        text = _sub_closed(HTML_COMMENT_RE, "-->", "", text)
+        text = _sub_closed(BREAK_RE, ">", "\n", text)
+        text = CELL_END_RE.sub(" ", text)
+        text = _sub_closed(TAG_RE, ">", "", text)
         text = html.unescape(text)
     text = text.replace("\xa0", " ")
     lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.split("\n")]
@@ -893,7 +910,14 @@ def digest(path: Path, pages: list[Page], selected: list[Page], max_rows: int) -
         out.append("")
         out.append("| source | target | label | style |")
         out.append("|---|---|---|---|")
-        names = {n.id: (n.label.split("\n")[0] or n.id) for n in page.nodes}
+        # An endpoint reads as its first line, unless another label starts the same way.
+        first_lines = Counter(
+            label.split("\n")[0] for label in {n.label for n in page.nodes}
+        )
+        names = {}
+        for node in page.nodes:
+            name = node.label.split("\n")[0]
+            names[node.id] = (node.label if first_lines[name] > 1 else name) or node.id
         for edge in page.edges[:max_rows]:
             marks = []
             if edge.dashed:

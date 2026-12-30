@@ -6,8 +6,9 @@ from __future__ import annotations
 import argparse
 import pathlib
 import sys
+from urllib.parse import unquote
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+from playwright.sync_api import Request, Route, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 NETWORK_IDLE_TIMEOUT_MS = 15_000
 FALLBACK_SETTLE_MS = 4_000
@@ -88,6 +89,19 @@ def _fail(message: str) -> None:
     raise SystemExit(2)
 
 
+def block_outside_content(route: Route, request: Request, document_url: str) -> None:
+    """Let the page load itself, stylesheets and fonts, and nothing else.
+
+    A diagram is self-contained, so any other request (an image, a frame, a
+    script, a fetch) would draw a local file or an internal page into the export.
+    """
+    if unquote(request.url) == unquote(document_url) or request.resource_type in {"stylesheet", "font"}:
+        route.continue_()
+        return
+    print(f"warning: blocked {request.url}; embed it as a data: URI to export it", file=sys.stderr)
+    route.abort()
+
+
 def export_pdf(
     src: pathlib.Path,
     out: pathlib.Path,
@@ -110,8 +124,10 @@ def export_pdf(
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page()
+            url = resolved.as_uri() + "?motion=static"
+            page.route("**/*", lambda route, request: block_outside_content(route, request, url))
             page.goto(
-                resolved.as_uri() + "?motion=static",
+                url,
                 wait_until="domcontentloaded",
             )
             try:

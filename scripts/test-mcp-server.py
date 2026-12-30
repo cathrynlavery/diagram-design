@@ -76,6 +76,8 @@ def main() -> int:
     expect("an unknown protocol version gets the newest", by_id[3]["result"]["protocolVersion"] == "2025-06-18")
     expect("tools/list offers check, render and export",
            [tool["name"] for tool in by_id[4]["result"]["tools"]] == ["check", "render", "export"], by_id[4])
+    expect("check advertises problem-investigation topology",
+           "problem-investigation" in by_id[4]["result"]["tools"][0]["description"], by_id[4])
     expect("ping answers", by_id[5].get("result") == {}, by_id[5])
     expect("unknown method is -32601", by_id[6].get("error", {}).get("code") == -32601, by_id[6])
     expect("unknown tool is -32602", by_id[7].get("error", {}).get("code") == -32602, by_id[7])
@@ -176,9 +178,24 @@ def main() -> int:
             call(2, "export", {"path": str(copy), "format": "png"}),
             call(3, "export", {"path": str(copy), "format": "pdf"}),
             call(4, "export", {"path": str(no_svg), "format": "pdf"}),
-            {"jsonrpc": "2.0", "id": 5, "method": "ping"},
+            call(5, "export", {"path": str(broken), "format": "svg"}),
+            {"jsonrpc": "2.0", "id": 6, "method": "ping"},
         )
-        render, png, pdf, refused, ping = replies
+        render, png, pdf, refused, refused_geometry, ping = replies
+        # The checks run before the write: a file that fails them is refused, and
+        # nothing is left on disk. Exporting it would ship the defect.
+        expect("an export refuses a file that fails the checks",
+               refused["result"]["isError"] is True
+               and "fails 1 check(s), so nothing was exported" in text_of(refused)
+               and "needs at least one accessible" in text_of(refused), refused)
+        expect("a refused export writes nothing",
+               not no_svg.with_suffix(".pdf").exists())
+        expect("an export refuses a file that fails verify_geometry",
+               refused_geometry["result"]["isError"] is True
+               and "fails 1 check(s), so nothing was exported" in text_of(refused_geometry)
+               and "has a diagonal segment 100,44 -> 200,144" in text_of(refused_geometry), refused_geometry)
+        expect("a geometry-refused export writes nothing",
+               not broken.with_suffix(".svg").exists())
         expect("the server answers after a refused export", ping.get("result") == {}, replies)
         if HAS_PLAYWRIGHT:
             images = [item for item in render["result"]["content"] if item["type"] == "image"]
@@ -189,10 +206,8 @@ def main() -> int:
                    png["result"]["isError"] is False and copy.with_suffix(".png").read_bytes()[:4] == b"\x89PNG", png)
             expect("export writes the PDF beside its source",
                    pdf["result"]["isError"] is False and copy.with_suffix(".pdf").read_bytes()[:5] == b"%PDF-", pdf)
-            expect("a refused PDF export is a tool error with the reason",
-                   refused["result"]["isError"] is True and text_of(refused).startswith("error:"), refused)
         else:
-            for label, reply in (("render", render), ("png export", png), ("pdf export", pdf), ("refused pdf", refused)):
+            for label, reply in (("render", render), ("png export", png), ("pdf export", pdf)):
                 expect(f"{label} without Playwright says how to install it",
                        reply["result"]["isError"] is True and "pip install playwright" in text_of(reply), reply)
 

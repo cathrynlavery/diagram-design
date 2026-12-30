@@ -81,6 +81,9 @@ def case(failures, directory, name, source, original, expect, describe):
     code, output = run(write(directory, "%s.html" % name, source))
     if code == 0:
         failures.append("%s was accepted" % describe)
+    elif code != 1 or "Traceback" in output:
+        failures.append("%s did not fail with findings (exit %d): %s"
+                        % (describe, code, output.strip()))
     elif expect not in output:
         failures.append("%s was reported without the expected reason: %s"
                         % (describe, output.strip()))
@@ -381,6 +384,18 @@ def main() -> int:
             source, "no caption for snapshot 3",
             "a snapshot with no caption",
         )
+        case(
+            failures, directory, "caption-axis-superscript",
+            source.replace('data-axis="2"', 'data-axis="²"', 1),
+            source, "is not a column index",
+            "a snapshot caption with a superscript data-axis",
+        )
+        case(
+            failures, directory, "caption-axis-overlong",
+            source.replace('data-axis="2"', 'data-axis="' + "9" * 5000 + '"', 1),
+            source, "is not a column index",
+            "a snapshot caption with an overlong digit data-axis",
+        )
 
         # 12. A second accent series spends the accent entirely.
         case(
@@ -414,6 +429,27 @@ def main() -> int:
             source, "dot size",
             "a focal vertex with a non-focal dot",
         )
+
+        # A dot can still claim its vertex while rendering one row lower.
+        dot = '<circle cx="320" cy="144" r="3" fill="rgba(45,49,66,0.80)"/>'
+        for label, moved, reason in (
+            ("dot-transform", dot.replace("<circle ", '<circle transform="translate(0 56)" '),
+             "dot carries transform="),
+            ("dot-style", dot.replace("<circle ", '<circle style="translate: 0 56px" '),
+             "the translate property"),
+            ("dot-group", '<g transform="translate(0 56)">' + dot + "</g>",
+             "dot carries an ancestor <g>/<svg> transform"),
+        ):
+            case(
+                failures, directory, label, source.replace(dot, moved, 1),
+                source, reason, "a rank dot moved by %s" % label,
+            )
+
+        decoration = '<circle cx="20" cy="20" r="3" transform="translate(0 56)"/>'
+        decorated = source.replace("</svg>", decoration + "</svg>", 1)
+        code, output = run(write(directory, "decorated.html", decorated))
+        if decorated == source or code != 0:
+            failures.append("transformed decoration outside the grid: %s" % output.strip())
 
         # 15. Unreadable declarations are findings, never skips.
         case(

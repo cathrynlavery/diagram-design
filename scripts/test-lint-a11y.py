@@ -247,7 +247,7 @@ def main() -> int:
         require_lint_finding(
             "duplicate-controller",
             duplicate_svg + canonical_script + canonical_script,
-            "script: only one canonical motion controller is allowed",
+            "script: only one canonical controller is allowed",
             directory,
         )
         unscoped_svg = VALID_SVG.replace("fixture-title", "unscoped-script-title").replace(
@@ -256,7 +256,14 @@ def main() -> int:
         require_lint_finding(
             "unscoped-script",
             unscoped_svg + "<script>void 0;</script>\n",
-            "script: only the canonical data-diagram-controls attribute is allowed",
+            "script: only the canonical data-diagram-controls or data-diagram-explore attribute is allowed",
+            directory,
+        )
+        explore_source = (MOTION_TEMPLATE.parent / "template-explore.html").read_text(encoding="utf-8")
+        require_lint_finding(
+            "modified-exploration-controller",
+            explore_source.replace("<script data-diagram-explore>", "<script data-diagram-explore>void 0;", 1),
+            "script: controller must exactly match template-explore.html",
             directory,
         )
         controller_attacks = {
@@ -275,7 +282,7 @@ def main() -> int:
             require_lint_finding(
                 name,
                 attack_svg + f"<script data-diagram-controls>{modified}</script>\n",
-                "script: motion controller must exactly match template-motion.html",
+                "script: controller must exactly match template-motion.html",
                 directory,
             )
         unclosed_svg = VALID_SVG.replace("fixture-title", "unclosed-script-title").replace(
@@ -284,7 +291,7 @@ def main() -> int:
         require_lint_finding(
             "unclosed-motion-script",
             unclosed_svg + f"<script data-diagram-controls>{controller_body}\n",
-            "script: motion controller must have a closing script tag",
+            "script: controller must have a closing script tag",
             directory,
         )
         remote_svg = VALID_SVG.replace("fixture-title", "remote-script-title").replace(
@@ -294,7 +301,7 @@ def main() -> int:
             "remote-script",
             remote_svg
             + f'<script data-diagram-controls src="https://example.invalid/c.js">{controller_body}</script>\n',
-            "script: only the canonical data-diagram-controls attribute is allowed",
+            "script: only the canonical data-diagram-controls or data-diagram-explore attribute is allowed",
             directory,
         )
         type_svg = VALID_SVG.replace("fixture-title", "script-type-title").replace(
@@ -304,7 +311,7 @@ def main() -> int:
             "script-type-override",
             type_svg
             + f'<script data-diagram-controls type="application/json">{controller_body}</script>\n',
-            "script: only the canonical data-diagram-controls attribute is allowed",
+            "script: only the canonical data-diagram-controls or data-diagram-explore attribute is allowed",
             directory,
         )
 
@@ -414,6 +421,48 @@ def main() -> int:
             "external-asset: non-fragment CSS url() is not allowed",
             directory,
         )
+        off_palette_rgb_svg = VALID_SVG.replace(
+            "fixture-title", "off-palette-rgb-title"
+        ).replace("fixture-desc", "off-palette-rgb-desc")
+        require_lint_finding(
+            "off-palette-rgb",
+            off_palette_rgb_svg.replace("<rect ", '<rect fill="rgb(255, 0, 0)" '),
+            "color: rgb(255, 0, 0) is not derived from an allowed palette color",
+            directory,
+        )
+        palette_rgb_svg = VALID_SVG.replace(
+            "fixture-title", "palette-rgb-title"
+        ).replace("fixture-desc", "palette-rgb-desc")
+        require_pass(
+            "palette-rgb",
+            palette_rgb_svg.replace("<rect ", '<rect fill="rgb(45, 49, 66)" '),
+            directory,
+        )
+        # Pure black keeps its one pure-black finding, as #000000 does, in either spelling.
+        for name, black in (("black-rgb", "rgb(0, 0, 0)"), ("black-rgba", "rgba(0, 0, 0)")):
+            black_path = directory / f"{name}.html"
+            black_path.write_text(
+                VALID_SVG.replace("fixture-title", f"{name}-title")
+                .replace("fixture-desc", f"{name}-desc")
+                .replace("<rect ", f'<rect fill="{black}" '),
+                encoding="utf-8",
+            )
+            result = run_linter(black_path)
+            if result.stdout.count("pure-black: pure black rgb(0,0,0)") != 1 or "not derived" in result.stdout:
+                raise AssertionError(f"{name}: expected only the pure-black finding\n{result.stdout}")
+            print(f"OK: {name} rejected once, as pure black")
+        # A function whose name ends in rgb, as in code quoted in a label, is not a color.
+        for name, call in (
+            ("code-label-rgb", "hexToRgb(255, 0, 0)"),
+            ("code-label-black", "hexToRgb(0, 0, 0)"),
+        ):
+            require_pass(
+                name,
+                VALID_SVG.replace("fixture-title", f"{name}-title")
+                .replace("fixture-desc", f"{name}-desc")
+                .replace("a fixture connected to a result", f"{call} returning a color"),
+                directory,
+            )
         arbitrary_font_svg = VALID_SVG.replace(
             "fixture-title", "arbitrary-font-title"
         ).replace("fixture-desc", "arbitrary-font-desc")
