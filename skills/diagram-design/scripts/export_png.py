@@ -161,10 +161,17 @@ def fetch_font(url: str, proxy: str, headers: dict[str, str], deadline: float):
                     for name in ("Content-Type", "Access-Control-Allow-Origin")
                     if response.headers[name]
                 }
-                outcome.append((response.status, kept, response.read()))
+                body = bytearray()
+                while chunk := response.read1(65536):
+                    if time.monotonic() > deadline:
+                        return
+                    body += chunk
+                outcome.append((response.status, kept, bytes(body)))
         except (OSError, HTTPException) as exc:
             outcome.append(exc)
 
+    if time.monotonic() >= deadline:
+        return TimeoutError("timed out")
     # A socket timeout bounds each wait, not a slow trickle, so bound the whole download.
     worker = threading.Thread(target=download, daemon=True)
     worker.start()
@@ -214,8 +221,6 @@ def rasterize(
     fallback_settle_ms: int = FALLBACK_SETTLE_MS,
 ) -> None:
     source_uri = src.resolve().as_uri()
-    # One budget for every proxied font, so slow downloads cannot outlast the font wait.
-    font_deadline = time.monotonic() + network_idle_timeout_ms / 1000
     with sync_playwright() as playwright:
         browser = launch_chromium(playwright)
         try:
@@ -227,6 +232,8 @@ def rasterize(
                 permissions=[],
                 service_workers="block",
             )
+            # One budget for every proxied font, so slow downloads cannot outlast the font wait.
+            font_deadline = time.monotonic() + network_idle_timeout_ms / 1000
             context.route(
                 "**/*",
                 lambda route, request=None: block_outside_content(

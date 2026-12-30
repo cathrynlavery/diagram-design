@@ -938,7 +938,23 @@ def require_proxy_fonts(exporter) -> None:
     release.set()
     if calls != ["abort"] or "timed out" not in warning or time.monotonic() - started > 10:
         raise AssertionError(f"slow proxy download was not cut off: {calls} {warning}")
+    closed = threading.Event()
+
+    class Trickle(Response):
+        def read1(self, size: int = -1) -> bytes:
+            time.sleep(0.05)
+            return b"x"
+
+        def close(self) -> None:
+            closed.set()
+            super().close()
+
+    decide(css, "stylesheet", mock.Mock(return_value=Trickle()), budget=0.2)
+    if not closed.wait(5):
+        raise AssertionError("a proxied download kept running after its deadline")
     unused = mock.Mock()
+    if decide(css, "stylesheet", unused, budget=0)[0] != ["abort"] or unused.called:
+        raise AssertionError("a font download started after the deadline")
     for url, kind in (("https://example.invalid/a.css", "stylesheet"), ("http://example.invalid/a.png", "image")):
         if decide(url, kind, unused)[0] != ["abort"] or unused.called:
             raise AssertionError(f"{url} was fetched through the proxy")
