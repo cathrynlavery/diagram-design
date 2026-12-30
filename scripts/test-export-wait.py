@@ -39,6 +39,7 @@ import sys
 import tempfile
 import threading
 import time
+from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -352,7 +353,9 @@ def route_decision(
         continue_=lambda: decisions.append("continue"),
         abort=lambda *args: decisions.append("abort"),
     )
-    with contextlib.redirect_stderr(io.StringIO()):
+    # Keep the decision independent of a proxy configured on the test host.
+    with mock.patch("urllib.request.getproxies", return_value={}), \
+            contextlib.redirect_stderr(io.StringIO()):
         try:
             handler(route, request)
         except TypeError:
@@ -438,6 +441,50 @@ def verify_context_and_routes(seen: dict, src: Path, tmp: Path, label: str) -> N
         raise AssertionError(f"request-policy ({label}): subframe self-navigation was allowed")
     if route_decision(handler, source_uri, "document", frameless=True) != "abort":
         raise AssertionError(f"request-policy ({label}): popup navigation was allowed")
+
+
+def require_proxy_fonts(exporter) -> None:
+    """Behind a proxy, allowed fonts are fetched here and Chromium never uses the proxy."""
+    css = "https://fonts.googleapis.com/css2?family=Geist"
+
+    class Response(io.BytesIO):
+        status = 200
+        headers = HTTPMessage()
+        headers["Content-Type"] = "text/css"
+        headers["Set-Cookie"] = "x=1"
+
+    def decide(url: str, kind: str, urlopen) -> tuple[list, str]:
+        calls: list = []
+        request = SimpleNamespace(
+            url=url, resource_type=kind, headers={"user-agent": "UA", "accept-encoding": "br"}
+        )
+        route = SimpleNamespace(
+            request=request,
+            continue_=lambda: calls.append("continue"),
+            abort=lambda *args: calls.append("abort"),
+            fulfill=lambda **kwargs: calls.append(kwargs),
+        )
+        stderr = io.StringIO()
+        with mock.patch("urllib.request.getproxies", return_value={"https": "http://proxy.invalid:1"}), \
+                mock.patch("urllib.request.proxy_bypass", return_value=False), \
+                mock.patch("urllib.request.urlopen", urlopen), contextlib.redirect_stderr(stderr):
+            exporter.block_outside_content(route, request, "file:///diagram.html")
+        return calls, stderr.getvalue()
+
+    opened = mock.Mock(return_value=Response(b"css"))
+    calls, _ = decide(css, "stylesheet", opened)
+    if calls != [{"status": 200, "headers": {"Content-Type": "text/css"}, "body": b"css"}]:
+        raise AssertionError(f"proxied stylesheet was not fulfilled: {calls}")
+    if opened.call_args.args[0].headers != {"User-agent": "UA"}:
+        raise AssertionError("proxied font request sent the wrong headers")
+    calls, warning = decide(css, "stylesheet", mock.Mock(side_effect=OSError("down")))
+    if calls != ["abort"] or "fallback typography" not in warning:
+        raise AssertionError(f"failed proxy fetch was not reported: {calls} {warning}")
+    unused = mock.Mock()
+    for url, kind in (("https://example.invalid/a.css", "stylesheet"), ("http://example.invalid/a.png", "image")):
+        if decide(url, kind, unused)[0] != ["abort"] or unused.called:
+            raise AssertionError(f"{url} was fetched through the proxy")
+    print("OK: allowed fonts load through a configured proxy; nothing else does")
 
 
 def require_launch_policy(exporter, tmp: Path) -> None:
@@ -853,6 +900,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="diagram-export-wait-") as raw_tmp:
         tmp = Path(raw_tmp)
         require_launch_policy(exporter, tmp)
+        require_proxy_fonts(exporter)
         require_network_canary(tmp)
         require_stalled_fallback(tmp)
         require_stalled_font_fallback(tmp)

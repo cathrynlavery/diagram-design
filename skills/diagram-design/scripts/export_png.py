@@ -19,6 +19,8 @@ import argparse
 import math
 import pathlib
 import sys
+import urllib.request
+from http.client import HTTPException
 from urllib.parse import urlsplit
 
 from playwright.sync_api import (
@@ -31,6 +33,7 @@ from playwright.sync_api import (
 
 NETWORK_IDLE_TIMEOUT_MS = 15_000
 FALLBACK_SETTLE_MS = 4_000
+PROXY_FONT_TIMEOUT_S = 10
 FONT_HOSTS = ("fonts.googleapis.com", "fonts.gstatic.com")
 GOOGLE_FONT_EXTENSIONS = (".woff2", ".woff", ".ttf", ".otf")
 # Match scripts/lint-render.py --fonts.
@@ -122,10 +125,43 @@ def request_allowed(request: Request, source_uri: str) -> bool:
     return False
 
 
+def proxied(url: str) -> bool:
+    """True when this host reaches the URL through an environment or system proxy."""
+    host = urlsplit(url).hostname or ""
+    return bool(urllib.request.getproxies().get("https")) and not urllib.request.proxy_bypass(host)
+
+
+def fulfill_through_proxy(route: Route, request: Request) -> None:
+    """Fetch an allowed font file here; the resolver rule keeps Chromium off the proxy."""
+    headers = {k: v for k, v in request.headers.items() if k.lower() != "accept-encoding"}
+    try:
+        with urllib.request.urlopen(
+            urllib.request.Request(request.url, headers=headers), timeout=PROXY_FONT_TIMEOUT_S
+        ) as response:
+            status, body = response.status, response.read()
+            kept = {
+                name: response.headers[name]
+                for name in ("Content-Type", "Access-Control-Allow-Origin")
+                if response.headers[name]
+            }
+    except (OSError, HTTPException) as exc:
+        print(
+            f"warning: could not load {request.url} through the proxy ({exc}); "
+            "captured with fallback typography",
+            file=sys.stderr,
+        )
+        route.abort()
+        return
+    route.fulfill(status=status, headers=kept, body=body)
+
+
 def block_outside_content(route: Route, request: Request, source_uri: str) -> None:
     """Enforce the request allowlist and report blocked resources on stderr."""
     if request_allowed(request, source_uri):
-        route.continue_()
+        if urlsplit(request.url).scheme == "https" and proxied(request.url):
+            fulfill_through_proxy(route, request)
+        else:
+            route.continue_()
         return
     print(f"warning: blocked {request.url}; embed it as a data: URI to export it", file=sys.stderr)
     route.abort()
