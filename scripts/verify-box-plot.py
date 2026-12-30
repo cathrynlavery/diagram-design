@@ -821,7 +821,9 @@ def _colour_tokens(body: str) -> list:
         return []
     if len(slash_parts) == 2:
         alpha_tokens = [t for t in re.split(r"[ \t\r\n\f]+", slash_parts[1].strip(" \t\r\n\f")) if t]
-        if len(alpha_tokens) != 1 or _percent(alpha_tokens[0], 1) is None:
+        if len(alpha_tokens) != 1 or (
+            alpha_tokens[0].lower() != "none" and _percent(alpha_tokens[0], 1) is None
+        ):
             return []
     return components
 

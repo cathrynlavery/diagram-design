@@ -567,6 +567,9 @@ for source in (
         "oklab(0.5544 0.1317 0.0982 / 0.8)",
         "oklch(0.5544 0.1643 36.7 / 80%)",
         "hwb(14 12.5% 25.1% / 0.9)",
+        "oklab(0.5544 0.1317 0.0982 / none)",
+        "oklch(0.5544 0.1643 36.7 / NONE)",
+        "hwb(14 12.5% 25.1% / None)",
     ):
         painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
                    .replace(ACCENT_FILL, valid_alpha)
