@@ -81,6 +81,9 @@ def case(failures, directory, name, source, original, expect, describe):
     code, output = run(write(directory, "%s.html" % name, source))
     if code == 0:
         failures.append("%s was accepted" % describe)
+    elif code != 1 or "Traceback" in output:
+        failures.append("%s did not fail with findings (exit %d): %s"
+                        % (describe, code, output.strip()))
     elif expect not in output:
         failures.append("%s was reported without the expected reason: %s"
                         % (describe, output.strip()))
@@ -380,6 +383,18 @@ def main() -> int:
             source.replace('      <text data-axis="2" data-state="Q3" x="560" y="416" fill="#4f5d75" font-size="9" font-family="\'Geist Mono\', monospace" letter-spacing="0.14em" text-anchor="middle">Q3</text>\n', "", 1),
             source, "no caption for snapshot 3",
             "a snapshot with no caption",
+        )
+        case(
+            failures, directory, "caption-axis-superscript",
+            source.replace('data-axis="2"', 'data-axis="²"', 1),
+            source, "is not a column index",
+            "a snapshot caption with a superscript data-axis",
+        )
+        case(
+            failures, directory, "caption-axis-overlong",
+            source.replace('data-axis="2"', 'data-axis="' + "9" * 5000 + '"', 1),
+            source, "is not a column index",
+            "a snapshot caption with an overlong digit data-axis",
         )
 
         # 12. A second accent series spends the accent entirely.

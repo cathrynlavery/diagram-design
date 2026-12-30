@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -66,6 +69,26 @@ class ProblemInvestigationVerifierTests(unittest.TestCase):
 
     def test_accepts_the_shipped_example(self):
         self.assertEqual(self.module.verify(self.source, source_name="example"), [])
+
+    def test_cli_legacy_console_escapes_non_ascii_paths(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            candidate = Path(scratch) / "\u56fe.html"
+            for content, code in ((self.source, 0), ("<html></html>", 1)):
+                with self.subTest(code=code):
+                    candidate.write_text(content, encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, str(VERIFIER), str(candidate)],
+                        cwd=ROOT,
+                        capture_output=True,
+                        check=False,
+                        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+                    )
+                    output = (result.stdout + result.stderr).decode(
+                        "cp1252", errors="replace"
+                    )
+                    self.assertEqual(result.returncode, code, output)
+                    self.assertNotIn("Traceback", output)
+                    self.assertIn("\\u56fe.html", output)
 
     def test_self_closing_annotation_child_does_not_capture_later_text(self):
         parser = self.module._Parser()
