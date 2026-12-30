@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +18,7 @@ ASSET_DIR = ROOT / "skills/diagram-design/assets"
 TEMPLATE = ASSET_DIR / "template-motion.html"
 EXAMPLE = ASSET_DIR / "example-policy-trace-animated.html"
 STATIC_EXAMPLE = ASSET_DIR / "example-architecture.html"
+PROBLEM_EXAMPLE = ASSET_DIR / "example-problem-investigation.html"
 
 
 def load_self_check():
@@ -52,12 +56,105 @@ def main() -> int:
             candidate.write_text(source, encoding="utf-8")
             check_pass(label, candidate)
 
+    explore_template = ASSET_DIR / "template-explore.html"
+    explore = explore_template.read_text(encoding="utf-8")
+    check_pass("shipped exploration template", explore_template)
+    motion_spec = importlib.util.spec_from_file_location("verify_motion", ROOT / "scripts/verify-motion.py")
+    assert motion_spec is not None and motion_spec.loader is not None
+    motion = importlib.util.module_from_spec(motion_spec)
+    motion_spec.loader.exec_module(motion)
+    detail_match = re.search(r'<div data-detail="gateway">.*?</div>', explore)
+    status_match = re.search(r'<p role="status" data-status.*?</p>', explore)
+    assert detail_match is not None and status_match is not None
+    detail, status = detail_match.group(), status_match.group()
+    mutations = [
+        ("missing directory", re.sub(r'<div data-detail="[^"]+">.*?</div>', "", explore), "expected one data-detail"),
+        ("missing description", explore.replace(detail, ""), "expected one data-detail"),
+        ("duplicate description", explore.replace(detail, detail + detail), "expected one data-detail"),
+        ("unknown description", explore.replace('data-detail="gateway"', 'data-detail="unknown"'), "unknown node"),
+        ("empty description", explore.replace(detail, '<div data-detail="gateway"><dt>Gateway</dt><dd> </dd></div>'), "readable description"),
+        ("hidden description", explore.replace('<div data-detail="gateway">', '<div data-detail="gateway" hidden>'), "readable description"),
+        ("description outside root", explore.replace(detail, "").replace("</main>", "</main>" + detail), "expected one data-detail"),
+        ("status outside root", explore.replace(status, "").replace("</main>", "</main>" + status), "exactly one data-status"),
+        ("missing status", explore.replace(status, ""), "exactly one data-status"),
+        ("duplicate status", explore.replace(status, status + status), "exactly one data-status"),
+        ("status role", explore.replace('role="status"', 'role="note"'), 'needs role="status"'),
+        ("status overview", explore.replace('data-overview="All connection types enabled."', 'data-overview=" "'), "nonempty data-overview"),
+        ("status none", explore.replace('data-none="No connection types selected."', 'data-none=""'), "nonempty data-none"),
+        ("status UI", explore.replace('data-status data-explore-ui', 'data-status'), "needs data-explore-ui"),
+    ]
+    check_source_pass("description with inline markup", explore.replace(
+        "Routes incoming order requests", "<strong>Routes</strong> incoming order requests"))
+    check_source_pass("description with implied dt end", explore.replace(
+        detail, '<div data-detail="gateway"><dt>Gateway<dd>Routes orders.</dd></div>'))
+    check_source_pass("description with consecutive implied dt ends", explore.replace(
+        detail, '<div data-detail="gateway"><dt>A<dt>B<dd>text</dd></div>'))
+    check_source_pass("description with explicit dt end", explore.replace(
+        detail, '<div data-detail="gateway"><dt>Gateway</dt><dd>Routes orders.</dd></div>'))
+    check_source_pass("description list closing implied dt", explore.replace(
+        detail, '<div data-detail="gateway"><dl><dt>Gateway</dl>Routes orders.</div>'))
+    check_source_pass("description with alternating implied ends", explore.replace(
+        detail, '<div data-detail="gateway"><dt>A<dd>one<dt>B<dd>two</dd></div>'))
+    mutations.append(("empty description with implied dt end", explore.replace(
+        detail, '<div data-detail="gateway"><dt>Gateway<dd> </dd></div>'), "readable description"))
+    mutations.append(("nested list inside implied dt", explore.replace(
+        detail, '<div data-detail="gateway"><dt>A<dl><dd>Inner</dd></dl></div>'), "readable description"))
+    for label, source, needle in mutations:
+        check_fail(label, source, needle)
+        with tempfile.TemporaryDirectory() as scratch:
+            candidate = Path(scratch) / "candidate.html"
+            candidate.write_text(source, encoding="utf-8")
+            if not any(needle in error for error in motion.verify(candidate)):
+                failures.append(f"verify-motion accepted {label}")
+    opening = "<script data-diagram-explore>"
+    check_fail(
+        "modified exploration controller",
+        explore.replace(opening, opening + "void 0;", 1),
+        "must exactly match the controller in template-explore.html",
+    )
+    check_fail(
+        "missing exploration controller",
+        re.sub(r"<script data-diagram-explore>.*?</script>", "", explore, count=1, flags=re.DOTALL),
+        "needs the canonical data-diagram-explore controller",
+    )
+    check_fail(
+        "unknown exploration endpoint",
+        re.sub(r'data-to="[^"]+"', 'data-to="missing-endpoint"', explore, count=1),
+        "unknown data-to node",
+    )
+    check_fail(
+        "missing exploration kind",
+        re.sub(r' data-kind="[^"]+"', "", explore, count=1),
+        "needs data-kind",
+    )
+    check_fail(
+        "duplicate exploration node",
+        re.sub(r'data-node="[^"]+"', 'data-node="repeated"', explore, count=2),
+        "duplicate data-node ID",
+    )
+    check_fail(
+        "motion and exploration roots",
+        explore.replace("<main data-explore-root", "<main data-motion-root data-explore-root", 1),
+        "exploration and motion cannot share the same document",
+    )
+    check_fail(
+        "connection type without its own filter",
+        explore.replace('data-filter="http"', 'data-filter="sql"', 1),
+        "expected one filter per connection type",
+    )
     check_pass("shipped template", TEMPLATE)
     check_pass("shipped animated example", EXAMPLE)
     check_pass("shipped static example", STATIC_EXAMPLE)
+    check_pass("shipped problem-investigation example", PROBLEM_EXAMPLE)
 
     static = STATIC_EXAMPLE.read_text(encoding="utf-8")
     animated = EXAMPLE.read_text(encoding="utf-8")
+    problem = PROBLEM_EXAMPLE.read_text(encoding="utf-8")
+    check_fail(
+        "problem-investigation topology",
+        problem.replace(' data-problem-focal="true"', "", 1),
+        "exactly one focal integration",
+    )
 
     # Document completeness: truncation, mojibake and unbalanced markup must all fail.
     # The negative controls below are valid HTML that the balance count must not flag.
@@ -84,6 +181,11 @@ def main() -> int:
     check_mutation_fail("incomplete shell", "</html>", "", "does not end with </html>")
     # Titles and text areas are RCDATA: tag names in them are text, not elements.
     check_mutation_pass("tag names in a page title", "<title>", "<title>Using <span> and <div> labels in ")
+    check_mutation_pass(
+        "problem contract names in a page title",
+        "<title>",
+        "<title>Using data-problem-question in ",
+    )
     check_mutation_pass("tag names in a textarea", "<body>", "<body><textarea>Using <span> labels</textarea>")
     check_mutation_pass("trailing comment after the html end tag", "</html>", "</html>\n<!-- generated -->")
     check_mutation_pass("space before the html end tag's >", "</html>", "</html >")
@@ -399,7 +501,7 @@ def main() -> int:
     check_mutation_pass("longer name that still fits", ">Astro Origin</text>",
                         ">Astro Origin SSR</text>")
     check_mutation_pass("connector label past its paper mask", ">HTTPS</text>",
-                        ">HTTPS · TLS 1.3 · H2</text>")
+                        ">HTTPS H2</text>")
     check_mutation_pass("free caption with no box",
                         "</svg>", '<text x="20" y="470" font-size="12">'
                         + "A caption with no box behind it runs as long as it likes</text></svg>")
@@ -471,6 +573,263 @@ def main() -> int:
     check_source_pass("stylesheet direction leaves the text alone",
                       styled("text.r { direction: rtl; }", box + '<text class="r" x="96" y="32" '
                              'font-size="10">ABCDEFGHIJ</text>'))
+    # Free-standing labels (no rect behind their anchor) must not run into
+    # neighbouring nodes or other free-standing labels on the same line band.
+    def free_svg(body: str) -> str:
+        return re.sub(
+            r'(<svg viewBox="0 0 1000 480"[^>]*>.*?<desc id="architecture-desc">.*?</desc>).*?(</svg>)',
+            lambda match: match.group(1) + body + match.group(2),
+            static,
+            count=1,
+            flags=re.DOTALL,
+        )
+
+    node_right = '<rect x="120" y="228" width="200" height="56" fill="#ffffff" stroke="#2d3142"/>'
+    node_left = '<rect x="0" y="160" width="120" height="56" fill="#ffffff" stroke="#2d3142"/>'
+    node_gap_right = '<rect x="160" y="160" width="120" height="56" fill="#ffffff" stroke="#2d3142"/>'
+    check_fail(
+        "free-standing row label running into neighbouring node",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            + node_right
+            + '<text x="40" y="262" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.18em" text-anchor="start">GRUPPI DI INSERZIONI</text>'
+        ),
+        "overlaps node rect (120, 228, 200x56)",
+    )
+    check_source_pass(
+        "short free-standing row label clear of neighbouring node",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            + node_right
+            + '<text x="40" y="262" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.18em" text-anchor="start">GROUPS</text>'
+        ),
+    )
+    check_fail(
+        "unboxed annotation label bridging between two nodes",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            + node_left
+            + node_gap_right
+            + '<text x="140" y="192" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.12em" text-anchor="middle">FRAME 0-3 S</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "free-standing labels overlapping on the same line band",
+        free_svg(
+            '<text x="20" y="40" font-size="10">FIRST LABEL</text>'
+            '<text x="60" y="40" font-size="10">SECOND LABEL</text>'
+        ),
+        "on the same line band",
+    )
+    check_source_pass(
+        "free-standing heading and smaller caption with non-overlapping vertical bounds",
+        free_svg(
+            '<text x="20" y="80" font-size="40">HEADING</text>'
+            '<text x="20" y="96" font-size="8">CAPTION</text>'
+        ),
+    )
+    for baseline_case, shifted_markup in (
+        ('tspan baseline-shift="40px"', '<text x="20" y="40" font-size="10"><tspan baseline-shift="40px">SECOND LABEL</tspan></text>'),
+        ('dominant-baseline="hanging"', '<text x="20" y="40" dominant-baseline="hanging" font-size="10">SECOND LABEL</text>'),
+        ('alignment-baseline="before-edge"', '<text x="20" y="40" alignment-baseline="before-edge" font-size="10">SECOND LABEL</text>'),
+        ('style="baseline-shift: 40px"', '<text x="20" y="40" style="baseline-shift: 40px" font-size="10">SECOND LABEL</text>'),
+    ):
+        check_source_pass(
+            f"free-standing labels separated by {baseline_case}",
+            free_svg('<text x="20" y="40" font-size="10">FIRST LABEL</text>' + shifted_markup),
+        )
+    check_source_pass(
+        "faint background numeral under foreground label",
+        free_svg(
+            '<text x="60" y="100" fill="rgba(45,49,66,0.06)" font-size="72">2025</text>'
+            '<text x="64" y="88" fill="#2d3142" font-size="12">First post</text>'
+        ),
+    )
+    check_source_pass(
+        "faint background numeral using element opacity",
+        free_svg(
+            '<text x="60" y="100" fill="#2d3142" opacity="0.06" font-size="72">2025</text>'
+            '<text x="64" y="88" fill="#2d3142" font-size="12">First post</text>'
+        ),
+    )
+    check_source_pass(
+        "stylesheet-hidden text does not trigger free-label collisions",
+        free_svg(
+            '<text x="20" y="40" font-size="10" class="hidden">HIDDEN LONG LABEL</text>'
+            '<text x="60" y="40" font-size="10">VISIBLE LABEL</text>'
+        ).replace("</style>", "\n.hidden { opacity: 0; }\n</style>", 1),
+    )
+    check_source_pass(
+        "free-standing label clear above node vertical bounds",
+        free_svg(node_right + '<text x="120" y="210" font-size="10">COLUMN HEADER</text>'),
+    )
+    check_source_pass(
+        "free-standing label crossing dashed zone border",
+        free_svg(
+            '<rect x="120" y="40" width="200" height="180" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<text x="100" y="130" font-size="9">HTTPS TRAFFIC</text>'
+        ),
+    )
+    check_source_pass(
+        "free-standing label crossing dashed zone with fill-opacity",
+        free_svg(
+            '<rect x="120" y="40" width="200" height="180" fill="#2d3142" fill-opacity="0.02" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<text x="100" y="130" font-size="9">HTTPS TRAFFIC</text>'
+        ),
+    )
+    check_source_pass(
+        "free-standing label anchored inside standalone dashed zone crossing right border",
+        free_svg(
+            '<rect x="120" y="40" width="200" height="180" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<text x="300" y="130" font-size="10">HTTPS TRAFFIC</text>'
+        ),
+    )
+    check_fail(
+        "free-standing label overlapping low-alpha outlined node card",
+        free_svg(
+            '<rect x="170" y="170" width="120" height="54" rx="6" '
+            'fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>'
+            '<text x="140" y="192" font-size="8" font-family="\'Geist Mono\', ui-monospace, monospace" '
+            'letter-spacing="0.12em" text-anchor="middle">FRAME 0-3 S</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "free-standing label overlapping faint optional dashed card",
+        free_svg(
+            '<rect x="170" y="170" width="144" height="56" rx="6" '
+            'fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>'
+            '<text x="140" y="196" font-size="10">OPTIONAL CARD OVERLAP</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "free-standing label overlapping security dashed card",
+        free_svg(
+            '<rect x="170" y="170" width="168" height="48" rx="4" '
+            'fill="rgba(191,69,32,0.05)" stroke="rgba(191,69,32,0.50)" stroke-width="1" stroke-dasharray="4,4"/>'
+            '<text x="140" y="196" font-size="10">SECURITY CARD OVERLAP</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "tall faint dashed optional card with overflowing name rejected",
+        free_svg(
+            '<rect x="80" y="60" width="160" height="120" rx="6" '
+            'fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>'
+            '<text x="160" y="120" font-size="11" text-anchor="middle">EXTREMELY LONG OPTIONAL CARD HEADING TEXT</text>'
+        ),
+        "overflows its 160px box",
+    )
+    check_mutation_fail(
+        "masked arrow label running into both neighbouring nodes",
+        ">HTTPS</text>",
+        ">HTTPS RICHIESTE IN ENTRATA</text>",
+        "overlaps node rect",
+    )
+    check_fail(
+        "free-standing label overlapping paper-filled outlined node card",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            '<rect x="170" y="128" width="200" height="104" rx="8" fill="#f5f5f5" stroke="#2d3142"/>'
+            '<text x="140" y="170" font-size="10">PAPER CARD OVERLAP LABEL</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "masked arrow label inside dashed zone running into neighbouring node",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            '<rect x="40" y="40" width="420" height="220" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<rect x="220" y="100" width="140" height="60" fill="#ffffff" stroke="#2d3142"/>'
+            '<rect x="145" y="118" width="60" height="20" fill="#f5f5f5"/>'
+            '<text x="175" y="132" font-size="10" text-anchor="middle">HTTPS VERY LONG ARROW LABEL</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "unmasked arrow label inside dashed zone running into neighbouring node",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            '<rect x="40" y="40" width="420" height="220" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<rect x="220" y="100" width="140" height="60" fill="#ffffff" stroke="#2d3142"/>'
+            '<text x="175" y="132" font-size="10" text-anchor="middle">HTTPS VERY LONG ARROW LABEL</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_source_pass(
+        "short masked arrow label inside dashed zone passes",
+        free_svg(
+            '<rect width="100%" height="100%" fill="#f5f5f5"/>'
+            '<rect x="40" y="40" width="420" height="220" fill="rgba(45,49,66,0.02)" '
+            'stroke="#2d3142" stroke-dasharray="4,4"/>'
+            '<rect x="220" y="100" width="140" height="60" fill="#ffffff" stroke="#2d3142"/>'
+            '<rect x="145" y="118" width="60" height="20" fill="#f5f5f5"/>'
+            '<text x="175" y="132" font-size="10" text-anchor="middle">HTTPS</text>'
+        ),
+    )
+    tspan_node = '<rect x="140" y="40" width="140" height="56" fill="#ffffff" stroke="#2d3142"/>'
+    check_source_pass(
+        "visible short prefix followed by invisible tspan fill=none passes",
+        free_svg(
+            tspan_node
+            + '<text x="40" y="68" font-size="10">A<tspan fill="none">VERY LONG INVISIBLE TEXT EXTENDING INTO NODE</tspan></text>'
+        ),
+    )
+    check_fail(
+        "visible tspan after invisible text colliding with node rejected",
+        free_svg(
+            tspan_node
+            + '<text x="90" y="68" font-size="10"><tspan fill="none">INVIS</tspan>COLLIDING TEXT</text>'
+        ),
+        "overlaps node rect",
+    )
+    check_fail(
+        "outlined tspan with fill=none and visible stroke colliding with node rejected",
+        free_svg(
+            tspan_node
+            + '<text x="40" y="68" font-size="10">A<tspan fill="none" stroke="#2d3142">VERY LONG OUTLINED TEXT EXTENDING INTO NODE</tspan></text>'
+        ),
+        "overlaps node rect",
+    )
+    check_source_pass(
+        "outlined tspan with fill=none and stroke-width=0px ignored as invisible",
+        free_svg(
+            tspan_node
+            + '<text x="40" y="68" font-size="10">A<tspan fill="none" stroke="#2d3142" stroke-width="0px">VERY LONG INVISIBLE TEXT EXTENDING INTO NODE</tspan></text>'
+        ),
+    )
+    check_source_pass(
+        "outlined tspan with fill=none and stroke-width=0.0 ignored as invisible",
+        free_svg(
+            tspan_node
+            + '<text x="40" y="68" font-size="10">A<tspan fill="none" stroke="#2d3142" stroke-width="0.0">VERY LONG INVISIBLE TEXT EXTENDING INTO NODE</tspan></text>'
+        ),
+    )
+    check_fail(
+        "later node covering an earlier free-standing label rejected",
+        free_svg(
+            '<text x="140" y="80" font-size="12">COVERED</text>'
+            '<rect x="120" y="50" width="100" height="60" fill="#ffffff" stroke="#d8dbe2"/>'
+        ),
+        "overlaps node rect",
+    )
+    check_source_pass(
+        "earlier enclosing node before text still exempt from self-collision",
+        free_svg(
+            '<rect x="120" y="50" width="100" height="60" fill="#ffffff" stroke="#d8dbe2"/>'
+            '<text x="140" y="80" font-size="12">INSIDE</text>'
+        ),
+    )
     overflowing_assets = []
     for asset in sorted(ASSET_DIR.glob("*.html")):
         fit_errors: list[str] = []
@@ -500,6 +859,44 @@ def main() -> int:
         failures.append(f"offline: a system-font file should pass, got {errors}")
     else:
         print("OK: offline mode passes a file without the font link")
+
+    # CSS that never closes must not stall the checker, and a real url() before it
+    # is still caught. Nothing may follow the payload: a later ")" would end the scan.
+    started = time.monotonic()
+    for css in ("/* url(" + " " * 8_000 + " */", "url(" * 60_000):
+        errors = []
+        document = f"<style>.x{{fill:url( 'https://cdn.example/a.svg' )}}{css}</style>"
+        module.check_css_references(module.parsed_document(document), errors)
+        if errors != ["non-fragment CSS url() is not allowed"]:
+            failures.append(f"a remote url() before {css[:12]!r}... was misread: {errors}")
+    if module.unstatic_css_subjects("<style>.x{display:none}" + "a" * 100_000 + "</style>") != [("", {"x"}, set(), set())]:
+        failures.append("a rule before trailing CSS text was misread")
+    if time.monotonic() - started > 5.0:
+        failures.append("unclosed CSS stalled the checker")
+    else:
+        print("OK: unclosed CSS is checked without rescanning")
+
+    # A legacy Windows codepage cannot encode every path or label (#634). Run as
+    # a subprocess: only the command line writes to the console's own encoding.
+    with tempfile.TemporaryDirectory() as scratch:
+        valid = Path(scratch) / "\u56fe.html"
+        valid.write_text(static, encoding="utf-8")
+        broken = Path(scratch) / "broken.html"
+        broken.write_text(static.replace("</html>", '<img src="//cdn.example/\u56fe.png"></html>'), encoding="utf-8")
+        for label, candidate, code, expected in (
+            ("a non-ASCII path", valid, 0, "\\u56fe.html"),
+            ("a non-ASCII finding", broken, 1, "\\u56fe.png"),
+        ):
+            result = subprocess.run(
+                [sys.executable, str(SELF_CHECK), str(candidate)],
+                cwd=ROOT, capture_output=True, check=False,
+                env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+            )
+            output = (result.stdout + result.stderr).decode("cp1252", errors="replace")
+            if result.returncode != code or "Traceback" in output or expected not in output:
+                failures.append(f"cp1252 console did not get {label}: {result.returncode} {output}")
+            else:
+                print(f"OK: cp1252 console prints {label} as an escape")
 
     if failures:
         for failure in failures:

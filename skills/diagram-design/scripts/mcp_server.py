@@ -54,7 +54,8 @@ TOOLS = [
         "description": (
             "Check a diagram HTML file: accessible SVG, single-file safety, text that fits its box, "
             "content inside the viewBox, overlapping boxes, arrows through boxes, clipped labels, "
-            "crowded ports. Each problem names the parts and says what to move and by how many px. "
+            "crowded ports, and problem-investigation question dependencies. Each problem names the "
+            "parts and says what to move and by how many px. "
             "Fix them all and check again until it reports 0 problems."
         ),
         "inputSchema": {"type": "object", "properties": {"path": PATH_SCHEMA}, "required": ["path"]},
@@ -82,7 +83,8 @@ TOOLS = [
         "name": "export",
         "description": (
             "Export the diagram (the <svg> only) to <name>.svg, <name>.png (2x) or <name>.pdf next to "
-            "the HTML file, replacing a file of that name. Only when the user asks for an export."
+            "the HTML file, replacing a file of that name. Refused while check reports any problem. "
+            "Only when the user asks for an export."
         ),
         "inputSchema": {
             "type": "object",
@@ -182,6 +184,15 @@ def export(arguments: dict) -> list[dict]:
     fmt = arguments.get("format")
     if not isinstance(fmt, str) or fmt not in {"svg", "png", "pdf"}:
         raise ToolError("format must be svg, png or pdf")
+    # The checks are the skill's contract; exporting a file that fails them now
+    # would ship the defect instead of reporting it, so refuse before writing.
+    problems = load("self_check").verify(path) + load("verify_geometry").check(path)
+    if problems:
+        raise ToolError(
+            f"{path.name} fails {len(problems)} check(s), so nothing was exported:\n"
+            + "\n".join(f"- {problem}" for problem in problems)
+            + "\nFix them as each says, then export again."
+        )
     out = path.with_suffix(f".{fmt}")
     if out.is_dir():
         raise ToolError(f"{out} is a folder; move it before exporting")

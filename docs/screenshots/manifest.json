@@ -60,8 +60,8 @@
       "slug": "state",
       "source": "skills/diagram-design/assets/example-state.html",
       "screenshot": "docs/screenshots/state.png",
-      "source_sha256": "33a210ded8261c3117222a7d897a17ccddae89267c4779f19eeaf868a5545a15",
-      "screenshot_sha256": "aababfa09a1cce0deb0ae9fa3234b57f34842893cd0f7c510d8bc90dfe1e0e9e",
+      "source_sha256": "519aa5e4f202e148fe671f3ca5a755ff7d5ef4f83f572994dd081779bf465d0d",
+      "screenshot_sha256": "52aeccf07be2cca82f823df0ea37522f7c38afb39b78148622b2889bbf3495bd",
       "width": 2400,
       "height": 1106
     },

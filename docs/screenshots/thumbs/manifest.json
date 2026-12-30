@@ -396,11 +396,11 @@
     {
       "thumb": "state.webp",
       "source": "docs/screenshots/state.png",
-      "source_sha256": "aababfa09a1cce0deb0ae9fa3234b57f34842893cd0f7c510d8bc90dfe1e0e9e",
+      "source_sha256": "52aeccf07be2cca82f823df0ea37522f7c38afb39b78148622b2889bbf3495bd",
       "width": 600,
       "height": 276,
       "quality": 82,
-      "thumb_sha256": "3e25f72671fcfcd1cb39374e77f0819f960011c12ed491881ebd6977b74d7477"
+      "thumb_sha256": "26a396161a60bd7225d92e85250d321f8bff843bd3c3a07a83b6675d2db0c96e"
     },
     {
       "thumb": "steps.webp",

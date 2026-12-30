@@ -24,15 +24,17 @@ than the working tree.
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import re
 import stat
 import struct
-import subprocess
 import sys
 import zipfile
 from pathlib import Path, PurePosixPath
+
+sys.dont_write_bytecode = True
+
+from git_index import index_entries, read_blobs as _read_blobs, run_git  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ".codex-plugin/plugin.json"
@@ -71,66 +73,11 @@ DIR_ATTRS = (stat.S_IFDIR | 0o755) << 16 | 0x10  # 0x10 is the MS-DOS directory 
 
 
 def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
-    # Manifest-supplied paths are pathspecs; never let git glob them.
-    result = subprocess.run(
-        ["git", "--literal-pathspecs", "-C", str(root), *args],
-        input=data,
-        capture_output=True,
-    )
-    if result.returncode != 0:
-        raise SystemExit(
-            f"build-openai-plugin-zip: git {' '.join(args)} failed: "
-            f"{result.stderr.decode('utf-8', 'replace').strip()}"
-        )
-    return result.stdout
-
-
-def index_entries(root: Path, pathspecs: list[str], errors: list[str]) -> dict[str, str]:
-    """Map each staged path under *pathspecs* to its blob id in the index."""
-    raw = git(root, "ls-files", "-s", "-z", "--", *pathspecs)
-    entries: dict[str, str] = {}
-    unmerged: set[str] = set()
-    for record in raw.split(b"\0"):
-        if not record:
-            continue
-        meta, path_bytes = record.split(b"\t", 1)
-        mode, blob, stage = meta.split()
-        path = path_bytes.decode("utf-8")
-        if stage != b"0":
-            unmerged.add(path)
-            continue
-        if mode == b"160000":  # submodule, not a file
-            continue
-        if mode == b"120000":  # a symlink's blob is its target path, not content
-            errors.append(f"{path} is a symlink; commit the file itself")
-            continue
-        entries[path] = blob.decode("ascii")
-    for path in sorted(unmerged):
-        errors.append(f"{path} has an unresolved merge conflict in the index")
-    # `git add -N` records a path without content; it would ship as an empty file.
-    pending = git(root, "diff", "--name-only", "-z", "--diff-filter=A", "--", *pathspecs)
-    for path_bytes in pending.split(b"\0"):
-        if path_bytes:
-            path = path_bytes.decode("utf-8")
-            entries.pop(path, None)
-            errors.append(f"{path} is intent-to-add with no staged content; stage it or remove it")
-    return entries
+    return run_git("build-openai-plugin-zip", root, *args, data=data)
 
 
 def read_blobs(root: Path, blobs: list[str]) -> list[bytes]:
-    """Read blob contents in one `git cat-file --batch` round-trip."""
-    if not blobs:
-        return []
-    stream = io.BytesIO(git(root, "cat-file", "--batch", data="\n".join(blobs).encode() + b"\n"))
-    contents = []
-    for blob in blobs:
-        header = stream.readline().split()
-        if len(header) != 3 or header[0].decode() != blob:
-            raise SystemExit(f"build-openai-plugin-zip: could not read blob {blob}")
-        size = int(header[2])
-        contents.append(stream.read(size))
-        stream.read(1)  # trailing newline
-    return contents
+    return _read_blobs(git, "build-openai-plugin-zip", root, blobs)
 
 
 def package_path(value: object, label: str, errors: list[str]) -> str | None:
@@ -151,10 +98,38 @@ def package_path(value: object, label: str, errors: list[str]) -> str | None:
     return relative.as_posix()
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
 def png_size(data: bytes) -> tuple[int, int] | None:
-    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+    """Return (width, height) for a structurally complete PNG, else None.
+
+    Walks the chunk list instead of trusting the first 24 bytes, so a truncated
+    IHDR, a header with no image data, or a file cut off before IEND is rejected.
+    """
+    if data[:8] != PNG_SIGNATURE:
         return None
-    return struct.unpack(">II", data[16:24])
+    size: tuple[int, int] | None = None
+    seen_data = False
+    pos = 8
+    while pos + 8 <= len(data):
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        kind = data[pos + 4 : pos + 8]
+        end = pos + 8 + length + 4  # chunk header, body, CRC
+        if end > len(data):
+            return None
+        if size is None:
+            if kind != b"IHDR" or length != 13:
+                return None
+            size = struct.unpack(">II", data[pos + 8 : pos + 16])
+            if 0 in size:
+                return None
+        elif kind == b"IDAT":
+            seen_data = seen_data or length > 0
+        elif kind == b"IEND":
+            return size if seen_data and length == 0 else None
+        pos = end
+    return None
 
 
 def check_listing(interface: dict, errors: list[str]) -> None:
@@ -214,7 +189,7 @@ def check_assets(
         data = read_blobs(root, [tracked[relative]])[0]
         if len(data) > MAX_ASSET_BYTES:
             errors.append(f"interface.{label} file {relative} is larger than 5 MiB")
-        if label in REQUIRED_ASSETS and relative.lower().endswith(".png"):
+        elif label in REQUIRED_ASSETS and relative.lower().endswith(".png"):
             size = png_size(data)
             if size is None:
                 errors.append(f"interface.{label} file {relative} is not a valid PNG")
@@ -257,7 +232,7 @@ def main() -> int:
 
     errors: list[str] = []
     pending: list[str] = []
-    manifest_entry = index_entries(root, [MANIFEST], errors)
+    manifest_entry = index_entries(git, root, [MANIFEST], errors)
     if MANIFEST not in manifest_entry:
         return fail(errors + [f"{MANIFEST} is not staged under {root}"])
     manifest = json.loads(read_blobs(root, [manifest_entry[MANIFEST]])[0].decode("utf-8"))
@@ -287,7 +262,7 @@ def main() -> int:
     pathspecs = [MANIFEST, *REQUIRED_FILES, *OPTIONAL_FILES, *(path for _, path in asset_paths)]
     if skills_dir:
         pathspecs.append(skills_dir)
-    tracked = index_entries(root, pathspecs, errors)
+    tracked = index_entries(git, root, pathspecs, errors)
     assets = check_assets(root, asset_paths, tracked, errors)
 
     skill_files: list[str] = []

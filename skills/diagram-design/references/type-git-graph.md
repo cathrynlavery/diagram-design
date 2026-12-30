@@ -189,6 +189,10 @@ A minimal four-commit figure that passes:
 - Using Timeline or Swimlane for a branching model, a release cut, a hotfix backport, or rebase-versus-merge.
 - More than two coral commits, or coral on a whole lane.
 
+## From Mermaid
+
+A `gitGraph` block imports through [import-mermaid.md](import-mermaid.md). The extractor replays commits onto these lanes and columns, keeps merge parents and tags, and marks `HIGHLIGHT` commits as focal candidates. Sources over 5 lanes or 16 commits are flagged there so the redraw splits them. Smaller histories are drawn as is; a one-lane history is ledgered as a timeline type choice, and one under 4 commits gets a fidelity-ledger note.
+
 ## Examples
 
 - `assets/example-git-graph.html` — minimal light.

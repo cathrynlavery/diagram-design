@@ -47,7 +47,8 @@ Nine invariants:
    hidden (display none, visibility hidden, zero opacity) or sits inside a
    hidden ancestor or a non-rendered container (<defs>, <symbol>, <marker>,
    <mask>, <clipPath>, <pattern>) is refused: a seat readers cannot see
-   must not count toward a span. So is a <style> rule that hides or resets
+   must not count toward a span. An import needs a visible stroke to count.
+   The checker also refuses a <style> rule that hides or resets
    (display, visibility, zero opacity, zero stroke width or the all
    shorthand) when its subject can match an <svg> holding a checked mark,
    anything inside it or anything around it (by type, class, id or attribute
@@ -77,7 +78,8 @@ Exit: 0 clean, 1 findings, 2 usage.
 
 from __future__ import annotations
 
-from css_property_scan import escaped_property_findings
+from css_amount import invisible_amount
+from css_property_scan import CSS_STRING_RE, blank_css_strings, escaped_property_findings
 
 import argparse
 import html
@@ -158,6 +160,28 @@ DEFAULT_ACCENTS = {(191, 69, 32), (240, 138, 89)}
 COLOR_ACCENT_RE = re.compile(r"--color-accent\s*:\s*(?P<value>[^;}]+)", re.IGNORECASE)
 HEX_RE = re.compile(r"#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})", re.IGNORECASE)
 RGB_RE = re.compile(r"rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)", re.IGNORECASE)
+
+
+def invisible_stroke(value: str) -> bool:
+    """Check literal paint before rgb_of discards the alpha channel."""
+    text = blank_comments_outside_strings(value).strip().casefold()
+    if text in ("none", "transparent"):
+        return True
+    found = HEX_RE.fullmatch(text)
+    if found:
+        digits = found.group(1)
+        return ((len(digits) == 4 and digits.endswith("0"))
+                or (len(digits) == 8 and digits.endswith("00")))
+    if text.startswith(("rgb(", "rgba(")):
+        if not text.endswith(")"):
+            return True
+        # Both names allow a fourth comma-separated channel or a slash alpha.
+        channels, slash, alpha = text[:-1].partition("/")
+        if slash:
+            return alpha.strip() == "none" or invisible_amount(alpha)
+        if channels.count(",") == 3:
+            return invisible_amount(channels.rsplit(",", 1)[1])
+    return False
 
 
 def rgb_of(value: str):
@@ -317,57 +341,6 @@ def looks_like_arc_diagram(path: Path, source: str) -> bool:
     return "arc diagram" in text or "arcdiagram" in text.replace("-", " ")
 
 
-# Quoted CSS data is not a declaration: `--note: "a;transform:b"` moves nothing (#431).
-# A quote opens a string only where the browser tokenizes one, so a comment, an
-# unquoted url() (escapes included, so `url(a\)"b)` is one token; not a `url(` right
-# after a name character, `#`, `@` or a NUL (read as U+FFFD), as in `myurl(`, `#url(` or
-# `@url(`) and an escaped character are consumed first and kept as written. A string
-# that never closes on its line is kept as well - a line feed, carriage return or form
-# feed ends it - so the checker still fails closed on it, though its `/*` and `*/`
-# become spaces: they open and close no comment. Every other character of a string becomes a space and its newlines
-# stay, so each offset and line number still points into the CSS as written.
-# Only a string in a declaration is blanked. One the next `{` follows before any `;` or `}`
-# sits in a selector or an at-rule prelude, as does one in a statement that starts with
-# `@`; it is kept exactly as written, because selectors are matched against it. Inside
-# a url() every character but a name character becomes `_`. Comments are removed with
-# blank_comments_outside_strings, never a bare `/* ... */` regex, so a `/*` or `*/` in a
-# kept string opens and closes no comment.
-# CSS the browser may read differently comes back unblanked: a character reference
-# (decoded before CSS sees it inside <svg> and in every attribute value) or an escape
-# left outside a string (`u\72 l(` is `url(`). Its `/*` and `*/` become spaces, since
-# a string may hold them, so no comment remover can hide a declaration in it.
-CSS_STRING_RE = re.compile(
-    r"""/\*.*?(?:\*/|\Z)|(?<![-#@\w\x00\x80-\U0010ffff])url\((?![ \t\n\r\f]*["'])(?:\\[\s\S]|[^)\\])*\)|\\[\s\S]"""
-    r"""|(?P<string>"(?:\\[\s\S]|[^"\\\n\r\f])*"|'(?:\\[\s\S]|[^'\\\n\r\f])*')"""
-    r"""|(?P<bad>"(?:\\[\s\S]|[^"\\\n\r\f])*|'(?:\\[\s\S]|[^'\\\n\r\f])*)""",
-    re.DOTALL | re.IGNORECASE,
-)
-
-
-def blank_css_strings(css: str) -> str:
-    """CSS with the contents of every quoted string in a declaration blanked, same length and lines."""
-    masked = CSS_STRING_RE.sub(lambda found: " " * len(found.group()), css)
-
-    def blank(found):
-        text = found.group()
-        if text[0] in "/\\":
-            return text  # a comment or an escape
-        if found.group("bad") is not None:
-            return text.replace("/*", "  ").replace("*/", "  ")
-        if text[0] not in "\"'":
-            return text[:4] + re.sub(r"[^\w\n-]", "_", text[4:-1]) + ")"  # url()
-        after = re.compile(r"[{;}]").search(masked, found.end())
-        start = max(masked.rfind(mark, 0, found.start()) for mark in "{;}") + 1
-        if (after and after.group() == "{") or masked[start:found.start()].lstrip().startswith("@"):
-            return text
-        return re.sub(r"[^\n]", " ", text)
-
-    blanked = CSS_STRING_RE.sub(blank, css)
-    if "\\" in blanked or html.unescape(css) != css:
-        return css.replace("/*", "  ").replace("*/", "  ")
-    return blanked
-
-
 def blank_comments_outside_strings(css: str) -> str:
     """CSS with every comment the browser sees turned to spaces, newlines kept, same length.
 
@@ -390,18 +363,6 @@ def transform_carrier(attrs: dict):
                 style, found.group("prop").lower()
             )
     return None
-
-
-def invisible_amount(value) -> bool:
-    text = str(value).split("!")[0].strip().lower()
-    scale = 1.0
-    if text.endswith("%"):
-        text, scale = text[:-1], 0.01
-    try:
-        amount = float(text) * scale
-    except ValueError:
-        return False
-    return math.isfinite(amount) and amount <= 0
 
 
 def hidden_carrier(attrs: dict):
@@ -794,6 +755,13 @@ def parse_arcs(source: str, findings: list, name: str) -> list:
                 "style, so the one-accent rule can be checked"
                 % (where, attrs["data-from"], attrs["data-to"], stroke,
                    ", class/style set" if ("class" in attrs or "style" in attrs) else "")
+            )
+            continue
+        if invisible_stroke(stroke):
+            findings.append(
+                "%s: arc %s→%s has an invisible stroke %r — use a visible "
+                "color to draw the import"
+                % (where, attrs["data-from"], attrs["data-to"], stroke)
             )
             continue
         fill = (attrs.get("fill") or "").strip().casefold()
