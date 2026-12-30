@@ -1390,6 +1390,65 @@ class ExportSvgStandaloneTests(unittest.TestCase):
         result = self.mod.export_svg_document(html, Path("offline.html"))
         self.assertNotIn("fonts.googleapis.com", result)
 
+    def test_default_google_fonts_import_matches_template_families(self) -> None:
+        from urllib.parse import parse_qs, urlparse
+        import html as html_entities
+
+        template = (ROOT / "skills/diagram-design/assets/template.html").read_text(encoding="utf-8")
+        link_match = re.search(r'href="(https://fonts\.googleapis\.com/css2\?[^"]+)"', template)
+        self.assertIsNotNone(link_match)
+        import_match = re.search(r"@import url\('([^']+)'\)", self.mod.GOOGLE_FONTS_IMPORT)
+        self.assertIsNotNone(import_match)
+
+        def families(url: str) -> set[str]:
+            parsed = urlparse(html_entities.unescape(url))
+            return {
+                raw.split(":", 1)[0].strip().casefold()
+                for raw in parse_qs(parsed.query).get("family", [])
+                if raw.strip()
+            }
+
+        self.assertEqual(families(import_match.group(1)), families(link_match.group(1)))
+
+    def test_opt_in_simplified_chinese_font_import(self) -> None:
+        svg = '<svg viewBox="0 0 40 40"><title>T</title><desc>D</desc><rect width="40" height="40" fill="#eee"/></svg>'
+        default_link = (
+            '<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1'
+            '&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">'
+        )
+        sc_link = (
+            '<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600'
+            '&family=Noto+Serif+SC:wght@400&display=swap" rel="stylesheet">'
+        )
+        # Default link alone omits the opt-in SC @import.
+        plain = self.mod.export_svg_document(default_link + svg, Path("latin.html"))
+        self.assertIn(self.mod.GOOGLE_FONTS_IMPORT, plain)
+        self.assertNotIn("Noto+Sans+SC", plain)
+        self.assertNotIn("Noto+Serif+SC", plain)
+
+        # Adding the opt-in SC <link> carries both the default and SC @import lines.
+        with_second_link = self.mod.export_svg_document(default_link + sc_link + svg, Path("sc.html"))
+        self.assertIn(self.mod.GOOGLE_FONTS_IMPORT, with_second_link)
+        self.assertIn(self.mod.GOOGLE_FONTS_SC_IMPORT, with_second_link)
+
+        # Appending SC families to a single <link> also carries the SC @import.
+        combined_link = (
+            '<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600'
+            '&family=Noto+Sans+SC:wght@400;500;600&display=swap" rel="stylesheet">'
+        )
+        with_combined = self.mod.export_svg_document(combined_link + svg, Path("sc-combined.html"))
+        self.assertIn(self.mod.GOOGLE_FONTS_SC_IMPORT, with_combined)
+
+        # A commented-out or disabled SC <link> does not inject the SC @import.
+        commented_sc = default_link + f"<!-- {sc_link} -->" + svg
+        self.assertNotIn("Noto+Sans+SC", self.mod.export_svg_document(commented_sc, Path("sc-comment.html")))
+        disabled_sc = default_link + sc_link.replace("<link ", "<link disabled ", 1) + svg
+        self.assertNotIn("Noto+Sans+SC", self.mod.export_svg_document(disabled_sc, Path("sc-disabled.html")))
+
+        # --system-fonts suppresses both default and opt-in SC imports.
+        offline = self.mod.export_svg_document(default_link + sc_link + svg, Path("sc-off.html"), system_fonts=True)
+        self.assertNotIn("fonts.googleapis.com", offline)
+
     def test_cli_carries_cdata_styles_after_root_rename(self) -> None:
         styles = (
             '<![CDATA[#original .paint { fill: red; }]]>',
