@@ -237,9 +237,8 @@ def normalize_simple(raw: str) -> str:
     )
 
 
-VIEWBOX_RE = re.compile(
-    r"^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[\s,]+[+-]?(?:\d+(?:\.\d*)?|\.\d+)){3}\s*$"
-)
+SVG_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+VIEWBOX_RE = re.compile(rf"^\s*{SVG_NUMBER}(?:[\s,]+{SVG_NUMBER}){{3}}\s*$")
 
 
 def _validated_viewbox(raw: str, default: str = "0 0 128 128") -> str:

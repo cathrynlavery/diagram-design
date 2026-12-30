@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import math
 import html as html_entities
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -1733,6 +1734,13 @@ def refuse_active_svg_elements(root: ET.Element) -> None:
                 raise ValueError(
                     f"executable attribute {attr_local} on <{tag_local}> is not allowed in standalone SVG export"
                 )
+            if (
+                attr_local == "attributename"
+                and attr_value.strip().rsplit(":", 1)[-1].casefold() in SVG_URL_ATTRS
+            ):
+                raise ValueError(
+                    f"<{tag_local}> animating {attr_value.strip()} is not allowed in standalone SVG export"
+                )
             if attr_local in SVG_URL_ATTRS:
                 compact = "".join(ch for ch in attr_value if ord(ch) > 32).casefold()
                 if compact.startswith(("javascript:", "data:text/html")):
@@ -1836,7 +1844,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        output.write_text(document, encoding="utf-8")
+        # Refuse a symlink swapped in after the check above, where the platform can.
+        with open(
+            output,
+            "w",
+            encoding="utf-8",
+            opener=lambda path, flags: os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o666),
+        ) as handle:
+            handle.write(document)
     except OSError as exc:
         print(f"error: cannot write {output}: {exc}", file=sys.stderr)
         return 2

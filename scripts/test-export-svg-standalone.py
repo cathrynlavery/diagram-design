@@ -2179,6 +2179,13 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             self.assertIn("symlink", errors.getvalue())
             self.assertFalse((root / "outside.txt").exists())
 
+            if hasattr(os, "O_NOFOLLOW"):
+                # A link that appears after the early check must still be refused.
+                with patch.object(Path, "is_symlink", return_value=False), \
+                        contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.mod.main([str(source), str(default_link)]), 2)
+                self.assertEqual(target.read_text(encoding="utf-8"), "KEEP")
+
     def test_source_size_cap_is_enforced(self) -> None:
         oversized = "<svg viewBox='0 0 10 10'>" + (" " * (self.mod.MAX_SOURCE_BYTES + 1)) + "</svg>"
         with self.assertRaisesRegex(ValueError, "exceeds the .* MiB limit"):
@@ -2233,6 +2240,8 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             ("namespaced event attribute", '<g xmlns:ev="http://www.w3.org/2001/xml-events"><rect ev:onload="" width="1" height="1"/></g>'),
             ("srcdoc attribute", '<g srcdoc=""></g>'),
             ("javascript href", '<a href="javascript:void(0)"/>'),
+            ("animated href", '<a href="#p"><set attributeName="href" to="#q"/></a>'),
+            ("animated xlink:href", '<a href="#p"><animate attributeName=" xlink:href " values="#q;#r"/></a>'),
             ("namespaced javascript href", '<g xmlns:x="http://www.w3.org/1999/xlink"><a x:href="javascript:void(0)"/></g>'),
         ):
             with self.subTest(case=label):
@@ -2262,6 +2271,7 @@ class ExportSvgStandaloneTests(unittest.TestCase):
             'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" inkscape:zoom="1"/>'
             '<defs><path id="p" d="M0 0"/></defs>'
             '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#p"/>'
+            '<circle r="1"><animate attributeName="r" values="1;2"/></circle>'
         )
         exported = self.mod.export_svg_document(wrapper % metadata, Path("meta.html"))
         self.assertIn("rdf:RDF", exported)

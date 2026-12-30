@@ -255,6 +255,8 @@ class DiagramParser(HTMLParser):
                 self.unsafe.append(f"executable attribute {key} on <{tag}>")
             if key == "srcdoc" or attr_local == "srcdoc":
                 self.unsafe.append(f"srcdoc attribute on <{tag}>")
+            if attr_local == "attributename" and local_name(value.strip().casefold()) in REFERENCE_ATTRS:
+                self.unsafe.append(f"<{tag}> animates the {value.strip()} reference")
             if key in REFERENCE_ATTRS or attr_local in REFERENCE_ATTRS:
                 self.references.append((tag, data.get("rel", ""), value))
             if key in CSS_REFERENCE_ATTRS or attr_local in CSS_REFERENCE_ATTRS:

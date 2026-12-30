@@ -26,6 +26,10 @@ def main() -> int:
     normalized = build_icons.normalize_url(svg)
     if 'viewBox="0 0 32 16"' not in normalized:
         raise AssertionError(f"single-quoted viewBox was not preserved: {normalized}")
+    exponent = '<svg viewBox="0 0 1e2 5E+1"><path d="M0 0"/></svg>'
+    for normalize in (build_icons.normalize_url, build_icons.normalize_devicon):
+        if 'viewBox="0 0 1e2 5E+1"' not in normalize(exponent):
+            raise AssertionError("viewBox numbers with exponents were not preserved")
     if any(color in normalized for color in ("#123456", "#654321", "#abcdef", "#111111")):
         raise AssertionError(f"source colors escaped normalization: {normalized}")
     path = re.search(r"<path\b([^>]*)>", normalized)

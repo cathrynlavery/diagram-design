@@ -768,10 +768,29 @@ def run_with_fake_launch(exporter, src: Path, launch_errors: tuple[Exception, ..
     return seen
 
 
-def route_decision(handler, url: str, kind: str, *, subframe: bool = False) -> str:
+class FramelessRequest:
+    """A popup's first navigation: Playwright raises when its frame is read."""
+
+    def __init__(self, url: str, kind: str) -> None:
+        self.url, self.resource_type = url, kind
+
+    @property
+    def frame(self):
+        from playwright.sync_api import Error as PlaywrightError
+
+        raise PlaywrightError("Frame for this navigation request is not available")
+
+
+def route_decision(
+    handler, url: str, kind: str, *, subframe: bool = False, frameless: bool = False
+) -> str:
     decisions: list[str] = []
     frame = SimpleNamespace(parent_frame=SimpleNamespace() if subframe else None)
-    request = SimpleNamespace(url=url, resource_type=kind, frame=frame)
+    request = (
+        FramelessRequest(url, kind)
+        if frameless
+        else SimpleNamespace(url=url, resource_type=kind, frame=frame)
+    )
     route = SimpleNamespace(
         request=request,
         continue_=lambda: decisions.append("continue"),
@@ -848,6 +867,8 @@ def verify_context_and_routes(seen: dict, src: Path, tmp: Path, label: str) -> N
             raise AssertionError(f"request-policy ({label}): prohibited {kind} {url} was allowed")
     if route_decision(handler, source_uri, "document", subframe=True) != "abort":
         raise AssertionError(f"request-policy ({label}): subframe self-navigation was allowed")
+    if route_decision(handler, source_uri, "document", frameless=True) != "abort":
+        raise AssertionError(f"request-policy ({label}): popup navigation was allowed")
 
 
 def require_launch_policy(tmp: Path) -> None:

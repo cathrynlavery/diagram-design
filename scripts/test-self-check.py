@@ -424,6 +424,12 @@ def main() -> int:
             '<g xmlns:x="http://www.w3.org/1999/xlink"><a x:href="javascript:void(0)"></a></g>',
             "executable URL",
         ),
+        ("animated href", '<a href="#ok"><set attributeName="href" to="#other"/></a>', "animates the href"),
+        (
+            "animated xlink:href",
+            '<a href="#ok"><animate attributeName="xlink:href" values="#a;#b"/></a>',
+            "animates the xlink:href",
+        ),
         (
             "prefixed remote href",
             '<g xmlns:x="http://www.w3.org/1999/xlink"><image x:href="https://example.invalid/a.png" width="1" height="1"/></g>',
@@ -441,6 +447,7 @@ def main() -> int:
         '<sodipodi:namedview xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" '
         'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" inkscape:zoom="1" inkscape:cx="12"/>'
         '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#ok"/>'
+        '<circle r="1"><animate attributeName="r" values="1;2"/></circle>'
     )
     check_source_pass(
         "harmless namespaced editor metadata",

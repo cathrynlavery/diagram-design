@@ -102,8 +102,12 @@ def request_allowed(request: Request, source_uri: str) -> bool:
     if url.scheme == "file":
         if request.resource_type != "document":
             return False
-        frame = getattr(request, "frame", None)
-        if frame is not None and getattr(frame, "parent_frame", None) is not None:
+        try:
+            parent_frame = request.frame.parent_frame
+        except PlaywrightError:
+            # A popup's first navigation has no frame yet; only the diagram page may load.
+            return False
+        if parent_frame is not None:
             return False
         return url._replace(query="", fragment="").geturl() == source_uri
     if url.scheme in ("data", "blob"):
