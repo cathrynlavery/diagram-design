@@ -147,7 +147,7 @@ def playwright_module(name: str):
         raise ToolError(PLAYWRIGHT_HINT) from None
 
 
-def run_browser(action, *args, **kwargs) -> None:
+def run_browser(action, *args, **kwargs) -> str:
     said = io.StringIO()
     try:
         with contextlib.redirect_stderr(said):
@@ -161,6 +161,7 @@ def run_browser(action, *args, **kwargs) -> None:
         raise ToolError(f"the browser could not draw the diagram: {message}") from None
     finally:
         sys.stderr.write(said.getvalue())
+    return said.getvalue().strip()
 
 
 def render(arguments: dict) -> list[dict]:
@@ -171,10 +172,13 @@ def render(arguments: dict) -> list[dict]:
     export_png = playwright_module("export_png")
     with tempfile.TemporaryDirectory(prefix="diagram-design-") as scratch:
         png = Path(scratch) / "preview.png"
-        run_browser(export_png.rasterize, path, png, float(scale))
+        warnings = run_browser(export_png.rasterize, path, png, float(scale))
         data = base64.b64encode(png.read_bytes()).decode("ascii")
+    note = f"Preview of {path.name} at scale {scale:g}. Not an export."
+    if warnings:
+        note = f"{note}\n{warnings}"
     return [
-        {"type": "text", "text": f"Preview of {path.name} at scale {scale:g}. Not an export."},
+        {"type": "text", "text": note},
         {"type": "image", "data": data, "mimeType": "image/png"},
     ]
 
@@ -199,6 +203,7 @@ def export(arguments: dict) -> list[dict]:
     # Write into a private, unpredictable folder beside the source (mkdtemp, mode 0700), then
     # swap the file in. Nobody else can plant a link at the staging path, and os.replace swaps
     # the directory entry itself, so a symlink at the output name is replaced, never followed.
+    warnings = ""
     with tempfile.TemporaryDirectory(prefix=".diagram-design-", dir=out.parent) as private:
         staged = Path(private) / f"export{out.suffix}"  # exporters read the format from the suffix
         if fmt == "svg":
@@ -207,12 +212,16 @@ def export(arguments: dict) -> list[dict]:
                 code = load("export_svg").main([str(path), str(staged)])
             if code:
                 raise ToolError(errors.getvalue().strip() or f"SVG export failed with code {code}")
+            warnings = errors.getvalue().strip()
         elif fmt == "png":
-            run_browser(playwright_module("export_png").rasterize, path, staged, 2.0)
+            warnings = run_browser(playwright_module("export_png").rasterize, path, staged, 2.0)
         else:
-            run_browser(playwright_module("export_pdf").export_pdf, path, staged)
+            warnings = run_browser(playwright_module("export_pdf").export_pdf, path, staged)
         os.replace(staged, out)
-    return [{"type": "text", "text": f"Wrote {out}"}]
+    note = f"Wrote {out}"
+    if warnings:
+        note = f"{note}\n{warnings}"
+    return [{"type": "text", "text": note}]
 
 
 HANDLERS = {"check": check, "render": render, "export": export}

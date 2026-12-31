@@ -52,7 +52,7 @@
 | A biological process as a bipartite species/process graph | **SBGN** | [type-sbgn.md](type-sbgn.md) |
 | Source requirements, design elements, and tests linked by stable IDs, with gaps explicit | **Requirement traceability** | [type-requirement-traceability.md](type-requirement-traceability.md) |
 | Commands, resulting events, and read models across ordered stages | **Event modeling** | [type-event-modeling.md](type-event-modeling.md) |
-| One bounded whole counted in equal discrete units out of 100 | **Unit Grid** | [type-unit-grid.md](type-unit-grid.md) |
+| One bounded whole counted in equal discrete units out of 100; punch card (2D categorical matrix, circle area = magnitude) variant | **Unit Grid** | [type-unit-grid.md](type-unit-grid.md) |
 | Task precedence, critical paths and total float from durations | **Schedule network** | [type-schedule-network.md](type-schedule-network.md) |
 | Fixed-width packet fields positioned and sized by bit offsets and lengths | **Packet structure** | [type-packet-structure.md](type-packet-structure.md) |
 | People and paperwork through an administrative procedure: handoffs, delays, inspections, filing (AFMAN 38-102 symbols) | **Procedure chart** | [type-procedure-chart.md](type-procedure-chart.md) |

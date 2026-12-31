@@ -42,4 +42,4 @@ Full argument string: `$ARGUMENTS`
 7. **`--registry` requested but source has no `data-block-id` attributes** → refuse and tell the user; don't emit an empty or partial registry file. Per the export-registry reference's edge-case section.
 8. **`--registry` is the only flag given** (no `--svg-only`/`--png-only`/`--pdf`/`--pdf-only`) → emit only the registry JSON. Do not also produce SVG/PNG/PDF, and do not check for Playwright — a registry-only call must succeed on a host that doesn't have it installed at all.
 
-After producing the outputs, report the file paths and sizes back to the user.
+After producing the outputs, report the file paths, sizes, and any warnings printed on stderr back to the user.

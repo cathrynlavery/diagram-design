@@ -423,6 +423,200 @@ for source in (
         1, "at most one focal",
     )
 
+    # #487: the accent is the same colour whatever notation spells it, so each
+    # of these is the second focal series and must be counted as one.
+    for notation in (
+        "hwb(14 12.5% 25.1%)",
+        "lab(46.9 48.61 47.51)",
+        "lch(46.9 67.97 44.3)",
+        "oklab(0.5544 0.1317 0.0982)",
+        "oklch(0.5544 0.1643 36.7)",
+        "oklch(55.44% 0.1643 36.7)",
+        "oklch(0.5544 0.1643 3.67e1)",
+        "lab(46.9 38.888% 38.008%)",
+        "oklab(0.5544 32.925% 24.55%)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, notation)
+                   .replace(ACCENT_STROKE, notation))
+        h.expect_findings(
+            "a second accent in %s is one finding" % notation,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+            1, "at most one focal",
+        )
+
+    # A colour that is near in notation but not the accent stays unfocal.
+    painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+               .replace(ACCENT_FILL, "oklch(0.6 0.12 200)")
+               .replace(ACCENT_STROKE, "oklch(0.6 0.12 200)"))
+    h.expect_clean(
+        "a series painted outside the accent in oklch is not a focal series",
+        document(
+            series("A", 20, 30, 40, 10, 50, 80, focal=True),
+            painted,
+            series("C", 15, 22, 28, 8, 40, 240),
+            TICKS,
+        ),
+    )
+
+    # A hue this parser cannot read is not the accent, and must not raise.
+    malformed = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                 .replace(ACCENT_FILL, "oklch(0.5544 0.1643 1.2.3)")
+                 .replace(ACCENT_STROKE, "oklch(0.5544 0.1643 1.2.3)"))
+    h.expect_clean(
+        "a malformed hue is not the accent and does not stop the checker",
+        document(
+            series("A", 20, 30, 40, 10, 50, 80, focal=True),
+            malformed,
+            series("C", 15, 22, 28, 8, 40, 240),
+            TICKS,
+        ),
+    )
+
+    # Non-finite hues must be rejected without crashing math.cos/sin.
+    h.check("_angle rejects non-finite 1e400", verify._angle("1e400") is None)
+    h.check("_angle rejects non-finite scaled 1e308turn", verify._angle("1e308turn") is None)
+    for non_finite in (
+        "oklch(0.5544 0.1643 1e400)",
+        "lch(46.9 67.97 1e400)",
+        "oklch(0.5544 0.1643 1e308turn)",
+        "hwb(1e400 12.5% 25.1%)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, non_finite)
+                   .replace(ACCENT_STROKE, non_finite))
+        h.expect_clean(
+            "non-finite hue %s does not crash or count as accent" % non_finite,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
+    # Double-% percentage tokens are malformed CSS and must be rejected.
+    h.check("_percent rejects 50%%", verify._percent("50%%", 100) is None)
+    for token in ("0.13_17", "1_0%", "12.", "12.%", "\u0661", "inf", "nan", " 5", ""):
+        h.check(f"_percent rejects {token!r}", verify._percent(token, 100) is None)
+    for token in ("1_0", "12.", "12.deg", "\u0661"):
+        h.check(f"_angle rejects {token!r}", verify._angle(token) is None)
+    for token, wanted in (("+.5", 0.5), ("-1.5e1", -15.0), ("50%", 50.0)):
+        h.check(f"_percent accepts {token!r}", verify._percent(token, 100) == wanted)
+    h.check("oklab() with an underscore number is not a colour",
+            not list(verify.notation_rgbs("oklab(0.5544 0.13_17 0.0982)")))
+    for bad_pct in (
+        "oklch(55.44%% 0.1643 36.7)",
+        "hwb(14 12.5%% 25.1%)",
+        "lab(46.9 38.888%% 38.008%)",
+        "oklab(0.5544 32.925%% 24.55%)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, bad_pct)
+                   .replace(ACCENT_STROKE, bad_pct))
+        h.expect_clean(
+            "malformed double-percent token %s is rejected and not counted as accent" % bad_pct,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
+    # Negative chroma in polar CSS Color 4 notations clamps to 0 (gray), not
+    # the opposite hue.
+    for neg_chroma in (
+        "oklch(0.5544 -0.1643 216.7)",
+        "lch(46.9 -67.97 224.3)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, neg_chroma)
+                   .replace(ACCENT_STROKE, neg_chroma))
+        h.expect_clean(
+            "negative chroma %s clamps to gray and is not counted as accent" % neg_chroma,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
+    # Extreme finite components must not raise OverflowError when cubed.
+    for huge in (
+        "lab(1e308 0 0)",
+        "lab(50 1e200 0)",
+        "oklab(1e308 0 0)",
+        "oklab(0.5 1e200 0)",
+        "oklch(0.5 1e200 36)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, huge)
+                   .replace(ACCENT_STROKE, huge))
+        h.expect_clean(
+            "extreme finite color %s does not crash the checker" % huge,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
+    # CSS Color 4 functions require space-separated components and exactly three
+    # components before any optional `/ <alpha>`; commas and extra tokens are invalid.
+    for valid_alpha in (
+        "oklab(0.5544 0.1317 0.0982 / 0.8)",
+        "oklch(0.5544 0.1643 36.7 / 80%)",
+        "hwb(14 12.5% 25.1% / 0.9)",
+        "oklab(0.5544 0.1317 0.0982 / none)",
+        "oklch(0.5544 0.1643 36.7 / NONE)",
+        "hwb(14 12.5% 25.1% / None)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, valid_alpha)
+                   .replace(ACCENT_STROKE, valid_alpha))
+        h.expect_findings(
+            "space-separated CSS Color 4 notation with valid alpha %s counts as accent" % valid_alpha,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+            1, "at most one focal",
+        )
+    for bad_syntax in (
+        "oklab(0.5544, 0.1317, 0.0982)",
+        "oklch(0.5544, 0.1643, 36.7)",
+        "lab(46.9, 48.61, 47.51)",
+        "lch(46.9, 67.97, 44.3)",
+        "hwb(14, 12.5%, 25.1%)",
+        "oklab(0.5544 0.1317 0.0982 0.5)",
+        "oklab(0.5544 0.1317 0.0982 /)",
+        "oklab(0.5544 0.1317 0.0982 / 0.5 / 0.5)",
+        "oklab(0.5544 0.1317 0.0982 / 0.5 0.5)",
+        "oklab(0.5544 0.1317 0.0982 / bogus)",
+    ):
+        painted = (series("B", 40, 60, 90, 20, 120, 160, focal=True)
+                   .replace(ACCENT_FILL, bad_syntax)
+                   .replace(ACCENT_STROKE, bad_syntax))
+        h.expect_clean(
+            "invalid CSS Color 4 syntax %s is rejected and not counted as accent" % bad_syntax,
+            document(
+                series("A", 20, 30, 40, 10, 50, 80, focal=True),
+                painted,
+                series("C", 15, 22, 28, 8, 40, 240),
+                TICKS,
+            ),
+        )
+
     h.expect_findings(
         "q2 greater than q3 is one finding",
         document(

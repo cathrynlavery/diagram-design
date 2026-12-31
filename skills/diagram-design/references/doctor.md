@@ -27,6 +27,10 @@ Optional flags:
 - `--json` — print a machine-readable JSON report in addition to human summary.
 - `--host <claude-code|cowork|codex|cursor|pi|auto>` — select the host profile
   the diagnostics target. Default is `auto`.
+- `--channel <name>` — probe a specific installed Chromium browser channel
+  (such as `msedge` or `chrome`) for PNG export, matching `export_png.py --channel`.
+  When omitted, Doctor probes bundled Chromium first and falls back to supported
+  installed channels (`msedge`, `chrome`).
 
 If no flags are provided, run in standard mode with `--host auto`.
 
@@ -79,9 +83,11 @@ Run all checks in this order and report each as `pass`, `warn`, or `fail`.
 
 2. Playwright availability for PNG export
 - Check whether Playwright import works in the active Python interpreter (`import playwright`); an optional package version attribute is not required.
-- Verify the default headless Chromium can launch in that interpreter and close it after the probe. This includes a supported headless-shell-only installation; the full Chromium executable path is not required for default PNG export. Bound browser startup to 5 seconds and the subprocess probe to 10 seconds, then terminate the owned probe tree on timeout. Windows tree cleanup and parent reaping each have an additional 2-second limit; report cleanup failures as warnings.
-- If missing, mark `warn` and report that the host environment must provision
-  an approved Playwright installation and compatible browser.
+- When `--channel <name>` is omitted, verify default headless Chromium first (`p.chromium.launch(timeout=5000)`) and close it after the probe. This includes a supported headless-shell-only installation; the full Chromium executable path is not required for default PNG export.
+- If default bundled Chromium fails to launch, probe the exporter's supported installed browser channels (`msedge`, `chrome`) in order, closing each launched browser. When a supported installed channel launches, mark `pass`, report the ready channel and version (and note `--channel <name>` for `export_png.py`), and surface the earlier failed probe diagnostics (default bundled Chromium and any prior failed channel) so they are not masked.
+- When `--channel <name>` is passed explicitly, probe only that browser channel without silently falling back to bundled Chromium or another channel, mirroring `export_png.py --channel`.
+- Probe each candidate in its own bounded subprocess: bound each browser launch to 5 seconds and each candidate's subprocess probe to 10 seconds, then terminate the owned probe tree on timeout before trying any remaining fallback candidate. Windows tree cleanup and parent reaping each have an additional 2-second limit; report cleanup failures as warnings (keeping `warn` even if a later fallback channel launches).
+- If Playwright or every probed browser fails, mark `warn`, preserve the actionable failure diagnostics, and report that the host environment must provision an approved Playwright installation and compatible browser (or a supported installed channel such as `msedge` or `chrome`).
 - Append the host-specific hint for the resolved profile, in parentheses after
   that report, so silent PNG failures get a one-shot fix:
   - `claude-code`: provision it in the Python environment Claude Code invokes, then `/reload-plugins`.

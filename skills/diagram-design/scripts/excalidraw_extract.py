@@ -537,7 +537,24 @@ def analyze(scene: Scene) -> dict[str, Any]:
         candidates.append("state")
     if containers:
         candidates.append("nested")
-    if edges and not _has_cycle(nodes, edges) and len(sources) == 1:
+    parents: dict[str, set[str]] = {node.id: set() for node in nodes}
+    for edge in edges:
+        if (
+            edge.source
+            and edge.target
+            and edge.source in parents
+            and edge.target in parents
+        ):
+            parents[edge.target].add(edge.source)
+            if edge.bidirectional or edge.undirected:
+                parents[edge.source].add(edge.target)
+    # A single entry point can still fan back in at a shared child.
+    if (
+        edges
+        and len(sources) == 1
+        and all(len(ids) <= 1 for ids in parents.values())
+        and not _has_cycle(nodes, edges)
+    ):
         candidates.append("tree")
     candidates.append("architecture")
     seen: set[str] = set()

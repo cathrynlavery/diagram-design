@@ -63,8 +63,12 @@ resolver block and allows them only over HTTPS on an exact hostname match.
 
 One check sits outside that browser: ``--all`` and ``--self-test`` run the
 packaged PNG renderer in a subprocess, the way the doc tells a user to, on local fixtures (the shipped templates re-drawn at a wide
-preset, with every remote ``<link>`` removed). That subprocess's Chromium is not
-under the resolver block, which is why the fixtures carry no remote references.
+preset, with every remote ``<link>`` removed). That subprocess's Chromium runs
+under the renderer's own policy: sandboxed when the host allows it (warning and
+retrying once without Chromium's sandbox if sandbox startup fails), the
+``--fonts`` resolver rule above, and a request allowlist of the source document,
+``data:``/``blob:`` URIs, and HTTPS Google Fonts. The fixtures still carry no
+remote references, so the check needs no network.
 
 Because the oracle is pixels, CI must pin Playwright and its bundled Chromium
 rather than taking whatever is newest; see ``.github/workflows/ci.yml``.

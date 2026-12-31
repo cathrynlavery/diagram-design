@@ -423,6 +423,31 @@ def main() -> int:
             failures.append(f"a literal <!> inside an HTML <style> must stay literal:\n{output}")
         else:
             print("OK: a literal <!> inside an HTML <style> stays literal")
+        def to_single(m):
+            val = m.group(2)
+            return m.group(0) if "'" in val else f"{m.group(1)}='{val}'"
+        single_quoted = re.sub(r'\b([a-zA-Z_:][\w:.-]*)="([^"]*)"', to_single, source)
+        code, output = run(str(write(d, "single-quoted.html", single_quoted)))
+        if code != 0:
+            failures.append(f"single-quoted attributes must parse like double-quoted ones:\n{output}")
+        else:
+            print("OK: single-quoted attributes parse like double-quoted ones")
+
+        entity_attrs = (source.replace('data-role="total"', 'data-role="&#116;otal"', 1)
+                              .replace('data-value="240"', 'data-value="&#50;40"', 1))
+        code, output = run(str(write(d, "entity-attrs.html", entity_attrs)))
+        if code != 0:
+            failures.append(f"HTML character references in attributes must be decoded:\n{output}")
+        else:
+            print("OK: HTML character references in attributes are decoded")
+
+        first_wins = source.replace('data-value="240"', 'data-value="240" data-value="-999"', 1)
+        code, output = run(str(write(d, "repeat-attr.html", first_wins)))
+        if code != 0:
+            failures.append(f"a repeated attribute must keep its first value like a browser:\n{output}")
+        else:
+            print("OK: a repeated attribute keeps its first value like a browser")
+
         # The comment bookkeeping is bounded by the size of the file.
         code, output = run(str(write(d, "oversize.html", source + " " * 1_000_001)))
         if code != 1 or "larger than" not in output:
