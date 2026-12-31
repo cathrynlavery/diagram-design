@@ -575,6 +575,16 @@ class ExportSvgStandaloneTests(unittest.TestCase):
                 if defs:
                     self.assertIsNotNone(root.find("defs/marker"))
 
+    def test_new_defs_preserve_greater_than_in_root_attribute(self) -> None:
+        comment = "<!-- <defs></defs> -->"
+        css = ".box { fill: red; }"
+        svg = f'<svg aria-label="a > b">{comment}<rect class="box"/></svg>'
+        result = self.mod.merge_style_into_defs(svg, css)
+        root = ET.fromstring(result)
+        self.assertEqual(root.get("aria-label"), "a > b")
+        self.assertIn(comment, result)
+        self.assertEqual(root.findtext("defs/style"), css)
+
     def test_defs_id_selectors_follow_namespaced_ids(self) -> None:
         markup = '<svg><defs><linearGradient id="abc"><stop/></linearGradient></defs><style>#abc stop { stop-color:#abc; } #abc-other { fill:#fff; }</style></svg>'
         result = self.mod.namespace_defs_ids(markup, "diagram")
