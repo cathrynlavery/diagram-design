@@ -560,6 +560,21 @@ class ExportSvgStandaloneTests(unittest.TestCase):
                 exec(recipe, namespace)
                 self.assertEqual(namespace["svg"], self.mod.normalize_rgba_presentation_attrs(svg))
 
+    def test_style_ignores_commented_defs(self) -> None:
+        comment = "<!-- <defs></defs> -->"
+        css = ".box { fill: red; }"
+        for defs in ('<defs id="live"><marker/></defs>', ""):
+            with self.subTest(defs=defs):
+                svg = f"<svg>{comment}<title>T</title><desc>D</desc>{defs}<rect/></svg>"
+                self.assertEqual(self.mod.merge_style_into_defs(svg, ""), svg)
+                result = self.mod.merge_style_into_defs(svg, css)
+                root = ET.fromstring(result)
+                self.assertIn(comment, result)
+                self.assertEqual([child.tag for child in root], ["title", "desc", "defs", "rect"])
+                self.assertEqual(root.findtext("defs/style"), css)
+                if defs:
+                    self.assertIsNotNone(root.find("defs/marker"))
+
     def test_defs_id_selectors_follow_namespaced_ids(self) -> None:
         markup = '<svg><defs><linearGradient id="abc"><stop/></linearGradient></defs><style>#abc stop { stop-color:#abc; } #abc-other { fill:#fff; }</style></svg>'
         result = self.mod.namespace_defs_ids(markup, "diagram")
