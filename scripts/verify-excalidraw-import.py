@@ -513,23 +513,28 @@ def check_tree_candidates(tmp: Path) -> None:
     board = tmp / "branches.excalidraw"
     nodes = [{"id": name, "type": "rectangle"} for name in ("root", "a", "b", "end")]
     branches = [("root", "a"), ("root", "b"), ("a", "end")]
-    for links, expect_tree in ((branches, True), (branches + [("b", "end")], False)):
-        edges = [
-            {
-                "id": f"{source}-{target}",
-                "type": "arrow",
-                "startBinding": {"elementId": source},
-                "endBinding": {"elementId": target},
-            }
-            for source, target in links
-        ]
+    cases = (
+        (branches, True),
+        (branches + [("root", "a")], True),
+        (branches + [(None, "end")], True),
+        (branches + [("b", "end")], False),
+    )
+    for links, expect_tree in cases:
+        edges = []
+        for idx, (source, target) in enumerate(links):
+            edge: dict[str, object] = {"id": f"e{idx}", "type": "arrow"}
+            if source is not None:
+                edge["startBinding"] = {"elementId": source}
+            if target is not None:
+                edge["endBinding"] = {"elementId": target}
+            edges.append(edge)
         board.write_text(scene("branches", nodes + edges), encoding="utf-8")
         analysis = json.loads(run_extract([str(board), "--json"]))["scene"]["analysis"]
         if analysis["has_cycle"] or analysis["entry_points"] != ["root"]:
-            fail("both branch layouts should be acyclic with one entry point")
+            fail("all branch layouts should be acyclic with one entry point")
         if ("tree" in analysis["type_candidates"]) != expect_tree:
             fail(f"unexpected tree suggestion for {links}: {analysis['type_candidates']}")
-    ok("a tree can branch, but two branches cannot share a child")
+    ok("tree rejects converging branches while allowing parallel and dangling arrows")
 
 
 def check_adversarial(tmp: Path) -> None:
