@@ -1283,13 +1283,14 @@ def merge_style_into_defs(
         return svg
     style_tag = "<style>" + "\n      ".join(parts) + "</style>"
 
-    defs_match = re.search(r"<defs\b[^>]*>", svg, re.IGNORECASE)
+    masked = mask_opaque_html(svg, styles=True)
+    defs_match = re.search(r"<defs\b[^>]*>", masked, re.IGNORECASE)
     if defs_match:
         insert_at = defs_match.end()
         return svg[:insert_at] + "\n      " + style_tag + svg[insert_at:]
 
     # Keep the authored first-child title/desc ahead of a newly created defs.
-    open_match = re.match(r"<svg\b[^>]*>", svg, re.IGNORECASE)
+    open_match = re.match(r"<svg\b[^>]*>", masked, re.IGNORECASE)
     assert open_match is not None
     insert_at = leading_accessibility_end(svg, open_match.end())
     return (
