@@ -159,6 +159,76 @@ def main() -> int:
     text, counts = module.scrub(r"saved D:\work\acme\plan.html", home=HOME)
     check("Windows absolute path becomes its file name", text == "saved plan.html" and counts["path"] == 1, repr((text, counts)))
 
+    # Paths with spaces: intermediate folders must not survive, quoted or not.
+    text, counts = module.scrub('File "/Volumes/My Disk/clients/Acme Corp/plan.html", line 12', home=HOME)
+    check(
+        "quoted POSIX path with spaces keeps only its file name",
+        text == 'File "plan.html", line 12' and counts["path"] == 1,
+        repr((text, counts)),
+    )
+    text, counts = module.scrub("open /Volumes/My Disk/clients/Acme Corp/plan.html now", home=HOME)
+    check(
+        "unquoted POSIX path with spaced folders keeps only its file name",
+        text == "open plan.html now" and counts["path"] == 1,
+        repr((text, counts)),
+    )
+    text, counts = module.scrub('wrote "/Users/alice/My Drive/Q3 Report final.pdf" ok', home=HOME)
+    check(
+        "quoted home path keeps its spaced file name, not its folders",
+        text == 'wrote "Q3 Report final.pdf" ok' and counts["home path"] == 1,
+        repr((text, counts)),
+    )
+    text, counts = module.scrub(r"saved C:\Users\alice\My Documents\Acme Corp\plan.html", home=HOME)
+    check(
+        "Windows path with spaced folders keeps only its file name",
+        text == "saved plan.html" and counts["path"] == 1,
+        repr((text, counts)),
+    )
+    text, counts = module.scrub("check C:/Users/alice/My Docs/plan.html", home=HOME)
+    check(
+        "forward-slash Windows path with spaces keeps only its file name",
+        text == "check plan.html" and counts["path"] == 1,
+        repr((text, counts)),
+    )
+    text, counts = module.scrub(r"open \\server\Shared Folder\Acme Corp\plan.html", home=HOME)
+    check(
+        "UNC path with spaced folders keeps only its file name",
+        text == "open plan.html" and counts["path"] == 1,
+        repr((text, counts)),
+    )
+    text, counts = module.scrub("see ~/My Projects/client work/plan.html", home=HOME)
+    check(
+        "typed ~ path with spaces keeps only its file name",
+        text == "see plan.html" and counts["home path"] == 1,
+        repr((text, counts)),
+    )
+    spaced_home = "/Users/John Smith"
+    text, counts = module.scrub(
+        f"open {spaced_home}/My Documents/Acme Corp/plan.html", home=spaced_home
+    )
+    check(
+        "home directory with spaces scrubs nested folders",
+        text == "open plan.html" and counts["home path"] == 1,
+        repr((text, counts)),
+    )
+    text, counts = module.scrub(f"cd {spaced_home} first", home=spaced_home)
+    check("bare home with spaces becomes ~", text == "cd ~ first" and counts["home path"] == 1, repr((text, counts)))
+    windows_home = r"C:\Users\John Smith"
+    text, counts = module.scrub(rf"cd {windows_home}", home=windows_home)
+    check("bare Windows home with spaces becomes ~", text == "cd ~" and counts["home path"] == 1, repr((text, counts)))
+    text, counts = module.scrub(
+        rf"open {windows_home}\My Documents\Acme Corp\plan.html", home=windows_home
+    )
+    check(
+        "Windows home with spaces scrubs nested folders",
+        text == "open plan.html" and counts["home path"] == 1,
+        repr((text, counts)),
+    )
+    text, counts = module.scrub("use TCP/IP or UDP/IP protocols", home=HOME)
+    check("slash-separated prose is not mistaken for a path", text == "use TCP/IP or UDP/IP protocols" and not counts, repr((text, counts)))
+    text, counts = module.scrub('quoted "and/or" stays', home=HOME)
+    check("quoted prose with a slash survives", text == 'quoted "and/or" stays' and not counts, repr((text, counts)))
+
     url = f"https://github.com/{REPO}/issues/12"
     text, counts = module.scrub(f"see {url}", home=HOME)
     check("URLs are not treated as paths", text == f"see {url}" and not counts, repr((text, counts)))
