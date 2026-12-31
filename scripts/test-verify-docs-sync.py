@@ -1210,6 +1210,16 @@ def main() -> int:
         )
 
     skill_md = (ROOT / "skills/diagram-design/SKILL.md").read_text(encoding="utf-8")
+    locations = skill_md.partition("**Two script locations.**")[2].split("\n---", 1)[0]
+    installed, _, checkout = locations.partition("per-type `verify-*`")
+    for helper in ("verify_geometry.py", "verify_problem_investigation.py"):
+        if f"`{helper}`" not in installed or "installed skill" not in installed:
+            raise AssertionError(f"SKILL.md must list {helper} with the installed helpers")
+    if "`test-verify-*`" not in checkout or "repository checkout" not in checkout:
+        raise AssertionError(
+            "SKILL.md must distinguish per-type checks from bundled verifiers"
+        )
+
     onboarding_md = (
         ROOT / "skills/diagram-design/references/onboarding.md"
     ).read_text(encoding="utf-8")
