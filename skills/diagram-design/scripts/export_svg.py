@@ -1283,7 +1283,7 @@ def merge_style_into_defs(
         return svg
     style_tag = "<style>" + "\n      ".join(parts) + "</style>"
 
-    defs_match = re.search(r"<defs\b[^>]*>", svg, re.IGNORECASE)
+    defs_match = re.search(r"<defs\b[^>]*>", mask_opaque_html(svg, styles=True), re.IGNORECASE)
     if defs_match:
         insert_at = defs_match.end()
         return svg[:insert_at] + "\n      " + style_tag + svg[insert_at:]
