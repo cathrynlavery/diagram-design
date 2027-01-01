@@ -382,28 +382,37 @@ def _mermaid_entity_references(text: str) -> str:
 # Angle brackets are common label text: `x < 5 && y > 3`, `List<Order>`, and
 # `GET /users/<id>`. The name alone does not show whether `<code>` is markup or
 # a placeholder, so a tag needs an attribute or its closing tag in the label.
-# `[^<>]*` stops at the next bracket, which keeps unterminated "<" runs linear.
+# A quoted attribute value can hold brackets. Everything else stops at the next
+# one, which keeps unterminated "<" runs linear.
 _LABEL_TAG = re.compile(
-    r"<!--[^<>]*-->"
-    r"|<(?P<close>/?)(?P<name>[A-Za-z][\w:-]*)"
-    r"(?:(?P<attribute>\s+[\w:-]+\s*=)[^<>]*|\s*/?)>"
+    r"<(?P<close>/?)(?P<name>[A-Za-z][\w:-]*)(?P<words>(?:\s+[\w:-]+)*)"
+    r"(?:(?P<value>\s+[\w:-]+\s*=)(?:(?:'[^']*'|\"[^\"]*\"|[^<>'\"])*|[^<>]*)|\s*/?)>"
 )
 # Mermaid's own formatting tags, and tags that HTML lets authors leave open,
 # need neither. They match in lowercase only, so `Box<B>` stays text.
 _BARE_LABEL_TAGS = frozenset(
     "b br del em hr i ins li p s strike strong sub sup u wbr".split()
 )
+# Attributes that HTML allows without a value. Any other lone word is text, as
+# in `a<b and c>d` or `<user id>`.
+_BOOLEAN_ATTRIBUTES = frozenset(
+    "autoplay checked compact controls disabled hidden inert loop muted nowrap open reversed".split()
+)
 
 
 def _strip_label_tags(text: str) -> str:
     """Drop HTML tags and comments; keep any other angle-bracket text."""
+    # No comment can end after the last "-->", so leave the rest out of the search.
+    head, arrow, tail = text.rpartition("-->")
+    text = re.sub(r"<!--.*?-->", "", head + arrow, flags=re.DOTALL) + tail
     closed = {tag["name"].lower() for tag in _LABEL_TAG.finditer(text) if tag["close"]}
 
     def replace(tag: re.Match[str]) -> str:
         name = tag["name"]
-        if name is None or tag["attribute"] or name in _BARE_LABEL_TAGS:
-            return ""
-        return "" if name.lower() in closed else tag[0]
+        if not _BOOLEAN_ATTRIBUTES.issuperset(tag["words"].lower().split()):
+            return tag[0]
+        is_tag = tag["value"] or name in _BARE_LABEL_TAGS or name.lower() in closed
+        return "" if is_tag else tag[0]
 
     return _LABEL_TAG.sub(replace, text)
 

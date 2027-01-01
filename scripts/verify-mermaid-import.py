@@ -324,7 +324,10 @@ def check_angle_bracket_labels(tmp: Path) -> None:
         "<B>Total</B> <code>run()</code>": "Total run()",
         "<b>Title<b/>": "Title",
         "<i class='fa fa-user'></i> <img src='x.png'>User": "User",
-        "One<hr>Two<!-- hidden -->": "OneTwo",
+        "One<hr>Two<!-- x < 5 > 3 -->": "OneTwo",
+        "<span title='x < y'>Total</span><img alt=\"List<T>\">": "Total",
+        "<b hidden>Total</b> <span hidden class='x'>a</span>": "Total a",
+        "<b>Total</b> for <user id>, a <count and b=5> c": "Total for <user id>, a <count and b=5> c",
     }.items():
         if clean_label(label) != expected:
             fail(f"label {label!r} became {clean_label(label)!r}, expected {expected!r}")
