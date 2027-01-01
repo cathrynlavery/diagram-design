@@ -383,10 +383,13 @@ def _mermaid_entity_references(text: str) -> str:
 # `GET /users/<id>`. The name alone does not show whether `<code>` is markup or
 # a placeholder, so a tag needs an attribute or its closing tag in the label.
 # A quoted attribute value can hold brackets. Everything else stops at the next
-# one, which keeps unterminated "<" runs linear.
+# one, and a comment without an end takes the rest of the label, which keeps
+# unterminated "<" and "<!--" runs linear.
 _LABEL_TAG = re.compile(
-    r"<(?P<close>/?)(?P<name>[A-Za-z][\w:-]*)(?P<words>(?:\s+[\w:-]+)*)"
-    r"(?:(?P<value>\s+[\w:-]+\s*=)(?:(?:'[^']*'|\"[^\"]*\"|[^<>'\"])*|[^<>]*)|\s*/?)>"
+    r"<!--.*?(?P<comment_end>-->|\Z)"
+    r"|<(?P<close>/?)(?P<name>[A-Za-z][\w:-]*)(?P<words>(?:\s+[\w:-]+)*)"
+    r"(?:(?P<value>\s+[\w:-]+\s*=)(?:(?:'[^']*'|\"[^\"]*\"|[^<>'\"])*|[^<>]*)|\s*/?)>",
+    re.DOTALL,
 )
 # Mermaid's own formatting tags, and tags that HTML lets authors leave open,
 # need neither. They match in lowercase only, so `Box<B>` stays text.
@@ -402,13 +405,12 @@ _BOOLEAN_ATTRIBUTES = frozenset(
 
 def _strip_label_tags(text: str) -> str:
     """Drop HTML tags and comments; keep any other angle-bracket text."""
-    # No comment can end after the last "-->", so leave the rest out of the search.
-    head, arrow, tail = text.rpartition("-->")
-    text = re.sub(r"<!--.*?-->", "", head + arrow, flags=re.DOTALL) + tail
     closed = {tag["name"].lower() for tag in _LABEL_TAG.finditer(text) if tag["close"]}
 
     def replace(tag: re.Match[str]) -> str:
         name = tag["name"]
+        if name is None:
+            return "" if tag["comment_end"] else tag[0]
         if not _BOOLEAN_ATTRIBUTES.issuperset(tag["words"].lower().split()):
             return tag[0]
         is_tag = tag["value"] or name in _BARE_LABEL_TAGS or name.lower() in closed
