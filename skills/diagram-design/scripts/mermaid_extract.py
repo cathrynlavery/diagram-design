@@ -379,6 +379,46 @@ def _mermaid_entity_references(text: str) -> str:
     return re.sub(r"(?<!&)#([0-9]+|[A-Za-z][A-Za-z0-9]*);", entity_reference, text)
 
 
+# Angle brackets are common label text: `x < 5 && y > 3`, `List<Order>`, and
+# `GET /users/<id>`. The name alone does not show whether `<code>` is markup or
+# a placeholder, so a tag needs an attribute or its closing tag in the label.
+# A quoted attribute value can hold brackets. Everything else stops at the next
+# one, and a comment without an end takes the rest of the label, which keeps
+# unterminated "<" and "<!--" runs linear.
+_LABEL_TAG = re.compile(
+    r"<!--.*?(?P<comment_end>-->|\Z)"
+    r"|<(?P<close>/?)(?P<name>[A-Za-z][\w:-]*)(?P<words>(?:\s+[\w:-]+)*)"
+    r"(?:(?P<value>\s+[\w:-]+\s*=)(?:(?:'[^']*'|\"[^\"]*\"|[^<>'\"])*|[^<>]*)|\s*/?)>",
+    re.DOTALL,
+)
+# Mermaid's own formatting tags, and tags that HTML lets authors leave open,
+# need neither. They match in lowercase only, so `Box<B>` stays text.
+_BARE_LABEL_TAGS = frozenset(
+    "b br del em hr i ins li p s strike strong sub sup u wbr".split()
+)
+# Attributes that HTML allows without a value. Any other lone word is text, as
+# in `a<b and c>d` or `<user id>`.
+_BOOLEAN_ATTRIBUTES = frozenset(
+    "autoplay checked compact controls disabled hidden inert loop muted nowrap open reversed".split()
+)
+
+
+def _strip_label_tags(text: str) -> str:
+    """Drop HTML tags and comments; keep any other angle-bracket text."""
+    closed = {tag["name"].lower() for tag in _LABEL_TAG.finditer(text) if tag["close"]}
+
+    def replace(tag: re.Match[str]) -> str:
+        name = tag["name"]
+        if name is None:
+            return "" if tag["comment_end"] else tag[0]
+        if not _BOOLEAN_ATTRIBUTES.issuperset(tag["words"].lower().split()):
+            return tag[0]
+        is_tag = tag["value"] or name in _BARE_LABEL_TAGS or name.lower() in closed
+        return "" if is_tag else tag[0]
+
+    return _LABEL_TAG.sub(replace, text)
+
+
 def clean_label(value: str) -> str:
     """Flatten Mermaid label markup without interpreting it."""
     text = value.strip()
@@ -387,10 +427,7 @@ def clean_label(value: str) -> str:
     if text.startswith("`") and text.endswith("`"):
         text = text[1:-1]
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
-    # No tag can end after the last ">", so avoid rescanning unterminated "<" runs.
-    end = text.rfind(">") + 1
-    if end:
-        text = re.sub(r"<[^>]+>", "", text[:end]) + text[end:]
+    text = _strip_label_tags(text)
     text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
     text = re.sub(r"__(.*?)__", r"\1", text)
     text = re.sub(r"(?<!\w)[*_](.*?)[*_](?!\w)", r"\1", text)

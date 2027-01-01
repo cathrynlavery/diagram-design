@@ -285,6 +285,56 @@ def check_flowchart_apostrophes(tmp: Path) -> None:
     ok("flowchart apostrophes stay label text; @{ } attributes keep YAML quotes")
 
 
+def check_angle_bracket_labels(tmp: Path) -> None:
+    # `<` and `>` are label text unless they form an HTML tag. A comparison, a
+    # generic type, or a URL placeholder must reach the IR as written.
+    source = tmp / "angle-brackets.md"
+    source.write_text(
+        "```mermaid\nflowchart TD\n"
+        "  A{score < 50 or score > 90} -->|x <= 5 && y >= 3| B[Map<String, List<Order>>]\n"
+        '  B --> C["<b>HbA1c</b><br/><i>Normal <5.7%<br/>High >6.5%</i>"]\n```\n'
+        "```mermaid\nsequenceDiagram\n  Web->>API: GET /users/<id>/orders\n"
+        "  Note over API: Bearer <token>\n```\n"
+        "```mermaid\nstateDiagram-v2\n  Idle --> Busy : load < 5 or load > 9\n```\n"
+        '```mermaid\nerDiagram\n  A ||--o{ B : "0 < n and n > 1"\n```\n',
+        encoding="utf-8",
+    )
+    labels = []
+    for diagram in json.loads(run_extract([str(source), "--diagram", "all", "--json"]))["diagrams"]:
+        labels += [item["label"] for item in diagram["nodes"] + diagram["edges"]] + diagram["notes"]
+    for text in (
+        "score < 50 or score > 90",
+        "x <= 5 && y >= 3",
+        "Map<String, List<Order>>",
+        "HbA1c\nNormal <5.7%\nHigh >6.5%",
+        "GET /users/<id>/orders",
+        "Bearer <token>",
+        "load < 5 or load > 9",
+        "0 < n and n > 1",
+    ):
+        # An ER label starts with its cardinality.
+        if not any(label.endswith(text) for label in labels):
+            fail(f"angle brackets were cut from the label {text!r}: {labels}")
+
+    clean_label = load_extractor_module().clean_label
+    for label, expected in {
+        "<b>Total</b> if a<b and c>d": "Total if a<b and c>d",
+        "POST /token code=<code>": "POST /token code=<code>",
+        "Box<B> and List<U>": "Box<B> and List<U>",
+        "<B>Total</B> <code>run()</code>": "Total run()",
+        "<b>Title<b/>": "Title",
+        "<i class='fa fa-user'></i> <img src='x.png'>User": "User",
+        "One<hr>Two<!-- x < 5 > 3 -->": "OneTwo",
+        "<span title='x < y'>Total</span><img alt=\"List<T>\">": "Total",
+        "<b hidden>Total</b> <span hidden class='x'>a</span>": "Total a",
+        "<img alt='a <!-- b'>Load --> Store <!-- x --> 5": "Load --> Store  5",
+        "<b>Total</b> for <user id>, a <count and b=5> c": "Total for <user id>, a <count and b=5> c",
+    }.items():
+        if clean_label(label) != expected:
+            fail(f"label {label!r} became {clean_label(label)!r}, expected {expected!r}")
+    ok("comparisons, generics, and placeholders stay in labels; HTML tags still flatten")
+
+
 def check_entity_label_codes(tmp: Path) -> None:
     source = tmp / "entity-labels.mmd"
     source.write_text(
@@ -1206,7 +1256,7 @@ def check_long_dash_runs_stay_fast(tmp: Path) -> None:
     if len(edges) != 420:
         fail(f"long dash run changed the edge count: {len(edges)}")
     # Time clean_label alone: interpreter startup and parsing vary too much by runner.
-    lt_run = "<" * 160_000
+    lt_run = "<a b=" * 60_000
     lt_started = time.monotonic()
     lt_label = load_extractor_module().clean_label("<b>ok</b>" + lt_run)
     if time.monotonic() - lt_started > 2.0:
@@ -4427,6 +4477,7 @@ def main() -> int:
         check_flowchart_header_statements(tmp)
         check_flowchart_apostrophes(tmp)
         check_edge_ids(tmp)
+        check_angle_bracket_labels(tmp)
         check_entity_label_codes(tmp)
         check_shape_and_edge_vocabulary(tmp)
         check_frontmatter(tmp)
